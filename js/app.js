@@ -1,6 +1,7 @@
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
 import { SUPABASE_URL, SUPABASE_ANON_KEY, COMPANY_NAME, SYSTEM_NAME, LOGO, CURRENCY } from './config.js';
 import { dict } from './i18n.js';
+import { buildXlsx } from './xlsx.js';
 
 // =====================================================================
 //  State & helpers
@@ -26,6 +27,9 @@ const dt = (v, withTime = false) => (v ? new Date(v).toLocaleString(locale(), wi
   ? { dateStyle: 'medium', timeStyle: 'short' } : { dateStyle: 'medium' }) : '');
 const nm = (row, base = 'name') => (row ? (state.lang === 'ar' ? row[`${base}_ar`] : row[`${base}_en`] || row[`${base}_ar`]) : '');
 const today = () => new Date().toISOString().slice(0, 10);
+// Plain sortable date-time for Excel: 2026-12-05 14:30
+const xlDate = (v) => { if (!v) return ''; const d = new Date(v); const p = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`; };
 
 const ROLES = ['admin', 'general_manager', 'purchasing', 'storekeeper', 'requester', 'viewer'];
 const PERMS = {
@@ -79,14 +83,18 @@ function badge(status) {
   return `<span class="badge ${cls}">${esc(t(`st_${status}`))}</span>`;
 }
 
-function downloadCSV(filename, headers, rows) {
-  const line = (arr) => arr.map((v) => `"${String(v ?? '').replace(/"/g, '""')}"`).join(',');
-  const csv = '﻿' + [line(headers), ...rows.map(line)].join('\r\n');
+// Export a table to a real Excel (.xlsx) file
+function downloadExcel(filename, headers, rows, title = '') {
+  const clean = rows.map((r) => r.map((v) => (typeof v === 'boolean' ? (v ? t('yes') : t('no')) : v)));
+  const fullTitle = `${COMPANY_NAME[state.lang]}${title ? ` — ${title}` : ''} — ${today()}`;
+  const blob = buildXlsx(headers, clean, { rtl: state.lang === 'ar', sheetName: title || filename, title: fullTitle });
   const a = document.createElement('a');
-  a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
-  a.download = filename;
+  a.href = URL.createObjectURL(blob);
+  a.download = `${filename}_${today()}.xlsx`;
+  document.body.appendChild(a);
   a.click();
-  URL.revokeObjectURL(a.href);
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
 
 const options = (list, { value = 'id', label, selected, empty } = {}) =>
@@ -402,7 +410,7 @@ async function crudPage(el, cfg) {
 
   el.innerHTML = `
     <div class="page-head"><h1>${esc(t(cfg.title))}</h1>
-      <button class="btn" id="csv">${esc(t('export_csv'))}</button>
+      <button class="btn" id="csv">${'⤓ ' + esc(t('export_excel'))}</button>
       ${canWrite ? `<button class="btn primary" id="add">+ ${esc(t('add'))}</button>` : ''}
     </div>
     ${state.profile.role === 'viewer' ? `<div class="notice">${esc(t('viewer_notice'))}</div>` : ''}
@@ -447,8 +455,8 @@ async function crudPage(el, cfg) {
 
   draw();
   $('#search', el).oninput = (e) => { term = e.target.value.trim().toLowerCase(); draw(); };
-  $('#csv', el).onclick = () => downloadCSV(`${cfg.table}.csv`, cfg.columns.map((c) => t(c.label || c.k)),
-    rows.map((r) => cfg.columns.map((c) => (c.text ? c.text(r) : r[c.k]))));
+  $('#csv', el).onclick = () => downloadExcel(cfg.table, cfg.columns.map((c) => t(c.label || c.k)),
+    rows.map((r) => cfg.columns.map((c) => (c.text ? c.text(r) : r[c.k]))), t(cfg.title));
   if (canWrite) {
     $('#add', el).onclick = () => edit(null);
     $('#tbody', el).onclick = async (e) => {
@@ -549,7 +557,7 @@ async function pageBuildings(el, id) {
   const sumOf = (b) => summary.find((x) => x.building_id === b.id) || { stock_value: 0, item_count: 0 };
   el.innerHTML = `
     <div class="page-head"><h1>${esc(t('buildings'))}</h1>
-      <button class="btn" id="csv">${esc(t('export_csv'))}</button>
+      <button class="btn" id="csv">${'⤓ ' + esc(t('export_excel'))}</button>
       ${canWrite ? `<button class="btn primary" id="add">+ ${esc(t('add_building'))}</button>` : ''}</div>
     <div class="card">
       <div class="toolbar"><input id="search" placeholder="${esc(t('search'))}">
@@ -575,9 +583,9 @@ async function pageBuildings(el, id) {
   draw();
   $('#search', el).oninput = draw; $('#f-st', el).onchange = draw;
   $('#tbody', el).onclick = (e) => { const tr = e.target.closest('tr[data-id]'); if (tr) location.hash = `#/buildings/${tr.dataset.id}`; };
-  $('#csv', el).onclick = () => downloadCSV('buildings.csv',
+  $('#csv', el).onclick = () => downloadExcel('buildings',
     [t('plot_code'), t('building'), t('area'), t('block'), t('plot_no'), t('client_name'), t('engineer'), t('status'), t('site_value')],
-    list.map((b) => [b.code, nm(b), b.area, b.block, b.plot_no, b.client_name, b.engineer, t(`bst_${b.status}`), sumOf(b).stock_value]));
+    list.map((b) => [b.code, nm(b), b.area, b.block, b.plot_no, b.client_name, b.engineer, t(`bst_${b.status}`), sumOf(b).stock_value]), t('buildings'));
   $('#add', el)?.addEventListener('click', async () => { const nid = await buildingForm(); if (nid) location.hash = `#/buildings/${nid}`; });
 }
 
@@ -610,6 +618,7 @@ async function pageBuildingDetail(el, id) {
         ${can('po') ? `<button class="btn" data-act="po">+ ${esc(t('po_for_site'))}</button>` : ''}
         ${can('buildings') ? `<button class="btn" data-act="edit">${esc(t('edit'))}</button>` : ''}
         ${can('delete') ? `<button class="btn danger" data-act="delete">${esc(t('delete'))}</button>` : ''}
+        <button class="btn" data-act="excel">⤓ ${esc(t('export_excel'))}</button>
         <button class="btn" onclick="window.print()">${esc(t('print'))}</button>
       </div></div>
     <div class="card card-pad" style="margin-bottom:16px"><div class="meta">
@@ -655,6 +664,12 @@ async function pageBuildingDetail(el, id) {
       if (act === 'supply' && await movementForm('transfer', { wh: mainWh?.id, to: wh, title: `${t('supply_site')} — ${nm(b)}` })) { toast(t('saved')); refresh(); }
       if (act === 'return' && await movementForm('transfer', { wh, to: mainWh?.id, title: `${t('return_site')} — ${nm(b)}` })) { toast(t('saved')); refresh(); }
       if (act === 'consume' && await movementForm('issue', { wh, title: `${t('consume_site')} — ${nm(b)}` })) { toast(t('saved')); refresh(); }
+      if (act === 'excel') {
+        downloadExcel(`site_${b.code}`, [t('sku'), t('item'), t('quantity'), t('unit'), t('unit_cost'), t('value')],
+          stock.filter((r) => Number(r.quantity) !== 0).map((r) => [r.sku, nm(r, 'item_name'), r.quantity, r.unit, r.unit_cost, r.stock_value]),
+          `${t('site_stock')} — ${nm(b)}`);
+        return;
+      }
       if (act === 'po') { const nid = await orderForm(null, { warehouse_id: wh }); if (nid) { toast(t('saved')); location.hash = `#/orders/${nid}`; } }
       if (act === 'edit' && await buildingForm(b)) refresh();
       if (act === 'delete' && await confirmBox(t('confirm_delete'))) {
@@ -735,7 +750,7 @@ function movementsTable(rows) {
 async function pageStock(el) {
   const rows = await q(sb.from('v_stock').select('*').order('sku'));
   el.innerHTML = `
-    <div class="page-head"><h1>${esc(t('stock'))}</h1><button class="btn" id="csv">${esc(t('export_csv'))}</button></div>
+    <div class="page-head"><h1>${esc(t('stock'))}</h1><button class="btn" id="csv">${'⤓ ' + esc(t('export_excel'))}</button></div>
     <div class="card">
       <div class="toolbar">
         <input id="search" placeholder="${esc(t('search'))}">
@@ -764,9 +779,9 @@ async function pageStock(el) {
   };
   draw();
   $('#search', el).oninput = draw; $('#wh', el).onchange = draw; $('#low', el).onchange = draw;
-  $('#csv', el).onclick = () => downloadCSV('stock.csv',
+  $('#csv', el).onclick = () => downloadExcel('stock',
     [t('sku'), t('item'), t('warehouse'), t('quantity'), t('unit'), t('unit_cost'), t('value')],
-    list.map((r) => [r.sku, nm(r, 'item_name'), nm(r, 'warehouse_name'), r.quantity, r.unit, r.unit_cost, r.stock_value]));
+    list.map((r) => [r.sku, nm(r, 'item_name'), nm(r, 'warehouse_name'), r.quantity, r.unit, r.unit_cost, r.stock_value]), t('stock'));
 }
 
 // =====================================================================
@@ -790,7 +805,7 @@ async function pageMovements(el) {
         <select id="f-wh">${whOptions({ all: true, empty: `${t('warehouse')}: ${t('all')}` })}</select>
         <select id="f-item">${options(state.refs.items, { label: itemLabel, empty: `${t('item')}: ${t('all')}` })}</select>
         <input type="date" id="f-from" title="${esc(t('date_from'))}"><input type="date" id="f-to" title="${esc(t('date_to'))}">
-        <button class="btn" id="csv">${esc(t('export_csv'))}</button>
+        <button class="btn" id="csv">${'⤓ ' + esc(t('export_excel'))}</button>
       </div>
       <div id="list"></div>
     </div>`;
@@ -808,9 +823,9 @@ async function pageMovements(el) {
     $('#list', el).innerHTML = movementsTable(rows);
   };
   $$('.toolbar select, .toolbar input', el).forEach((i) => { i.onchange = () => load().catch((e) => toast(errMsg(e), true)); });
-  $('#csv', el).onclick = () => downloadCSV('movements.csv',
+  $('#csv', el).onclick = () => downloadExcel('movements',
     [t('date'), t('type'), t('sku'), t('item'), t('warehouse'), t('quantity'), t('note'), t('user')],
-    rows.map((m) => [dt(m.created_at, true), t(`mv_${m.movement_type}`), m.items?.sku, nm(m.items), m.warehouses?.code, m.quantity, m.note, m.profiles?.full_name]));
+    rows.map((m) => [xlDate(m.created_at), t(`mv_${m.movement_type}`), m.items?.sku, nm(m.items), m.warehouses?.code, m.quantity, m.note, m.profiles?.full_name]), t('movements'));
   $$('[data-mv]', el).forEach((b) => { b.onclick = async () => { if (await movementForm(b.dataset.mv)) { toast(t('saved')); load(); } }; });
   await load();
 }
@@ -1165,7 +1180,7 @@ async function pageOrders(el, id) {
     .order('created_at', { ascending: false }));
   el.innerHTML = `
     <div class="page-head"><h1>${esc(t('orders'))}</h1>
-      <button class="btn" id="csv">${esc(t('export_csv'))}</button>
+      <button class="btn" id="csv">${'⤓ ' + esc(t('export_excel'))}</button>
       ${can('po') ? `<button class="btn primary" id="add">+ ${esc(t('new_order'))}</button>` : ''}</div>
     <div class="card">
       <div class="toolbar"><select id="f-st"><option value="">${esc(t('status'))}: ${esc(t('all'))}</option>
@@ -1189,9 +1204,9 @@ async function pageOrders(el, id) {
   draw();
   $('#f-st', el).onchange = draw; $('#search', el).oninput = draw;
   $('#tbody', el).onclick = (e) => { const tr = e.target.closest('tr[data-id]'); if (tr) location.hash = `#/orders/${tr.dataset.id}`; };
-  $('#csv', el).onclick = () => downloadCSV('purchase_orders.csv',
+  $('#csv', el).onclick = () => downloadExcel('purchase_orders',
     [t('number'), t('order_date'), t('supplier'), t('warehouse'), t('total'), t('status')],
-    list.map((r) => [r.number, r.order_date, r.suppliers?.name, nm(r.warehouses), poTotal(r.purchase_order_lines), t(`st_${r.status}`)]));
+    list.map((r) => [r.number, r.order_date, r.suppliers?.name, nm(r.warehouses), poTotal(r.purchase_order_lines), t(`st_${r.status}`)]), t('orders'));
   $('#add', el)?.addEventListener('click', async () => {
     const newId = await orderForm();
     if (newId) { toast(t('saved')); location.hash = `#/orders/${newId}`; }
@@ -1249,6 +1264,7 @@ async function pageOrderDetail(el, id) {
         ${receivable ? `<button class="btn primary" data-act="receive_all">${esc(t('receive'))}</button>` : ''}
         ${['draft', 'approved', 'sent'].includes(s) && can('po') ? `<button class="btn danger" data-act="cancelled">${esc(t('cancel_order'))}</button>` : ''}
         ${s === 'draft' && can('po') ? `<button class="btn danger" data-act="delete">${esc(t('delete'))}</button>` : ''}
+        <button class="btn" data-act="excel">⤓ ${esc(t('export_excel'))}</button>
         <button class="btn" onclick="window.print()">${esc(t('print'))}</button>
       </div></div>
     <div class="card card-pad" style="margin-bottom:16px"><div class="meta">
@@ -1290,6 +1306,12 @@ async function pageOrderDetail(el, id) {
   $$('[data-act]', el).forEach((b) => { b.onclick = async () => {
     const act = b.dataset.act;
     try {
+      if (act === 'excel') {
+        downloadExcel(po.number, [t('sku'), t('item'), t('quantity'), t('unit'), t('unit_price'), t('total'), t('received')],
+          po.purchase_order_lines.map((l) => [l.items.sku, nm(l.items), Number(l.quantity), l.items.unit, Number(l.unit_price), Number(l.quantity) * Number(l.unit_price), Number(l.received_qty)]),
+          `${t('po_doc')} ${po.number} — ${po.suppliers?.name ?? ''}`);
+        return;
+      }
       if (act === 'edit') { if (await orderForm(po)) { toast(t('saved')); refresh(); } return; }
       if (act === 'delete') {
         if (!(await confirmBox(t('confirm_delete')))) return;
@@ -1320,13 +1342,13 @@ async function pageReports(el, tab = 'valuation') {
   const labels = { valuation: 'rep_valuation', low: 'rep_low', consumption: 'rep_consumption', movements: 'rep_movements', purchases: 'rep_purchases' };
   el.innerHTML = `
     <div class="page-head"><h1>${esc(t('reports'))}</h1>
-      <button class="btn" id="csv">${esc(t('export_csv'))}</button><button class="btn" onclick="window.print()">${esc(t('print'))}</button></div>
+      <button class="btn" id="csv">${'⤓ ' + esc(t('export_excel'))}</button><button class="btn" onclick="window.print()">${esc(t('print'))}</button></div>
     <div class="tabs no-print">${tabs.map((k) => `<button class="${k === tab ? 'active' : ''}" data-tab="${k}">${esc(t(labels[k]))}</button>`).join('')}</div>
     <div class="card"><div id="rep-filters"></div><div id="rep"></div></div>`;
   $$('[data-tab]', el).forEach((b) => { b.onclick = () => { location.hash = `#/reports/${b.dataset.tab}`; }; });
 
   let csv = { headers: [], rows: [] };
-  $('#csv', el).onclick = () => downloadCSV(`report_${tab}.csv`, csv.headers, csv.rows);
+  $('#csv', el).onclick = () => downloadExcel(`report_${tab}`, csv.headers, csv.rows, t(labels[tab]));
   const table = (headers, rows, numCols = [], foot = null) => {
     csv = { headers, rows: rows.map((r) => r.map((c) => (typeof c === 'object' && c ? c.v : c))) };
     if (!rows.length) return `<div class="empty">${esc(t('no_data'))}</div>`;
@@ -1364,7 +1386,7 @@ async function pageReports(el, tab = 'valuation') {
       if ($('#wh', el).value) qry = qry.eq('warehouse_id', $('#wh', el).value);
       const rows = await q(qry);
       $('#rep', el).innerHTML = table([t('date'), t('type'), t('sku'), t('item'), t('warehouse'), t('quantity'), t('note'), t('user')],
-        rows.map((m) => [dt(m.created_at, true), t(`mv_${m.movement_type}`), m.items?.sku, nm(m.items), m.warehouses?.code, N(m.quantity, 3), m.note ?? '', m.profiles?.full_name ?? '']), [5]);
+        rows.map((m) => [{ v: xlDate(m.created_at), d: dt(m.created_at, true) }, t(`mv_${m.movement_type}`), m.items?.sku, nm(m.items), m.warehouses?.code, N(m.quantity, 3), m.note ?? '', m.profiles?.full_name ?? '']), [5]);
     } else if (tab === 'consumption') {
       const blds = state.refs.buildings;
       const rows = blds.length ? await q(sb.from('stock_movements').select('movement_type, quantity, warehouse_id, unit_cost, items(unit_cost)')
