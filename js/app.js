@@ -2,6 +2,7 @@ import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js
 import { SUPABASE_URL, SUPABASE_ANON_KEY, COMPANY_NAME, SYSTEM_NAME, LOGO, CURRENCY } from './config.js';
 import { dict } from './i18n.js';
 import { buildXlsx } from './xlsx.js';
+import { readSpreadsheet, mapColumns, normalizeHeader } from './import.js';
 
 // =====================================================================
 //  State & helpers
@@ -61,7 +62,7 @@ function toast(msg, isError = false) {
 function errMsg(e) {
   const m = e?.message || String(e);
   for (const code of ['INSUFFICIENT_STOCK', 'NOT_ALLOWED', 'OVER_RECEIPT', 'SAME_WAREHOUSE', 'LAST_ADMIN',
-    'PR_NOT_APPROVED', 'INVALID_STATUS', 'PO_NOT_RECEIVABLE', 'NEED_SUPPLIER', 'NEED_PRICES', 'NEED_LINES', 'NEED_COMMENT']) {
+    'PR_NOT_APPROVED', 'INVALID_STATUS', 'PO_NOT_RECEIVABLE', 'NEED_SUPPLIER', 'NEED_PRICES', 'NEED_LINES', 'NEED_COMMENT', 'OLD_XLS', 'NOT_XLSX', 'NO_HEADER']) {
     if (m.includes(code)) return t(`err_${code}`);
   }
   if (e?.code === '23505') return t('err_duplicate');
@@ -500,9 +501,9 @@ function pageSuppliers(el) {
   });
 }
 
-function pageItems(el) {
+async function pageItems(el) {
   const catName = (r) => nm(state.refs.categories.find((c) => c.id === r.category_id));
-  return crudPage(el, {
+  await crudPage(el, {
     table: 'items', title: 'items', perm: 'items', order: 'sku',
     columns: [{ k: 'sku' }, { k: 'name_ar' }, { k: 'name_en' }, { k: 'category', render: (r) => esc(catName(r)), text: catName },
       { k: 'unit' }, { k: 'reorder_level', num: true, render: (r) => num(r.reorder_level, 3) },
@@ -518,6 +519,10 @@ function pageItems(el) {
       { k: 'reorder_level', type: 'number', step: 'any', default: 0 },
       { k: 'unit_cost', type: 'number', step: '0.001', default: 0 }, { k: 'active', type: 'checkbox' }],
   });
+  if (can('items')) {
+    $('.page-head h1', el).insertAdjacentHTML('afterend', `<button class="btn" id="xl-import">⤒ ${esc(t('upload_excel'))}</button>`);
+    $('#xl-import', el).onclick = async () => { if (await importItems()) route(); };
+  }
 }
 
 // =====================================================================
@@ -681,6 +686,297 @@ async function pageBuildingDetail(el, id) {
 }
 
 // =====================================================================
+//  Excel upload (رفع Excel): items & stock
+// =====================================================================
+const both = (k) => [dict.ar[k], dict.en[k]];
+const F_SKU = [...both('sku'), 'الرمز', 'رمز', 'كود', 'كود الصنف', 'رقم الصنف', 'code', 'item code', 'sku code'];
+const F_NAME = [...both('name_ar'), ...both('item'), 'اسم الصنف', 'الاسم', 'الاسم بالعربي', 'الاسم العربي', 'arabic name', 'name', 'item name', 'description', 'الوصف'];
+const ITEM_FIELDS = {
+  sku: F_SKU,
+  name_ar: F_NAME,
+  name_en: [...both('name_en'), 'الاسم بالانجليزي', 'الاسم الانجليزي', 'english name', 'name en'],
+  category: [...both('category'), 'الفئة', 'المجموعة', 'group', 'category name'],
+  unit: [...both('unit'), 'وحدة القياس', 'uom'],
+  reorder_level: [...both('reorder_level'), 'حد الطلب', 'الحد الادنى', 'min', 'minimum', 'reorder', 'min qty'],
+  unit_cost: [...both('unit_cost'), 'التكلفة', 'السعر', 'سعر الوحدة', 'cost', 'price', 'unit price'],
+};
+const STOCK_FIELDS = {
+  sku: F_SKU,
+  warehouse: [...both('wh_code'), ...both('warehouse'), ...both('building'), ...both('plot_code'), 'رمز المخزن', 'اسم المخزن', 'المستودع', 'الموقع', 'store', 'location', 'site', 'warehouse code'],
+  quantity: [...both('quantity'), 'الرصيد', 'الكميه المتوفره', 'الكمية الحالية', 'qty', 'balance', 'stock', 'on hand'],
+  unit_cost: ITEM_FIELDS.unit_cost,
+  name_ar: F_NAME,
+};
+
+const toNum = (v) => {
+  if (v === null || v === undefined || v === '') return null;
+  if (typeof v === 'number') return v;
+  const s = String(v).replace(/[٠-٩]/g, (d) => '٠١٢٣٤٥٦٧٨٩'.indexOf(d)).replace(/٫/g, '.').replace(/[,\s٬]/g, '');
+  return s === '' ? null : Number(s);
+};
+const str = (v) => (v === null || v === undefined ? '' : String(v).trim());
+
+// Shared dialog: template download, file pick, preview, then commit
+function importDialog({ title, template, optionsHtml = '', analyze, columns }) {
+  let result = null;
+  let rows = null;
+  return openModal({
+    title, wide: true, submitLabel: t('import_now'),
+    body: `
+      <div class="imp-help">
+        <p>${esc(t('import_help'))}</p>
+        <button type="button" class="btn sm" id="imp-template">⤓ ${esc(t('download_template'))}</button>
+      </div>
+      ${optionsHtml}
+      <label class="imp-drop" id="imp-drop">
+        <input type="file" id="imp-file" accept=".xlsx,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv">
+        <span class="imp-drop-ico">⤒</span>
+        <strong id="imp-file-name">${esc(t('choose_excel'))}</strong>
+        <small>${esc(t('excel_formats'))}</small>
+      </label>
+      <div id="imp-result"></div>`,
+    onOpen: (form) => {
+      const submit = $('button[type=submit]', form);
+      submit.disabled = true;
+      $('#imp-template', form).onclick = () => downloadExcel(template.name, template.headers, template.rows, title);
+      const render = async () => {
+        if (!rows) return;
+        const box = $('#imp-result', form);
+        try {
+          result = await analyze(rows, form);
+        } catch (e) { result = null; submit.disabled = true; box.innerHTML = `<div class="notice danger">${esc(errMsg(e))}</div>`; return; }
+        const counts = result.lines.reduce((a, l) => { a[l.status] = (a[l.status] || 0) + 1; return a; }, {});
+        const ok = result.lines.filter((l) => l.status !== 'error' && l.status !== 'skip').length;
+        submit.disabled = ok === 0;
+        submit.textContent = `${t('import_now')} (${ok})`;
+        const label = { new: t('imp_new'), update: t('imp_update'), skip: t('imp_skip'), error: t('imp_error') };
+        const cls = { new: 'ok', update: 'info', skip: '', error: 'danger' };
+        box.innerHTML = `
+          <div class="imp-summary">${['new', 'update', 'skip', 'error'].filter((k) => counts[k]).map((k) => `<span class="badge ${cls[k]}">${esc(label[k])}: ${counts[k]}</span>`).join(' ')}
+            <span class="muted">${esc(t('imp_total'))}: ${result.lines.length}</span></div>
+          ${counts.error ? `<div class="notice danger">${esc(t('imp_errors_note'))}</div>` : ''}
+          <div class="table-wrap imp-table"><table><thead><tr><th>#</th>${columns.map((c) => `<th>${esc(c)}</th>`).join('')}<th>${esc(t('status'))}</th></tr></thead><tbody>
+          ${result.lines.slice(0, 300).map((l) => `<tr class="imp-${l.status}"><td>${l.line}</td>${l.cells.map((c) => `<td>${esc(c ?? '')}</td>`).join('')}
+            <td><span class="badge ${cls[l.status]}">${esc(label[l.status])}</span>${l.msg ? ` <small class="muted">${esc(l.msg)}</small>` : ''}</td></tr>`).join('')}
+          </tbody></table></div>
+          ${result.lines.length > 300 ? `<p class="hint">${esc(t('imp_more'))} ${result.lines.length - 300}</p>` : ''}`;
+      };
+      $('#imp-file', form).onchange = async (e) => {
+        const file = e.target.files[0];
+        if (!file) return;
+        $('#imp-file-name', form).textContent = file.name;
+        $('#imp-result', form).innerHTML = `<div class="empty">${esc(t('loading'))}</div>`;
+        try { rows = await readSpreadsheet(file); } catch (err) { rows = null; submit.disabled = true; $('#imp-result', form).innerHTML = `<div class="notice danger">${esc(errMsg(err))}</div>`; return; }
+        render();
+      };
+      $$('[data-reanalyze]', form).forEach((x) => { x.onchange = render; });
+    },
+    onSubmit: async () => {
+      if (!result) { toast(t('choose_excel'), true); return false; }
+      const n = await result.commit();
+      await loadRefs();
+      toast(`${t('imp_done')}: ${n}`);
+      return true;
+    },
+  });
+}
+
+function findHeader(rows, fields, required) {
+  const found = mapColumns(rows, fields, required);
+  if (!found) throw new Error('NO_HEADER');
+  const data = rows.slice(found.headerRow + 1)
+    .map((r, i) => ({ r, line: found.headerRow + 2 + i }))
+    .filter(({ r }) => r.some((v) => str(v) !== ''));
+  return { ...found, data, get: (r, k) => (k in found.map ? r[found.map[k]] : undefined) };
+}
+
+// ---------- Items ----------
+function importItems() {
+  const unitDefault = state.lang === 'ar' ? 'حبة' : 'pcs';
+  return importDialog({
+    title: `${t('upload_excel')} — ${t('items')}`,
+    columns: [t('sku'), t('name_ar'), t('category'), t('unit'), t('unit_cost')],
+    template: {
+      name: 'items_template',
+      headers: [t('sku'), t('name_ar'), t('name_en'), t('category'), t('unit'), t('reorder_level'), t('unit_cost')],
+      rows: [['C-001', 'إسمنت بورتلاندي', 'Portland cement', 'مواد بناء', 'كيس', 50, 1.25],
+        ['R-012', 'حديد تسليح 12 مم', 'Rebar 12mm', 'حديد', 'طن', 2, 285]],
+    },
+    analyze: async (rows) => {
+      const h = findHeader(rows, ITEM_FIELDS, ['sku']);
+      const existing = new Map(state.refs.items.map((i) => [i.sku.toLowerCase(), i]));
+      const cats = new Map();
+      state.refs.categories.forEach((c) => { cats.set(normalizeHeader(c.name_ar), c); if (c.name_en) cats.set(normalizeHeader(c.name_en), c); });
+      const seen = new Map();
+      const lines = h.data.map(({ r, line }) => {
+        const sku = str(h.get(r, 'sku'));
+        const name = str(h.get(r, 'name_ar')) || str(h.get(r, 'name_en'));
+        const cat = str(h.get(r, 'category'));
+        const cost = toNum(h.get(r, 'unit_cost'));
+        const reorder = toNum(h.get(r, 'reorder_level'));
+        const L = { line, cells: [sku, name, cat, str(h.get(r, 'unit')), str(h.get(r, 'unit_cost'))], sku, data: { name, nameEn: str(h.get(r, 'name_en')), cat, unit: str(h.get(r, 'unit')), cost, reorder } };
+        if (!sku) return { ...L, status: 'error', msg: t('imp_no_sku') };
+        if (Number.isNaN(cost) || (cost !== null && cost < 0)) return { ...L, status: 'error', msg: `${t('unit_cost')}: ${t('imp_bad_number')}` };
+        if (Number.isNaN(reorder) || (reorder !== null && reorder < 0)) return { ...L, status: 'error', msg: `${t('reorder_level')}: ${t('imp_bad_number')}` };
+        const ex = existing.get(sku.toLowerCase());
+        if (!ex && !name) return { ...L, status: 'error', msg: t('imp_no_name') };
+        L.status = ex ? 'update' : 'new';
+        L.existing = ex;
+        if (cat && !cats.has(normalizeHeader(cat))) L.msg = t('imp_new_category');
+        if (seen.has(sku.toLowerCase())) { const prev = seen.get(sku.toLowerCase()); prev.status = 'skip'; prev.msg = t('imp_duplicate'); }
+        seen.set(sku.toLowerCase(), L);
+        return L;
+      });
+      return {
+        lines,
+        commit: async () => {
+          const good = lines.filter((l) => l.status === 'new' || l.status === 'update');
+          // create missing categories
+          const newCats = [...new Set(good.map((l) => l.data.cat).filter((c) => c && !cats.has(normalizeHeader(c))))];
+          if (newCats.length) {
+            const created = await q(sb.from('categories').insert(newCats.map((c) => ({ name_ar: c }))).select());
+            created.forEach((c) => cats.set(normalizeHeader(c.name_ar), c));
+          }
+          const payload = good.map((l) => {
+            const ex = l.existing || {};
+            const d = l.data;
+            return {
+              sku: ex.sku || l.sku,
+              name_ar: d.name || ex.name_ar,
+              name_en: d.nameEn || ex.name_en || null,
+              category_id: d.cat ? cats.get(normalizeHeader(d.cat))?.id ?? null : ex.category_id ?? null,
+              unit: d.unit || ex.unit || unitDefault,
+              reorder_level: d.reorder ?? ex.reorder_level ?? 0,
+              unit_cost: d.cost ?? ex.unit_cost ?? 0,
+              active: ex.active ?? true,
+            };
+          });
+          for (let i = 0; i < payload.length; i += 500) {
+            await q(sb.from('items').upsert(payload.slice(i, i + 500), { onConflict: 'sku' }));
+          }
+          return payload.length;
+        },
+      };
+    },
+  });
+}
+
+// ---------- Stock (opening balances / stock count / additions) ----------
+function resolveWarehouse(value) {
+  const v = str(value);
+  if (!v) return null;
+  const n = normalizeHeader(v);
+  const W = state.refs.warehouses;
+  return W.find((w) => w.code.toLowerCase() === v.toLowerCase())
+    || W.find((w) => w.code.toLowerCase() === `site-${v.toLowerCase()}`)
+    || W.find((w) => w.id === state.refs.buildings.find((b) => b.code.toLowerCase() === v.toLowerCase())?.warehouse_id)
+    || W.find((w) => normalizeHeader(w.name_ar) === n || (w.name_en && normalizeHeader(w.name_en) === n))
+    || W.find((w) => normalizeHeader(whLabel(w)) === n)
+    || null;
+}
+
+function importStock() {
+  const firstMain = state.refs.warehouses.find((w) => w.kind !== 'site' && w.active);
+  const firstSite = state.refs.buildings[0];
+  return importDialog({
+    title: `${t('upload_excel')} — ${t('stock')}`,
+    columns: [t('sku'), t('item'), t('warehouse'), t('imp_current'), t('quantity'), t('imp_change')],
+    template: {
+      name: 'stock_template',
+      headers: [t('sku'), t('wh_code'), t('quantity'), t('unit_cost'), t('name_ar')],
+      rows: [['C-001', firstMain?.code ?? 'W1', 500, 1.25, 'إسمنت بورتلاندي'],
+        ['R-012', firstSite?.code ?? (firstMain?.code ?? 'W1'), 3.5, 285, 'حديد تسليح 12 مم']],
+    },
+    optionsHtml: `<div class="form-grid">
+        <label class="field"><span>${esc(t('imp_mode'))}</span><select name="mode" data-reanalyze>
+          <option value="set">${esc(t('imp_mode_set'))}</option><option value="add">${esc(t('imp_mode_add'))}</option></select></label>
+        <label class="field"><span>${esc(t('imp_default_wh'))}</span><select name="defwh" data-reanalyze>${whOptions({ empty: '—', selected: firstMain?.id })}</select></label>
+      </div>`,
+    analyze: async (rows, form) => {
+      const h = findHeader(rows, STOCK_FIELDS, ['sku', 'quantity']);
+      const mode = form.mode.value;
+      const defWh = state.refs.warehouses.find((w) => String(w.id) === form.defwh.value) || null;
+      const items = new Map(state.refs.items.map((i) => [i.sku.toLowerCase(), i]));
+      const stockRows = await q(sb.from('stock').select('item_id, warehouse_id, quantity'));
+      const bal = new Map(stockRows.map((s2) => [`${s2.item_id}:${s2.warehouse_id}`, Number(s2.quantity)]));
+      const groups = new Map();
+      const lines = h.data.map(({ r, line }) => {
+        const sku = str(h.get(r, 'sku'));
+        const qty = toNum(h.get(r, 'quantity'));
+        const cost = toNum(h.get(r, 'unit_cost'));
+        const name = str(h.get(r, 'name_ar'));
+        const whRaw = h.get(r, 'warehouse');
+        const wh = 'warehouse' in h.map && str(whRaw) ? resolveWarehouse(whRaw) : defWh;
+        const item = items.get(sku.toLowerCase());
+        const L = { line, sku, qty, cost, name, item, wh, cells: [sku, item ? nm(item) : name, wh ? whLabel(wh) : str(whRaw), '', str(h.get(r, 'quantity')), ''] };
+        if (!sku) return { ...L, status: 'error', msg: t('imp_no_sku') };
+        if (!item && !(name && can('items'))) return { ...L, status: 'error', msg: t('imp_unknown_item') };
+        if (!wh) return { ...L, status: 'error', msg: str(whRaw) ? `${t('imp_unknown_wh')}: ${str(whRaw)}` : t('imp_no_wh') };
+        if (qty === null || Number.isNaN(qty)) return { ...L, status: 'error', msg: `${t('quantity')}: ${t('imp_bad_number')}` };
+        if (mode === 'set' && qty < 0) return { ...L, status: 'error', msg: t('imp_negative') };
+        if (mode === 'add' && qty <= 0) return { ...L, status: 'error', msg: t('imp_positive') };
+        if (cost !== null && (Number.isNaN(cost) || cost < 0)) return { ...L, status: 'error', msg: `${t('unit_cost')}: ${t('imp_bad_number')}` };
+        const key = `${sku.toLowerCase()}:${wh.id}`;
+        const g = groups.get(key);
+        if (g && mode === 'set') { g.status = 'skip'; g.msg = t('imp_duplicate'); }
+        L.key = key;
+        groups.set(key, L);
+        return L;
+      });
+      // compute balances and changes
+      const addSum = new Map();
+      lines.forEach((L) => {
+        if (L.status === 'error' || L.status === 'skip') return;
+        const cur = L.item ? (bal.get(`${L.item.id}:${L.wh.id}`) ?? 0) : 0;
+        let target; let change;
+        if (mode === 'set') { target = L.qty; change = target - cur; } else {
+          const prev = addSum.get(L.key) ?? cur; target = prev + L.qty; change = L.qty; addSum.set(L.key, target);
+        }
+        L.change = Math.round(change * 1000) / 1000;
+        L.cells[3] = num(cur, 3);
+        L.cells[4] = num(target, 3);
+        L.cells[5] = `${L.change > 0 ? '+' : ''}${num(L.change, 3)}`;
+        if (L.change === 0) { L.status = 'skip'; L.msg = t('imp_no_change'); } else {
+          L.status = L.item ? 'update' : 'new';
+          if (!L.item) L.msg = t('imp_new_item');
+        }
+      });
+      return {
+        lines,
+        commit: async () => {
+          const good = lines.filter((l) => l.status === 'new' || l.status === 'update');
+          // create unknown items that have a name
+          const toCreate = [...new Map(good.filter((l) => !l.item).map((l) => [l.sku.toLowerCase(), l])).values()];
+          if (toCreate.length) {
+            const created = await q(sb.from('items').insert(toCreate.map((l) => ({
+              sku: l.sku, name_ar: l.name, unit: state.lang === 'ar' ? 'حبة' : 'pcs', unit_cost: l.cost ?? 0,
+            }))).select());
+            created.forEach((it) => items.set(it.sku.toLowerCase(), it));
+          }
+          // update item cost when the file gives one
+          if (can('items')) {
+            const costs = new Map(good.filter((l) => l.cost !== null && l.item).map((l) => [l.item.id, l.cost]));
+            for (const [id, cost] of costs) await q(sb.from('items').update({ unit_cost: cost }).eq('id', id));
+          }
+          const uid = state.session.user.id;
+          const note = `${t('excel_import_note')} — ${today()}`;
+          const moves = good.map((l) => ({
+            movement_type: mode === 'set' ? 'adjustment' : 'receipt',
+            item_id: (l.item || items.get(l.sku.toLowerCase())).id,
+            warehouse_id: l.wh.id,
+            quantity: l.change,
+            unit_cost: l.cost,
+            ref_type: 'excel', note, created_by: uid,
+          }));
+          for (let i = 0; i < moves.length; i += 300) await q(sb.from('stock_movements').insert(moves.slice(i, i + 300)));
+          return moves.length;
+        },
+      };
+    },
+  });
+}
+
+// =====================================================================
 //  Dashboard
 // =====================================================================
 async function pageDashboard(el) {
@@ -750,7 +1046,8 @@ function movementsTable(rows) {
 async function pageStock(el) {
   const rows = await q(sb.from('v_stock').select('*').order('sku'));
   el.innerHTML = `
-    <div class="page-head"><h1>${esc(t('stock'))}</h1><button class="btn" id="csv">${'⤓ ' + esc(t('export_excel'))}</button></div>
+    <div class="page-head"><h1>${esc(t('stock'))}</h1>
+      ${can('move') ? `<button class="btn" id="xl-import">⤒ ${esc(t('upload_excel'))}</button>` : ''}<button class="btn" id="csv">${'⤓ ' + esc(t('export_excel'))}</button></div>
     <div class="card">
       <div class="toolbar">
         <input id="search" placeholder="${esc(t('search'))}">
@@ -779,9 +1076,10 @@ async function pageStock(el) {
   };
   draw();
   $('#search', el).oninput = draw; $('#wh', el).onchange = draw; $('#low', el).onchange = draw;
+  $('#xl-import', el)?.addEventListener('click', async () => { if (await importStock()) route(); });
   $('#csv', el).onclick = () => downloadExcel('stock',
-    [t('sku'), t('item'), t('warehouse'), t('quantity'), t('unit'), t('unit_cost'), t('value')],
-    list.map((r) => [r.sku, nm(r, 'item_name'), nm(r, 'warehouse_name'), r.quantity, r.unit, r.unit_cost, r.stock_value]), t('stock'));
+    [t('sku'), t('item'), t('wh_code'), t('warehouse'), t('quantity'), t('unit'), t('unit_cost'), t('value')],
+    list.map((r) => [r.sku, nm(r, 'item_name'), r.warehouse_code, nm(r, 'warehouse_name'), r.quantity, r.unit, r.unit_cost, r.stock_value]), t('stock'));
 }
 
 // =====================================================================
