@@ -89,7 +89,8 @@ create table if not exists public.buildings (
   block         text,                               -- القطعة
   plot_no       text,                               -- رقم القسيمة
   client_name   text,                               -- المالك / العميل
-  engineer      text,                               -- المهندس المسؤول
+  engineer      text,                               -- حارس البناية
+  guard_phone   text,                               -- رقم هاتف الحارس
   status        building_status not null default 'active',
   notes         text,
   active        boolean not null default true,
@@ -98,6 +99,8 @@ create table if not exists public.buildings (
 );
 
 -- Create the site warehouse automatically
+alter table public.buildings add column if not exists guard_phone text;
+
 create or replace function public.building_before_insert()
 returns trigger language plpgsql security definer set search_path = public as $$
 declare w_id bigint;

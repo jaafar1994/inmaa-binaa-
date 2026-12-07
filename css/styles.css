@@ -440,3 +440,4 @@ tr.imp-skip td { color: var(--muted); }
 @media (max-width: 760px) {
   .notif-panel { position: fixed; top: 56px; inset-inline: 8px; width: auto; max-height: calc(100vh - 72px); }
 }
+.tel { direction: ltr; unicode-bidi: embed; white-space: nowrap; }

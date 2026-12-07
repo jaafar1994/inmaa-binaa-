@@ -551,7 +551,7 @@ const BUILDING_FIELDS = [
   { k: 'status', type: 'select', numeric: false, options: (v) => B_STATUSES.map((s) => `<option value="${s}" ${s === (v || 'active') ? 'selected' : ''}>${esc(t(`bst_${s}`))}</option>`).join('') },
   { k: 'name_ar', req: true }, { k: 'name_en' },
   { k: 'area' }, { k: 'block' }, { k: 'plot_no' }, { k: 'client_name' },
-  { k: 'engineer' }, { k: 'active', type: 'checkbox' },
+  { k: 'engineer' }, { k: 'guard_phone', type: 'tel' }, { k: 'active', type: 'checkbox' },
   { k: 'notes', type: 'textarea', full: true },
 ];
 
@@ -584,7 +584,7 @@ async function pageBuildings(el, id) {
         <select id="f-st"><option value="">${esc(t('status'))}: ${esc(t('all'))}</option>${B_STATUSES.map((s) => `<option value="${s}">${esc(t(`bst_${s}`))}</option>`).join('')}</select></div>
       <div class="table-wrap"><table><thead><tr>
         <th>${esc(t('plot_code'))}</th><th>${esc(t('building'))}</th><th>${esc(t('address'))}</th><th>${esc(t('client_name'))}</th>
-        <th>${esc(t('engineer'))}</th><th>${esc(t('status'))}</th><th class="num">${esc(t('items'))}</th><th class="num">${esc(t('site_value'))}</th><th></th>
+        <th>${esc(t('engineer'))}</th><th>${esc(t('guard_phone'))}</th><th>${esc(t('status'))}</th><th class="num">${esc(t('items'))}</th><th class="num">${esc(t('site_value'))}</th><th></th>
       </tr></thead><tbody id="tbody"></tbody><tfoot id="tfoot"></tfoot></table></div>
     </div>`;
   let list = [];
@@ -592,20 +592,20 @@ async function pageBuildings(el, id) {
     const term = $('#search', el).value.trim().toLowerCase();
     const st = $('#f-st', el).value;
     list = state.refs.buildings.filter((b) => (!st || b.status === st)
-      && (!term || `${b.code} ${b.name_ar} ${b.name_en ?? ''} ${b.area ?? ''} ${b.client_name ?? ''} ${b.engineer ?? ''}`.toLowerCase().includes(term)));
+      && (!term || `${b.code} ${b.name_ar} ${b.name_en ?? ''} ${b.area ?? ''} ${b.client_name ?? ''} ${b.engineer ?? ''} ${b.guard_phone ?? ''}`.toLowerCase().includes(term)));
     $('#tbody', el).innerHTML = list.length ? list.map((b) => `<tr style="cursor:pointer" data-id="${b.id}">
       <td><strong>${esc(b.code)}</strong></td><td>${esc(nm(b))}</td><td>${esc(bAddress(b))}</td><td>${esc(b.client_name)}</td>
-      <td>${esc(b.engineer)}</td><td>${bBadge(b.status)}</td><td class="num">${num(sumOf(b).item_count, 0)}</td>
+      <td>${esc(b.engineer)}</td><td>${b.guard_phone ? `<a href="tel:${esc(b.guard_phone)}" class="tel" onclick="event.stopPropagation()">${esc(b.guard_phone)}</a>` : ''}</td><td>${bBadge(b.status)}</td><td class="num">${num(sumOf(b).item_count, 0)}</td>
       <td class="num">${num(sumOf(b).stock_value)}</td><td><button class="btn sm" data-open="${b.id}">${esc(t('open_site'))}</button></td></tr>`).join('')
       : `<tr><td colspan="99" class="empty">${esc(t('no_buildings'))}</td></tr>`;
-    $('#tfoot', el).innerHTML = list.length ? `<tr><td colspan="7">${esc(t('total'))}</td><td class="num">${esc(money(list.reduce((s2, b) => s2 + Number(sumOf(b).stock_value), 0)))}</td><td></td></tr>` : '';
+    $('#tfoot', el).innerHTML = list.length ? `<tr><td colspan="8">${esc(t('total'))}</td><td class="num">${esc(money(list.reduce((s2, b) => s2 + Number(sumOf(b).stock_value), 0)))}</td><td></td></tr>` : '';
   };
   draw();
   $('#search', el).oninput = draw; $('#f-st', el).onchange = draw;
   $('#tbody', el).onclick = (e) => { const tr = e.target.closest('tr[data-id]'); if (tr) location.hash = `#/buildings/${tr.dataset.id}`; };
   $('#csv', el).onclick = () => downloadExcel('buildings',
-    [t('plot_code'), t('building'), t('area'), t('block'), t('plot_no'), t('client_name'), t('engineer'), t('status'), t('site_value')],
-    list.map((b) => [b.code, nm(b), b.area, b.block, b.plot_no, b.client_name, b.engineer, t(`bst_${b.status}`), sumOf(b).stock_value]), t('buildings'));
+    [t('plot_code'), t('building'), t('area'), t('block'), t('plot_no'), t('client_name'), t('engineer'), t('guard_phone'), t('status'), t('site_value')],
+    list.map((b) => [b.code, nm(b), b.area, b.block, b.plot_no, b.client_name, b.engineer, b.guard_phone, t(`bst_${b.status}`), sumOf(b).stock_value]), t('buildings'));
   $('#add', el)?.addEventListener('click', async () => { const nid = await buildingForm(); if (nid) location.hash = `#/buildings/${nid}`; });
 }
 
@@ -645,6 +645,7 @@ async function pageBuildingDetail(el, id) {
       <div><small>${esc(t('address'))}</small>${esc(bAddress(b) || '—')}</div>
       <div><small>${esc(t('client_name'))}</small>${esc(b.client_name || '—')}</div>
       <div><small>${esc(t('engineer'))}</small>${esc(b.engineer || '—')}</div>
+      <div><small>${esc(t('guard_phone'))}</small>${b.guard_phone ? `<a href="tel:${esc(b.guard_phone)}" class="tel">📞 ${esc(b.guard_phone)}</a>` : '—'}</div>
       ${b.notes ? `<div><small>${esc(t('notes'))}</small>${esc(b.notes)}</div>` : ''}
     </div></div>
     <div class="grid kpis">
