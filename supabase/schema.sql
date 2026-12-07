@@ -1,0 +1,733 @@
+-- =====================================================================
+--  نظام إدارة المشتريات والمخازن - Procurement & Inventory System
+--  Run this whole file once in Supabase: SQL Editor -> New query -> Run
+-- =====================================================================
+
+-- ---------- Roles ----------
+do $$ begin
+  create type app_role as enum ('admin', 'general_manager', 'purchasing', 'storekeeper', 'requester', 'viewer');
+exception when duplicate_object then null; end $$;
+-- admin = مدير النظام | general_manager = المدير العام | purchasing = مدير المشتريات
+-- storekeeper = أمين المخزن | requester = مقدم طلب | viewer = مشاهد فقط
+alter type app_role add value if not exists 'general_manager';
+alter type app_role add value if not exists 'requester';
+
+-- ---------- Profiles (one per auth user) ----------
+create table if not exists public.profiles (
+  id          uuid primary key references auth.users(id) on delete cascade,
+  email       text,
+  full_name   text,
+  role        app_role not null default 'viewer',
+  active      boolean not null default true,
+  created_at  timestamptz not null default now()
+);
+
+-- First user to sign up becomes admin, everyone else starts as viewer
+create or replace function public.handle_new_user()
+returns trigger language plpgsql security definer set search_path = public as $$
+begin
+  insert into public.profiles (id, email, full_name, role)
+  values (
+    new.id,
+    new.email,
+    coalesce(new.raw_user_meta_data->>'full_name', split_part(new.email, '@', 1)),
+    case when exists (select 1 from public.profiles) then 'viewer'::app_role else 'admin'::app_role end
+  );
+  return new;
+end $$;
+
+drop trigger if exists on_auth_user_created on auth.users;
+create trigger on_auth_user_created
+  after insert on auth.users
+  for each row execute function public.handle_new_user();
+
+-- Users who signed up before this script ran get a profile; the earliest becomes admin if there is none
+insert into public.profiles (id, email, full_name, role)
+select u.id, u.email, coalesce(u.raw_user_meta_data->>'full_name', split_part(u.email, '@', 1)), 'viewer'
+  from auth.users u
+ where not exists (select 1 from public.profiles p where p.id = u.id);
+update public.profiles set role = 'admin'
+ where id = (select id from public.profiles order by created_at, id limit 1)
+   and not exists (select 1 from public.profiles where role = 'admin');
+
+-- Role helpers (security definer so they bypass RLS on profiles)
+create or replace function public.my_role()
+returns app_role language sql stable security definer set search_path = public as $$
+  select role from public.profiles where id = auth.uid() and active
+$$;
+
+drop function if exists public.has_role(app_role[]) cascade;  -- old version (policies are recreated below)
+create or replace function public.has_role(roles text[])
+returns boolean language sql stable security definer set search_path = public as $$
+  select coalesce((select role::text = any(roles) from public.profiles where id = auth.uid() and active), false)
+$$;
+
+-- ---------- Master data ----------
+create table if not exists public.warehouses (
+  id          bigint generated always as identity primary key,
+  code        text not null unique,
+  name_ar     text not null,
+  name_en     text,
+  location    text,
+  kind        text not null default 'main' check (kind in ('main', 'site')),  -- main = مخزن رئيسي, site = مخزن قسيمة
+  active      boolean not null default true,
+  created_at  timestamptz not null default now()
+);
+alter table public.warehouses add column if not exists kind text not null default 'main' check (kind in ('main', 'site'));
+
+-- ---------- Buildings / plots (القسائم) — each one gets its own site warehouse ----------
+do $$ begin
+  create type building_status as enum ('planned', 'active', 'on_hold', 'completed');
+exception when duplicate_object then null; end $$;
+
+create table if not exists public.buildings (
+  id            bigint generated always as identity primary key,
+  code          text not null unique,               -- رقم/رمز القسيمة
+  name_ar       text not null,
+  name_en       text,
+  area          text,                               -- المنطقة
+  block         text,                               -- القطعة
+  plot_no       text,                               -- رقم القسيمة
+  client_name   text,                               -- المالك / العميل
+  engineer      text,                               -- المهندس المسؤول
+  status        building_status not null default 'active',
+  notes         text,
+  active        boolean not null default true,
+  warehouse_id  bigint unique references public.warehouses(id),
+  created_at    timestamptz not null default now()
+);
+
+-- Create the site warehouse automatically
+create or replace function public.building_before_insert()
+returns trigger language plpgsql security definer set search_path = public as $$
+declare w_id bigint;
+begin
+  insert into warehouses (code, name_ar, name_en, location, kind, active)
+  values ('SITE-' || new.code, new.name_ar, new.name_en,
+          concat_ws(' - ', new.area, nullif('ق ' || coalesce(new.block, ''), 'ق '), nullif('قسيمة ' || coalesce(new.plot_no, ''), 'قسيمة ')),
+          'site', new.active)
+  returning id into w_id;
+  new.warehouse_id := w_id;
+  return new;
+end $$;
+drop trigger if exists trg_building_before_insert on public.buildings;
+create trigger trg_building_before_insert before insert on public.buildings
+  for each row execute function public.building_before_insert();
+
+-- Keep the site warehouse in sync with the building
+create or replace function public.building_after_update()
+returns trigger language plpgsql security definer set search_path = public as $$
+begin
+  update warehouses
+     set code = 'SITE-' || new.code, name_ar = new.name_ar, name_en = new.name_en,
+         location = concat_ws(' - ', new.area, nullif('ق ' || coalesce(new.block, ''), 'ق '), nullif('قسيمة ' || coalesce(new.plot_no, ''), 'قسيمة ')),
+         active = new.active
+   where id = new.warehouse_id;
+  return new;
+end $$;
+drop trigger if exists trg_building_after_update on public.buildings;
+create trigger trg_building_after_update after update on public.buildings
+  for each row execute function public.building_after_update();
+
+-- Deleting a building removes its warehouse (fails if the site already has movements)
+create or replace function public.building_after_delete()
+returns trigger language plpgsql security definer set search_path = public as $$
+begin
+  delete from warehouses where id = old.warehouse_id;
+  return old;
+end $$;
+drop trigger if exists trg_building_after_delete on public.buildings;
+create trigger trg_building_after_delete after delete on public.buildings
+  for each row execute function public.building_after_delete();
+
+create table if not exists public.categories (
+  id          bigint generated always as identity primary key,
+  name_ar     text not null,
+  name_en     text,
+  created_at  timestamptz not null default now()
+);
+
+create table if not exists public.items (
+  id            bigint generated always as identity primary key,
+  sku           text not null unique,
+  name_ar       text not null,
+  name_en       text,
+  category_id   bigint references public.categories(id) on delete set null,
+  unit          text not null default 'pcs',
+  reorder_level numeric(14,3) not null default 0 check (reorder_level >= 0),
+  unit_cost     numeric(14,3) not null default 0 check (unit_cost >= 0),
+  active        boolean not null default true,
+  created_at    timestamptz not null default now()
+);
+
+create table if not exists public.suppliers (
+  id              bigint generated always as identity primary key,
+  name            text not null,
+  contact_person  text,
+  phone           text,
+  email           text,
+  address         text,
+  tax_number      text,
+  active          boolean not null default true,
+  created_at      timestamptz not null default now()
+);
+
+-- ---------- Stock ----------
+create table if not exists public.stock (
+  item_id       bigint not null references public.items(id) on delete cascade,
+  warehouse_id  bigint not null references public.warehouses(id) on delete cascade,
+  quantity      numeric(14,3) not null default 0 check (quantity >= 0),
+  updated_at    timestamptz not null default now(),
+  primary key (item_id, warehouse_id)
+);
+
+do $$ begin
+  create type movement_type as enum ('receipt', 'issue', 'transfer_in', 'transfer_out', 'adjustment');
+exception when duplicate_object then null; end $$;
+
+create table if not exists public.stock_movements (
+  id            bigint generated always as identity primary key,
+  movement_type movement_type not null,
+  item_id       bigint not null references public.items(id),
+  warehouse_id  bigint not null references public.warehouses(id),
+  quantity      numeric(14,3) not null check (quantity <> 0),  -- signed: + in, - out
+  unit_cost     numeric(14,3),
+  ref_type      text,          -- 'po', 'transfer', 'manual'
+  ref_id        bigint,
+  note          text,
+  created_by    uuid default auth.uid() references public.profiles(id),
+  created_at    timestamptz not null default now()
+);
+create index if not exists stock_movements_item_idx on public.stock_movements(item_id);
+create index if not exists stock_movements_date_idx on public.stock_movements(created_at);
+
+-- Every movement updates the stock balance; negative balances are rejected
+create or replace function public.apply_stock_movement()
+returns trigger language plpgsql security definer set search_path = public as $$
+declare new_qty numeric;
+begin
+  if new.movement_type in ('receipt', 'transfer_in') and new.quantity < 0 then
+    raise exception 'Quantity must be positive for %', new.movement_type;
+  end if;
+  if new.movement_type in ('issue', 'transfer_out') and new.quantity > 0 then
+    new.quantity := -new.quantity;
+  end if;
+
+  insert into public.stock (item_id, warehouse_id, quantity)
+  values (new.item_id, new.warehouse_id, 0)
+  on conflict (item_id, warehouse_id) do nothing;
+
+  select quantity + new.quantity into new_qty from public.stock
+   where item_id = new.item_id and warehouse_id = new.warehouse_id for update;
+
+  if new_qty < 0 then
+    raise exception 'INSUFFICIENT_STOCK';
+  end if;
+
+  update public.stock
+     set quantity = new_qty, updated_at = now()
+   where item_id = new.item_id and warehouse_id = new.warehouse_id;
+  return new;
+end $$;
+
+drop trigger if exists trg_apply_stock_movement on public.stock_movements;
+create trigger trg_apply_stock_movement
+  before insert on public.stock_movements
+  for each row execute function public.apply_stock_movement();
+
+-- ---------- Purchase requests ----------
+-- Approval workflow (دورة الموافقات):
+--  1) submitted   : قدّمه مقدم الطلب          -> بانتظار مدير المشتريات
+--  2) priced      : أدخل مدير المشتريات المورد والأسعار -> بانتظار المدير العام
+--     returned    : أعاده المدير العام للتعديل -> عند مدير المشتريات
+--  3) gm_approved : وافق المدير العام          -> بانتظار الاعتماد النهائي من مدير المشتريات
+--     rejected    : رفضه المدير العام
+--  4) ordered     : اعتماد نهائي وصدر أمر الشراء
+--     cancelled   : ألغاه مقدم الطلب قبل التسعير
+do $$ begin
+  create type pr_status as enum ('submitted', 'priced', 'returned', 'gm_approved', 'rejected', 'ordered', 'cancelled');
+exception when duplicate_object then null; end $$;
+
+create table if not exists public.purchase_requests (
+  id            bigint generated always as identity primary key,
+  number        text unique,
+  warehouse_id  bigint references public.warehouses(id),
+  supplier_id   bigint references public.suppliers(id),
+  status        pr_status not null default 'submitted',
+  needed_by     date,
+  notes         text,
+  last_comment  text,
+  requested_by  uuid default auth.uid() references public.profiles(id),
+  priced_by     uuid references public.profiles(id),
+  priced_at     timestamptz,
+  gm_by         uuid references public.profiles(id),
+  gm_at         timestamptz,
+  final_by      uuid references public.profiles(id),
+  final_at      timestamptz,
+  po_id         bigint,
+  created_at    timestamptz not null default now()
+);
+
+-- Upgrade databases created by an earlier version of this script
+alter type pr_status add value if not exists 'priced';
+alter type pr_status add value if not exists 'returned';
+alter type pr_status add value if not exists 'gm_approved';
+alter type pr_status add value if not exists 'cancelled';
+alter table public.purchase_requests add column if not exists supplier_id  bigint references public.suppliers(id);
+alter table public.purchase_requests add column if not exists last_comment text;
+alter table public.purchase_requests add column if not exists priced_by    uuid references public.profiles(id);
+alter table public.purchase_requests add column if not exists priced_at    timestamptz;
+alter table public.purchase_requests add column if not exists gm_by        uuid references public.profiles(id);
+alter table public.purchase_requests add column if not exists gm_at        timestamptz;
+alter table public.purchase_requests add column if not exists final_by     uuid references public.profiles(id);
+alter table public.purchase_requests add column if not exists final_at     timestamptz;
+alter table public.purchase_requests add column if not exists po_id        bigint;
+
+create table if not exists public.purchase_request_lines (
+  id          bigint generated always as identity primary key,
+  request_id  bigint not null references public.purchase_requests(id) on delete cascade,
+  item_id     bigint not null references public.items(id),
+  quantity    numeric(14,3) not null check (quantity > 0),
+  unit_price  numeric(14,3) check (unit_price >= 0),
+  note        text
+);
+
+alter table public.purchase_request_lines add column if not exists unit_price numeric(14,3) check (unit_price >= 0);
+
+create table if not exists public.purchase_request_events (
+  id           bigint generated always as identity primary key,
+  request_id   bigint not null references public.purchase_requests(id) on delete cascade,
+  action       text not null,      -- submit, price, gm_approve, gm_reject, gm_return, final_approve, cancel
+  from_status  pr_status,
+  to_status    pr_status,
+  comment      text,
+  user_id      uuid default auth.uid() references public.profiles(id),
+  created_at   timestamptz not null default now()
+);
+create index if not exists pr_events_req_idx on public.purchase_request_events(request_id);
+
+-- ---------- Purchase orders ----------
+do $$ begin
+  create type po_status as enum ('draft', 'approved', 'sent', 'partially_received', 'received', 'cancelled');
+exception when duplicate_object then null; end $$;
+
+create table if not exists public.purchase_orders (
+  id             bigint generated always as identity primary key,
+  number         text unique,
+  supplier_id    bigint not null references public.suppliers(id),
+  warehouse_id   bigint not null references public.warehouses(id),
+  request_id     bigint references public.purchase_requests(id),
+  status         po_status not null default 'draft',
+  order_date     date not null default current_date,
+  expected_date  date,
+  notes          text,
+  created_by     uuid default auth.uid() references public.profiles(id),
+  approved_by    uuid references public.profiles(id),
+  created_at     timestamptz not null default now()
+);
+
+create table if not exists public.purchase_order_lines (
+  id            bigint generated always as identity primary key,
+  order_id      bigint not null references public.purchase_orders(id) on delete cascade,
+  item_id       bigint not null references public.items(id),
+  quantity      numeric(14,3) not null check (quantity > 0),
+  unit_price    numeric(14,3) not null default 0 check (unit_price >= 0),
+  received_qty  numeric(14,3) not null default 0 check (received_qty >= 0)
+);
+
+-- Auto document numbers: PR-2026-00001 / PO-2026-00001
+create or replace function public.set_doc_number()
+returns trigger language plpgsql as $$
+begin
+  if new.number is null then
+    new.number := TG_ARGV[0] || '-' || to_char(now(), 'YYYY') || '-' || lpad(new.id::text, 5, '0');
+  end if;
+  return new;
+end $$;
+
+drop trigger if exists trg_pr_number on public.purchase_requests;
+create trigger trg_pr_number before insert on public.purchase_requests
+  for each row execute function public.set_doc_number('PR');
+drop trigger if exists trg_po_number on public.purchase_orders;
+create trigger trg_po_number before insert on public.purchase_orders
+  for each row execute function public.set_doc_number('PO');
+
+-- ---------- Business functions (RPC) ----------
+
+-- Receive goods against a PO line
+create or replace function public.receive_po_line(p_line_id bigint, p_qty numeric, p_note text default null)
+returns void language plpgsql security definer set search_path = public as $$
+declare l record; po record; remaining numeric;
+begin
+  if not has_role(array['admin','storekeeper']::text[]) then
+    raise exception 'NOT_ALLOWED';
+  end if;
+  if p_qty is null or p_qty <= 0 then raise exception 'Quantity must be positive'; end if;
+
+  select * into l from purchase_order_lines where id = p_line_id for update;
+  if not found then raise exception 'PO line not found'; end if;
+  select * into po from purchase_orders where id = l.order_id for update;
+  if po.status not in ('approved', 'sent', 'partially_received') then
+    raise exception 'PO_NOT_RECEIVABLE';
+  end if;
+
+  remaining := l.quantity - l.received_qty;
+  if p_qty > remaining then raise exception 'OVER_RECEIPT: remaining is %', remaining; end if;
+
+  insert into stock_movements (movement_type, item_id, warehouse_id, quantity, unit_cost, ref_type, ref_id, note)
+  values ('receipt', l.item_id, po.warehouse_id, p_qty, l.unit_price, 'po', po.id, coalesce(p_note, po.number));
+
+  update purchase_order_lines set received_qty = received_qty + p_qty where id = p_line_id;
+  update items set unit_cost = l.unit_price where id = l.item_id and l.unit_price > 0;
+
+  update purchase_orders set status =
+    case when not exists (select 1 from purchase_order_lines where order_id = po.id and received_qty < quantity)
+         then 'received'::po_status else 'partially_received'::po_status end
+  where id = po.id;
+end $$;
+
+-- Transfer between warehouses (atomic)
+create or replace function public.transfer_stock(p_item bigint, p_from bigint, p_to bigint, p_qty numeric, p_note text default null)
+returns void language plpgsql security definer set search_path = public as $$
+declare t_id bigint;
+begin
+  if not has_role(array['admin','storekeeper']::text[]) then raise exception 'NOT_ALLOWED'; end if;
+  if p_from = p_to then raise exception 'SAME_WAREHOUSE'; end if;
+  if p_qty is null or p_qty <= 0 then raise exception 'Quantity must be positive'; end if;
+
+  insert into stock_movements (movement_type, item_id, warehouse_id, quantity, ref_type, note)
+  values ('transfer_out', p_item, p_from, -p_qty, 'transfer', p_note) returning id into t_id;
+  insert into stock_movements (movement_type, item_id, warehouse_id, quantity, ref_type, ref_id, note)
+  values ('transfer_in', p_item, p_to, p_qty, 'transfer', t_id, p_note);
+  update stock_movements set ref_id = t_id where id = t_id;
+end $$;
+
+-- Change PO status with role rules
+create or replace function public.set_po_status(p_id bigint, p_status po_status)
+returns void language plpgsql security definer set search_path = public as $$
+declare cur po_status;
+begin
+  select status into cur from purchase_orders where id = p_id for update;
+  if not found then raise exception 'PO not found'; end if;
+
+  if p_status = 'approved' then
+    if not has_role(array['admin','general_manager']::text[]) then raise exception 'NOT_ALLOWED'; end if;
+    if cur <> 'draft' then raise exception 'INVALID_STATUS'; end if;
+    update purchase_orders set status = 'approved', approved_by = auth.uid() where id = p_id;
+  elsif p_status = 'sent' then
+    if not has_role(array['admin','purchasing']::text[]) then raise exception 'NOT_ALLOWED'; end if;
+    if cur <> 'approved' then raise exception 'INVALID_STATUS'; end if;
+    update purchase_orders set status = 'sent' where id = p_id;
+  elsif p_status = 'cancelled' then
+    if not has_role(array['admin','purchasing']::text[]) then raise exception 'NOT_ALLOWED'; end if;
+    if cur not in ('draft', 'approved', 'sent') then raise exception 'INVALID_STATUS'; end if;
+    update purchase_orders set status = 'cancelled' where id = p_id;
+  else
+    raise exception 'INVALID_STATUS';
+  end if;
+end $$;
+
+drop function if exists public.set_pr_status(bigint, pr_status);
+drop function if exists public.pr_to_po(bigint, bigint);
+
+-- Status changes on requests are only allowed through pr_action()
+create or replace function public.guard_pr_update()
+returns trigger language plpgsql as $$
+begin
+  if coalesce(current_setting('app.pr_transition', true), '') <> 'on' and (
+       new.status is distinct from old.status or new.requested_by is distinct from old.requested_by
+    or new.gm_by is distinct from old.gm_by or new.final_by is distinct from old.final_by
+    or new.po_id is distinct from old.po_id or new.number is distinct from old.number) then
+    raise exception 'NOT_ALLOWED';
+  end if;
+  return new;
+end $$;
+drop trigger if exists trg_guard_pr_update on public.purchase_requests;
+create trigger trg_guard_pr_update before update on public.purchase_requests
+  for each row execute function public.guard_pr_update();
+
+-- Log the initial submission
+create or replace function public.pr_after_insert()
+returns trigger language plpgsql security definer set search_path = public as $$
+begin
+  insert into purchase_request_events (request_id, action, to_status, user_id)
+  values (new.id, 'submit', new.status, coalesce(new.requested_by, auth.uid()));
+  return new;
+end $$;
+drop trigger if exists trg_pr_after_insert on public.purchase_requests;
+create trigger trg_pr_after_insert after insert on public.purchase_requests
+  for each row execute function public.pr_after_insert();
+
+-- One function for every workflow step. Returns the new PO id on final approval.
+create or replace function public.pr_action(p_id bigint, p_action text, p_comment text default null)
+returns bigint language plpgsql security definer set search_path = public as $$
+declare pr record; nxt pr_status; po_new bigint; c text := nullif(trim(p_comment), '');
+begin
+  select * into pr from purchase_requests where id = p_id for update;
+  if not found then raise exception 'PR not found'; end if;
+
+  if p_action = 'price' then                       -- مدير المشتريات: إرسال للمدير العام
+    if not has_role(array['admin','purchasing']::text[]) then raise exception 'NOT_ALLOWED'; end if;
+    if pr.status not in ('submitted', 'returned') then raise exception 'INVALID_STATUS'; end if;
+    if pr.supplier_id is null then raise exception 'NEED_SUPPLIER'; end if;
+    if not exists (select 1 from purchase_request_lines where request_id = p_id) then raise exception 'NEED_LINES'; end if;
+    if exists (select 1 from purchase_request_lines where request_id = p_id and coalesce(unit_price, 0) <= 0) then
+      raise exception 'NEED_PRICES';
+    end if;
+    nxt := 'priced';
+    perform set_config('app.pr_transition', 'on', true);
+    update purchase_requests set status = nxt, priced_by = auth.uid(), priced_at = now(), last_comment = c where id = p_id;
+
+  elsif p_action in ('gm_approve', 'gm_reject', 'gm_return') then   -- المدير العام
+    if not has_role(array['admin','general_manager']::text[]) then raise exception 'NOT_ALLOWED'; end if;
+    if pr.status <> 'priced' then raise exception 'INVALID_STATUS'; end if;
+    if p_action <> 'gm_approve' and c is null then raise exception 'NEED_COMMENT'; end if;
+    nxt := case p_action when 'gm_approve' then 'gm_approved' when 'gm_reject' then 'rejected' else 'returned' end;
+    perform set_config('app.pr_transition', 'on', true);
+    update purchase_requests set status = nxt, gm_by = auth.uid(), gm_at = now(), last_comment = c where id = p_id;
+
+  elsif p_action = 'final_approve' then            -- مدير المشتريات: اعتماد نهائي وإصدار أمر الشراء
+    if not has_role(array['admin','purchasing']::text[]) then raise exception 'NOT_ALLOWED'; end if;
+    if pr.status <> 'gm_approved' then raise exception 'INVALID_STATUS'; end if;
+    insert into purchase_orders (supplier_id, warehouse_id, request_id, notes, status, approved_by, created_by)
+    values (pr.supplier_id, pr.warehouse_id, pr.id, pr.notes, 'approved', pr.gm_by, auth.uid())
+    returning id into po_new;
+    insert into purchase_order_lines (order_id, item_id, quantity, unit_price)
+    select po_new, item_id, quantity, unit_price from purchase_request_lines where request_id = p_id order by id;
+    nxt := 'ordered';
+    perform set_config('app.pr_transition', 'on', true);
+    update purchase_requests set status = nxt, final_by = auth.uid(), final_at = now(), po_id = po_new where id = p_id;
+
+  elsif p_action = 'cancel' then                   -- مقدم الطلب قبل التسعير
+    if pr.status <> 'submitted' then raise exception 'INVALID_STATUS'; end if;
+    if pr.requested_by <> auth.uid() and not has_role(array['admin']::text[]) then raise exception 'NOT_ALLOWED'; end if;
+    nxt := 'cancelled';
+    perform set_config('app.pr_transition', 'on', true);
+    update purchase_requests set status = nxt, last_comment = c where id = p_id;
+
+  else
+    raise exception 'INVALID_STATUS';
+  end if;
+
+  perform set_config('app.pr_transition', 'off', true);
+  insert into purchase_request_events (request_id, action, from_status, to_status, comment)
+  values (p_id, p_action, pr.status, nxt, c);
+  return po_new;
+end $$;
+
+-- ---------- Reporting views ----------
+create or replace view public.v_stock with (security_invoker = true) as
+select s.item_id, s.warehouse_id, s.quantity, s.updated_at,
+       i.sku, i.name_ar as item_name_ar, i.name_en as item_name_en, i.unit, i.reorder_level, i.unit_cost,
+       w.code as warehouse_code, w.name_ar as warehouse_name_ar, w.name_en as warehouse_name_en,
+       c.name_ar as category_name_ar, c.name_en as category_name_en,
+       s.quantity * i.unit_cost as stock_value,
+       w.kind as warehouse_kind, b.id as building_id
+  from stock s
+  join items i on i.id = s.item_id
+  join warehouses w on w.id = s.warehouse_id
+  left join buildings b on b.warehouse_id = w.id
+  left join categories c on c.id = i.category_id;
+
+-- Purchase price history per item (from approved purchase orders; drafts & cancelled excluded)
+-- آخر سعر شراء، أعلى سعر، أقل سعر، المتوسط الحسابي
+create or replace view public.v_item_price_stats with (security_invoker = true) as
+with p as (
+  select l.item_id, l.unit_price, o.order_date, o.created_at, o.number, s.name as supplier_name
+    from purchase_order_lines l
+    join purchase_orders o on o.id = l.order_id
+    left join suppliers s on s.id = o.supplier_id
+   where o.status not in ('draft', 'cancelled') and l.unit_price > 0
+)
+select item_id,
+       count(*)                       as purchases,
+       (array_agg(unit_price    order by order_date desc, created_at desc))[1] as last_price,
+       (array_agg(order_date    order by order_date desc, created_at desc))[1] as last_date,
+       (array_agg(supplier_name order by order_date desc, created_at desc))[1] as last_supplier,
+       (array_agg(number        order by order_date desc, created_at desc))[1] as last_po,
+       max(unit_price)                as max_price,
+       min(unit_price)                as min_price,
+       round(avg(unit_price), 3)      as avg_price
+  from p
+ group by item_id;
+
+-- Stock value & item count per building
+create or replace view public.v_building_summary with (security_invoker = true) as
+select b.id as building_id,
+       coalesce(sum(s.quantity * i.unit_cost), 0) as stock_value,
+       count(*) filter (where s.quantity > 0) as item_count
+  from buildings b
+  left join stock s on s.warehouse_id = b.warehouse_id
+  left join items i on i.id = s.item_id
+ group by b.id;
+
+create or replace view public.v_item_totals with (security_invoker = true) as
+select i.id as item_id, i.sku, i.name_ar, i.name_en, i.unit, i.reorder_level, i.unit_cost, i.active,
+       coalesce(sum(s.quantity), 0) as total_qty,
+       coalesce(sum(s.quantity), 0) * i.unit_cost as total_value,
+       coalesce(sum(s.quantity), 0) <= i.reorder_level as below_reorder
+  from items i
+  left join stock s on s.item_id = i.id
+ group by i.id;
+
+-- ---------- Row Level Security ----------
+alter table public.profiles               enable row level security;
+alter table public.warehouses             enable row level security;
+alter table public.buildings              enable row level security;
+alter table public.categories             enable row level security;
+alter table public.items                  enable row level security;
+alter table public.suppliers              enable row level security;
+alter table public.stock                  enable row level security;
+alter table public.stock_movements        enable row level security;
+alter table public.purchase_requests      enable row level security;
+alter table public.purchase_request_lines enable row level security;
+alter table public.purchase_request_events enable row level security;
+alter table public.purchase_orders        enable row level security;
+alter table public.purchase_order_lines   enable row level security;
+
+-- helper macro: drop & create policies
+do $$
+declare t text;
+begin
+  -- Every active signed-in user can read everything
+  foreach t in array array['profiles','warehouses','buildings','categories','items','suppliers','stock','stock_movements',
+                           'purchase_orders','purchase_order_lines']
+  loop
+    execute format('drop policy if exists "read_all" on public.%I', t);
+    execute format('create policy "read_all" on public.%I for select to authenticated using (public.my_role() is not null)', t);
+  end loop;
+end $$;
+
+-- Profiles: admin manages roles; users may edit their own name only (role guarded by trigger)
+drop policy if exists "admin_update_profiles" on public.profiles;
+create policy "admin_update_profiles" on public.profiles for update to authenticated
+  using (public.has_role(array['admin']::text[]) or id = auth.uid())
+  with check (public.has_role(array['admin']::text[]) or id = auth.uid());
+
+create or replace function public.guard_profile_role()
+returns trigger language plpgsql security definer set search_path = public as $$
+begin
+  if (new.role is distinct from old.role or new.active is distinct from old.active)
+     and not has_role(array['admin']::text[]) then
+    raise exception 'NOT_ALLOWED';
+  end if;
+  if old.id = auth.uid() and (new.role <> 'admin' or not new.active) and old.role = 'admin'
+     and not exists (select 1 from profiles where role = 'admin' and active and id <> old.id) then
+    raise exception 'LAST_ADMIN';
+  end if;
+  return new;
+end $$;
+drop trigger if exists trg_guard_profile_role on public.profiles;
+create trigger trg_guard_profile_role before update on public.profiles
+  for each row execute function public.guard_profile_role();
+
+-- Master data write policies
+do $$
+declare r record;
+begin
+  for r in select * from (values
+      ('warehouses', 'admin,storekeeper'),
+      ('buildings',  'admin,storekeeper,purchasing'),
+      ('categories', 'admin,storekeeper,purchasing'),
+      ('items',      'admin,storekeeper,purchasing'),
+      ('suppliers',  'admin,purchasing')
+    ) as v(tbl, roles)
+  loop
+    execute format('drop policy if exists "write_insert" on public.%I', r.tbl);
+    execute format('drop policy if exists "write_update" on public.%I', r.tbl);
+    execute format('drop policy if exists "write_delete" on public.%I', r.tbl);
+    execute format($p$create policy "write_insert" on public.%I for insert to authenticated
+                     with check (public.has_role(string_to_array(%L, ',')::text[]))$p$, r.tbl, r.roles);
+    execute format($p$create policy "write_update" on public.%I for update to authenticated
+                     using (public.has_role(string_to_array(%L, ',')::text[]))
+                     with check (public.has_role(string_to_array(%L, ',')::text[]))$p$, r.tbl, r.roles, r.roles);
+    execute format($p$create policy "write_delete" on public.%I for delete to authenticated
+                     using (public.has_role(array['admin']::text[]))$p$, r.tbl);
+  end loop;
+end $$;
+
+-- Stock movements: storekeepers insert manual issue/adjustment/receipt; no edits or deletes (audit trail)
+drop policy if exists "movements_insert" on public.stock_movements;
+create policy "movements_insert" on public.stock_movements for insert to authenticated
+  with check (public.has_role(array['admin','storekeeper']::text[])
+              and movement_type in ('receipt','issue','adjustment')
+              and created_by = auth.uid());
+
+-- Purchase requests
+-- Who sees a request: the person who submitted it, plus all staff except "requester" role
+create or replace function public.can_see_pr(p_requested_by uuid)
+returns boolean language sql stable security definer set search_path = public as $$
+  select my_role() is not null and (my_role()::text <> 'requester' or p_requested_by = auth.uid())
+$$;
+-- Who may edit a request's content (lines, supplier, notes) in its current status
+create or replace function public.can_edit_pr(p_id bigint)
+returns boolean language sql stable security definer set search_path = public as $$
+  select exists (select 1 from purchase_requests r where r.id = p_id and (
+           (r.status::text = 'submitted' and r.requested_by = auth.uid())
+        or (r.status::text in ('submitted', 'returned') and has_role(array['admin','purchasing']::text[]))))
+$$;
+
+drop policy if exists "read_all" on public.purchase_requests;
+drop policy if exists "pr_read" on public.purchase_requests;
+create policy "pr_read" on public.purchase_requests for select to authenticated using (public.can_see_pr(requested_by));
+drop policy if exists "read_all" on public.purchase_request_lines;
+drop policy if exists "prl_read" on public.purchase_request_lines;
+create policy "prl_read" on public.purchase_request_lines for select to authenticated
+  using (exists (select 1 from public.purchase_requests r where r.id = request_id and public.can_see_pr(r.requested_by)));
+drop policy if exists "pre_read" on public.purchase_request_events;
+create policy "pre_read" on public.purchase_request_events for select to authenticated
+  using (exists (select 1 from public.purchase_requests r where r.id = request_id and public.can_see_pr(r.requested_by)));
+
+drop policy if exists "pr_insert" on public.purchase_requests;
+create policy "pr_insert" on public.purchase_requests for insert to authenticated
+  with check (public.has_role(array['admin','purchasing','storekeeper','requester']::text[])
+              and status = 'submitted' and requested_by = auth.uid());
+drop policy if exists "pr_update" on public.purchase_requests;
+create policy "pr_update" on public.purchase_requests for update to authenticated
+  using (public.can_edit_pr(id)) with check (true);
+drop policy if exists "pr_delete" on public.purchase_requests;
+create policy "pr_delete" on public.purchase_requests for delete to authenticated
+  using (status = 'submitted' and (requested_by = auth.uid() or public.has_role(array['admin']::text[])));
+
+drop policy if exists "prl_write" on public.purchase_request_lines;
+create policy "prl_write" on public.purchase_request_lines for all to authenticated
+  using (public.can_edit_pr(request_id)) with check (public.can_edit_pr(request_id));
+
+-- Purchase orders: purchasing/admin create & edit while draft
+drop policy if exists "po_insert" on public.purchase_orders;
+create policy "po_insert" on public.purchase_orders for insert to authenticated
+  with check (public.has_role(array['admin','purchasing']::text[]) and status = 'draft');
+drop policy if exists "po_update" on public.purchase_orders;
+create policy "po_update" on public.purchase_orders for update to authenticated
+  using (status = 'draft' and public.has_role(array['admin','purchasing']::text[]))
+  with check (status = 'draft');
+drop policy if exists "po_delete" on public.purchase_orders;
+create policy "po_delete" on public.purchase_orders for delete to authenticated
+  using (status = 'draft' and public.has_role(array['admin','purchasing']::text[]));
+
+drop policy if exists "pol_write" on public.purchase_order_lines;
+create policy "pol_write" on public.purchase_order_lines for all to authenticated
+  using (public.has_role(array['admin','purchasing']::text[])
+         and exists (select 1 from public.purchase_orders o where o.id = order_id and o.status = 'draft'))
+  with check (public.has_role(array['admin','purchasing']::text[])
+         and exists (select 1 from public.purchase_orders o where o.id = order_id and o.status = 'draft'));
+
+-- ---------- Grants ----------
+grant usage on schema public to anon, authenticated;
+grant select, insert, update, delete on all tables in schema public to authenticated;
+grant usage, select on all sequences in schema public to authenticated;
+grant execute on all functions in schema public to authenticated;
+revoke execute on function public.handle_new_user() from authenticated, anon, public;
+revoke execute on function public.apply_stock_movement() from authenticated, anon, public;
+revoke execute on function public.building_before_insert() from authenticated, anon, public;
+revoke execute on function public.pr_after_insert() from authenticated, anon, public;
+revoke execute on function public.building_after_update() from authenticated, anon, public;
+revoke execute on function public.building_after_delete() from authenticated, anon, public;
+-- Security hardening: nothing callable without signing in; trigger functions not callable through the API
+alter function public.guard_pr_update() set search_path = public;
+alter function public.set_doc_number() set search_path = public;
+revoke execute on all functions in schema public from anon, public;
+alter default privileges in schema public revoke execute on functions from anon, public;
+revoke execute on function public.guard_profile_role() from authenticated;
+revoke execute on function public.guard_pr_update() from authenticated;
+revoke execute on function public.set_doc_number() from authenticated;

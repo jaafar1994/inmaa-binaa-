@@ -1,0 +1,1494 @@
+import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
+import { SUPABASE_URL, SUPABASE_ANON_KEY, COMPANY_NAME, SYSTEM_NAME, LOGO, CURRENCY } from './config.js';
+import { dict } from './i18n.js';
+
+// =====================================================================
+//  State & helpers
+// =====================================================================
+const configured = !SUPABASE_URL.includes('YOUR-PROJECT') && !SUPABASE_ANON_KEY.includes('YOUR-ANON');
+const sb = configured ? createClient(SUPABASE_URL, SUPABASE_ANON_KEY) : null;
+
+const state = {
+  lang: localStorage.getItem('lang') || 'ar',
+  session: null,
+  profile: null,
+  refs: { warehouses: [], categories: [], items: [], suppliers: [], buildings: [], priceStats: {} },
+};
+
+const $ = (sel, root = document) => root.querySelector(sel);
+const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
+const t = (k) => dict[state.lang][k] ?? dict.ar[k] ?? k;
+const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const locale = () => (state.lang === 'ar' ? 'ar-KW-u-nu-latn' : 'en-US');
+const num = (v, d = 3) => (v == null || v === '' ? '' : new Intl.NumberFormat(locale(), { maximumFractionDigits: d }).format(Number(v)));
+const money = (v) => `${new Intl.NumberFormat(locale(), { minimumFractionDigits: 3, maximumFractionDigits: 3 }).format(Number(v || 0))} ${CURRENCY[state.lang]}`;
+const dt = (v, withTime = false) => (v ? new Date(v).toLocaleString(locale(), withTime
+  ? { dateStyle: 'medium', timeStyle: 'short' } : { dateStyle: 'medium' }) : '');
+const nm = (row, base = 'name') => (row ? (state.lang === 'ar' ? row[`${base}_ar`] : row[`${base}_en`] || row[`${base}_ar`]) : '');
+const today = () => new Date().toISOString().slice(0, 10);
+
+const ROLES = ['admin', 'general_manager', 'purchasing', 'storekeeper', 'requester', 'viewer'];
+const PERMS = {
+  warehouses: ['admin', 'storekeeper'],
+  buildings: ['admin', 'storekeeper', 'purchasing'],
+  items: ['admin', 'storekeeper', 'purchasing'],
+  categories: ['admin', 'storekeeper', 'purchasing'],
+  suppliers: ['admin', 'purchasing'],
+  move: ['admin', 'storekeeper'],
+  pr: ['admin', 'purchasing', 'storekeeper', 'requester'],
+  price: ['admin', 'purchasing'],
+  gm: ['admin', 'general_manager'],
+  po: ['admin', 'purchasing'],
+  approve: ['admin', 'general_manager'],
+  receive: ['admin', 'storekeeper'],
+  users: ['admin'],
+  delete: ['admin'],
+};
+const can = (p) => !!state.profile && state.profile.active && PERMS[p].includes(state.profile.role);
+
+function toast(msg, isError = false) {
+  const el = document.createElement('div');
+  el.className = `toast${isError ? ' error' : ''}`;
+  el.textContent = msg;
+  $('#toast-root').appendChild(el);
+  setTimeout(() => el.remove(), isError ? 6000 : 3000);
+}
+
+function errMsg(e) {
+  const m = e?.message || String(e);
+  for (const code of ['INSUFFICIENT_STOCK', 'NOT_ALLOWED', 'OVER_RECEIPT', 'SAME_WAREHOUSE', 'LAST_ADMIN',
+    'PR_NOT_APPROVED', 'INVALID_STATUS', 'PO_NOT_RECEIVABLE', 'NEED_SUPPLIER', 'NEED_PRICES', 'NEED_LINES', 'NEED_COMMENT']) {
+    if (m.includes(code)) return t(`err_${code}`);
+  }
+  if (e?.code === '23505') return t('err_duplicate');
+  if (e?.code === '23503') return t('err_fk');
+  if (e?.code === '42501' || m.includes('row-level security')) return t('err_NOT_ALLOWED');
+  return m;
+}
+
+// Run a supabase call; throws a readable error
+async function q(promise) {
+  const { data, error, count } = await promise;
+  if (error) throw error;
+  return count != null && data == null ? count : data;
+}
+
+function badge(status) {
+  const cls = { approved: 'info', sent: 'info', submitted: 'warn', draft: '', partially_received: 'warn',
+    received: 'ok', ordered: 'ok', rejected: 'danger', cancelled: 'danger' }[status] ?? '';
+  return `<span class="badge ${cls}">${esc(t(`st_${status}`))}</span>`;
+}
+
+function downloadCSV(filename, headers, rows) {
+  const line = (arr) => arr.map((v) => `"${String(v ?? '').replace(/"/g, '""')}"`).join(',');
+  const csv = '﻿' + [line(headers), ...rows.map(line)].join('\r\n');
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+  a.download = filename;
+  a.click();
+  URL.revokeObjectURL(a.href);
+}
+
+const options = (list, { value = 'id', label, selected, empty } = {}) =>
+  (empty !== undefined ? `<option value="">${esc(empty)}</option>` : '') +
+  list.map((r) => `<option value="${esc(r[value])}" ${String(r[value]) === String(selected ?? '') ? 'selected' : ''}>${esc(label(r))}</option>`).join('');
+const itemLabel = (i) => `${i.sku} — ${nm(i)}`;
+// Purchase price history per item: last / min / max / average
+const pstat = (itemId) => state.refs.priceStats[itemId];
+function priceHistoryHtml(itemId, price = null) {
+  const p = pstat(itemId);
+  if (!p) return `<span class="ph-none">${esc(t('no_price_history'))}</span>`;
+  const flag = price > 0 && Number(price) > Number(p.avg_price) ? `<span class="ph-flag up" title="${esc(t('above_avg'))}">▲ ${num(((price - p.avg_price) / p.avg_price) * 100, 1)}%</span>`
+    : price > 0 && Number(price) < Number(p.avg_price) ? `<span class="ph-flag down" title="${esc(t('below_avg'))}">▼ ${num(((p.avg_price - price) / p.avg_price) * 100, 1)}%</span>` : '';
+  return `<div class="ph" title="${esc(`${t('last_price')}: ${p.last_supplier ?? ''} — ${p.last_po ?? ''} (${dt(p.last_date)})`)}">
+    <span><small>${esc(t('ph_last'))}</small>${num(p.last_price)}</span><span><small>${esc(t('ph_min'))}</small>${num(p.min_price)}</span>
+    <span><small>${esc(t('ph_max'))}</small>${num(p.max_price)}</span><span><small>${esc(t('ph_avg'))}</small>${num(p.avg_price)}</span>${flag}</div>`;
+}
+const whLabel = (w) => (w.kind === 'site' ? `${nm(w)} (${w.code.replace(/^SITE-/, '')})` : `${w.code} — ${nm(w)}`);
+// Warehouse <select> options grouped: main warehouses / building (plot) warehouses
+function whOptions({ selected, empty, all = false, only } = {}) {
+  let list = all ? state.refs.warehouses : state.refs.warehouses.filter((w) => w.active);
+  if (only) list = list.filter((w) => w.kind === only);
+  const groups = [[t('wh_main'), list.filter((w) => w.kind !== 'site')], [t('wh_sites'), list.filter((w) => w.kind === 'site')]];
+  return (empty !== undefined ? `<option value="">${esc(empty)}</option>` : '') + groups.filter(([, l]) => l.length)
+    .map(([g, l]) => `<optgroup label="${esc(g)}">${options(l, { label: whLabel, selected })}</optgroup>`).join('');
+}
+
+// Kuwait Towers silhouette (simplified, original drawing)
+const TOWERS_SVG = `<svg class="towers" viewBox="0 0 120 160" aria-hidden="true">
+  <defs><pattern id="disc" width="5" height="5" patternUnits="userSpaceOnUse"><circle cx="2.5" cy="2.5" r="1.1" fill="currentColor" opacity=".45"/></pattern></defs>
+  <polygon points="58.6,4 61.4,4 64,160 56,160" fill="currentColor"/>
+  <circle cx="60" cy="96" r="19" fill="currentColor"/><circle cx="60" cy="96" r="19" fill="url(#disc)" style="color:#000"/>
+  <rect x="40" y="94" width="40" height="4" rx="2" fill="var(--sand, #e9dcc0)" opacity=".55"/>
+  <circle cx="60" cy="56" r="10" fill="currentColor"/><circle cx="60" cy="56" r="10" fill="url(#disc)" style="color:#000"/>
+  <polygon points="87.2,48 88.8,48 91.5,160 84.5,160" fill="currentColor"/>
+  <circle cx="88" cy="112" r="13" fill="currentColor"/><circle cx="88" cy="112" r="13" fill="url(#disc)" style="color:#000"/>
+  <polygon points="31.4,66 32.6,66 34.5,160 29.5,160" fill="currentColor"/>
+  <rect x="10" y="156" width="100" height="4" rx="2" fill="currentColor"/>
+</svg>`;
+const SADU = '<div class="sadu" aria-hidden="true"></div>';
+const FLAG = '<div class="flag-stripe" aria-hidden="true"><i></i></div>';
+
+// =====================================================================
+//  Modal
+// =====================================================================
+function openModal({ title, body, wide = false, submitLabel = t('save'), onSubmit, onOpen, footer = true }) {
+  return new Promise((resolve) => {
+    const root = $('#modal-root');
+    root.innerHTML = `
+      <div class="modal-back">
+        <form class="modal ${wide ? 'wide' : ''}" novalidate>
+          <div class="modal-head">${esc(title)}</div>
+          <div class="modal-body">${body}</div>
+          ${footer ? `<div class="modal-foot">
+            <button type="button" class="btn" data-close>${esc(onSubmit ? t('cancel') : t('close'))}</button>
+            ${onSubmit ? `<button type="submit" class="btn primary">${esc(submitLabel)}</button>` : ''}
+          </div>` : ''}
+        </form>
+      </div>`;
+    const form = $('form', root);
+    const onKey = (e) => { if (e.key === 'Escape') close(null); };
+    const close = (val) => { document.removeEventListener('keydown', onKey); root.innerHTML = ''; resolve(val); };
+    document.addEventListener('keydown', onKey);
+    $$('[data-close]', root).forEach((b) => b.addEventListener('click', () => close(null)));
+    $('.modal-back', root).addEventListener('mousedown', (e) => { if (e.target.classList.contains('modal-back')) close(null); });
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      if (!onSubmit) return close(null);
+      for (const el of $$('[required]', form)) {
+        if (!String(el.value).trim()) { toast(t('err_required'), true); el.focus(); return; }
+      }
+      const btn = $('button[type=submit]', form);
+      btn.disabled = true;
+      try {
+        const res = await onSubmit(form);
+        if (res !== false) close(res ?? true);
+      } catch (err) {
+        toast(errMsg(err), true);
+      } finally { btn.disabled = false; }
+    });
+    onOpen?.(form, close);
+    $('input:not([type=hidden]), select, textarea', form)?.focus();
+  });
+}
+
+const confirmBox = (msg) => openModal({ title: msg, body: '', submitLabel: t('yes'), onSubmit: async () => true });
+
+function fieldHtml(f, val) {
+  const cls = `field ${f.req ? 'req' : ''} ${f.full ? 'full' : ''}`;
+  const v = val ?? f.default ?? '';
+  const req = f.req ? 'required' : '';
+  if (f.type === 'checkbox') {
+    return `<label class="check ${f.full ? 'full' : ''}"><input type="checkbox" name="${f.k}" ${val ?? f.default ?? true ? 'checked' : ''}> ${esc(t(f.label || f.k))}</label>`;
+  }
+  let input;
+  if (f.type === 'select') input = `<select name="${f.k}" ${req}>${f.options(v)}</select>`;
+  else if (f.type === 'textarea') input = `<textarea name="${f.k}" rows="3" ${req}>${esc(v)}</textarea>`;
+  else input = `<input name="${f.k}" type="${f.type || 'text'}" value="${esc(v)}" ${f.step ? `step="${f.step}"` : ''} ${req}>`;
+  return `<label class="${cls}"><span>${esc(t(f.label || f.k))}</span>${input}</label>${f.hint ? `<div class="hint">${esc(t(f.hint))}</div>` : ''}`;
+}
+
+function readFields(form, fields) {
+  const out = {};
+  for (const f of fields) {
+    const el = form.elements[f.k];
+    if (!el) continue;
+    if (f.type === 'checkbox') out[f.k] = el.checked;
+    else if (f.type === 'number') out[f.k] = el.value === '' ? null : Number(el.value);
+    else if (f.type === 'select') out[f.k] = el.value === '' ? null : (f.numeric === false ? el.value : Number(el.value));
+    else out[f.k] = el.value.trim() === '' ? null : el.value.trim();
+  }
+  return out;
+}
+
+// =====================================================================
+//  Reference data (cached lookups)
+// =====================================================================
+async function loadRefs() {
+  const [warehouses, categories, items, suppliers, buildings, priceRows] = await Promise.all([
+    q(sb.from('warehouses').select('*').order('code')),
+    q(sb.from('categories').select('*').order('name_ar')),
+    q(sb.from('items').select('*').order('sku')),
+    q(sb.from('suppliers').select('*').order('name')),
+    q(sb.from('buildings').select('*').order('code')),
+    q(sb.from('v_item_price_stats').select('*')),
+  ]);
+  const priceStats = Object.fromEntries(priceRows.map((r) => [r.item_id, r]));
+  Object.assign(state.refs, { warehouses, categories, items, suppliers, buildings, priceStats });
+}
+const activeW = () => state.refs.warehouses.filter((w) => w.active);
+const activeI = () => state.refs.items.filter((i) => i.active);
+const activeS = () => state.refs.suppliers.filter((s) => s.active);
+
+// =====================================================================
+//  Layout & router
+// =====================================================================
+const NAV = [
+  { k: 'dashboard', ico: '◧' },
+  { sec: 'sec_inventory' },
+  { k: 'stock', ico: '▦' },
+  { k: 'movements', ico: '⇄' },
+  { k: 'buildings', ico: '▙' },
+  { k: 'items', ico: '◫' },
+  { k: 'categories', ico: '≡' },
+  { k: 'warehouses', ico: '⌂' },
+  { sec: 'sec_purchasing' },
+  { k: 'requests', ico: '✎' },
+  { k: 'orders', ico: '▤' },
+  { k: 'suppliers', ico: '☖' },
+  { sec: 'sec_admin' },
+  { k: 'reports', ico: '▥' },
+  { k: 'users', ico: '☺', perm: 'users' },
+];
+
+function applyLang() {
+  document.documentElement.lang = state.lang;
+  document.documentElement.dir = state.lang === 'ar' ? 'rtl' : 'ltr';
+  document.title = `${SYSTEM_NAME[state.lang]} | ${COMPANY_NAME[state.lang]}`;
+}
+function toggleLang() {
+  state.lang = state.lang === 'ar' ? 'en' : 'ar';
+  localStorage.setItem('lang', state.lang);
+  applyLang();
+  render();
+}
+
+function renderLayout() {
+  const p = state.profile;
+  $('#app').innerHTML = `
+    <div class="layout">
+      <aside class="sidebar">
+        <div class="brand"><img class="brand-logo" src="${LOGO.light}" alt="${esc(COMPANY_NAME[state.lang])}">
+          <div class="brand-sub">${esc(SYSTEM_NAME[state.lang])}</div></div>
+        ${SADU}
+        <nav class="nav">
+          ${NAV.filter((n) => !n.perm || can(n.perm)).map((n) => n.sec
+            ? `<div class="nav-section">${esc(t(n.sec))}</div>`
+            : `<a href="#/${n.k}" data-nav="${n.k}"><span class="ico">${n.ico}</span>${esc(t(n.k))}</a>`).join('')}
+        </nav>
+        <div class="side-foot"><div class="side-towers">${TOWERS_SVG}</div><span>${esc(t('tagline'))}</span></div>
+      </aside>
+      <div class="main">
+        ${FLAG}
+        <div class="print-head"><img src="${LOGO.dark}" alt=""><span>${esc(SYSTEM_NAME[state.lang])}</span></div>
+        <header class="topbar">
+          <button class="btn menu-btn" id="menu-btn">☰</button>
+          <div class="spacer"></div>
+          <button class="btn sm install-btn" id="install-btn" hidden>⤓ ${esc(t('install_app'))}</button>
+          <button class="btn sm" id="lang-btn">${esc(t('lang_switch'))}</button>
+          <div class="user-chip"><strong>${esc(p.full_name || p.email)}</strong><small>${esc(t(`role_${p.role}`))}</small></div>
+          <button class="btn sm" id="logout-btn">${esc(t('logout'))}</button>
+        </header>
+        <main class="content" id="content"></main>
+      </div>
+      <div class="nav-backdrop" id="nav-backdrop"></div>
+    </div>`;
+  $('#lang-btn').onclick = toggleLang;
+  $('#logout-btn').onclick = () => sb.auth.signOut();
+  $('#menu-btn').onclick = () => document.body.classList.toggle('nav-open');
+  $('#nav-backdrop').onclick = () => document.body.classList.remove('nav-open');
+  setupInstallButton();
+}
+
+const ROUTES = {
+  dashboard: pageDashboard, buildings: pageBuildings, stock: pageStock, movements: pageMovements, items: pageItems,
+  categories: pageCategories, warehouses: pageWarehouses, suppliers: pageSuppliers,
+  requests: pageRequests, orders: pageOrders, reports: pageReports, users: pageUsers,
+};
+
+async function route() {
+  if (!state.profile) return;
+  document.body.classList.remove('nav-open');
+  $('#modal-root [data-close]')?.click(); // close any open dialog when the page changes (phone back button)
+  const [name = 'dashboard', id] = location.hash.replace(/^#\/?/, '').split('/');
+  const page = ROUTES[name] ? name : 'dashboard';
+  $$('[data-nav]').forEach((a) => a.classList.toggle('active', a.dataset.nav === page));
+  const el = $('#content');
+  if (!el) return;
+  el.innerHTML = `<div class="empty">${esc(t('loading'))}</div>`;
+  try {
+    await ROUTES[page](el, id);
+  } catch (e) {
+    console.error(e);
+    el.innerHTML = `<div class="notice">${esc(errMsg(e))}</div>`;
+  }
+}
+
+function render() {
+  applyLang();
+  if (!configured) {
+    $('#app').innerHTML = `<div class="auth"><div class="card"><h2>⚙️</h2><p>${esc(t('err_config'))}</p></div></div>`;
+    return;
+  }
+  if (!state.session) return renderAuth();
+  if (!state.profile) {
+    $('#app').innerHTML = `<div class="auth"><div class="card"><p>${esc(t('err_NOT_ALLOWED'))}</p>
+      <button class="btn" id="logout-btn">${esc(t('logout'))}</button></div></div>`;
+    $('#logout-btn').onclick = () => sb.auth.signOut();
+    return;
+  }
+  renderLayout();
+  route();
+}
+
+window.addEventListener('hashchange', route);
+
+// =====================================================================
+//  Auth
+// =====================================================================
+function renderAuth(mode = 'login') {
+  const isLogin = mode === 'login';
+  $('#app').innerHTML = `
+    <div class="auth">
+      ${FLAG}
+      <button class="btn sm lang" id="lang-btn">${esc(t('lang_switch'))}</button>
+      <div class="auth-hero">${TOWERS_SVG}<div class="auth-hero-text">${esc(t('welcome'))}</div></div>
+      <form class="card" id="auth-form">
+        ${SADU}
+        <img class="auth-logo" src="${LOGO.dark}" alt="${esc(COMPANY_NAME[state.lang])}">
+        <h2>${esc(SYSTEM_NAME[state.lang])}</h2>
+        <p class="sub">${esc(isLogin ? t('login') : t('signup'))}</p>
+        ${isLogin ? '' : `<label class="field"><span>${esc(t('full_name'))}</span><input name="full_name" required></label>`}
+        <label class="field"><span>${esc(t('email'))}</span><input name="email" type="email" required autocomplete="email"></label>
+        <label class="field"><span>${esc(t('password'))}</span><input name="password" type="password" required minlength="6" autocomplete="${isLogin ? 'current-password' : 'new-password'}"></label>
+        <button class="btn primary" style="width:100%;justify-content:center" type="submit">${esc(isLogin ? t('login') : t('signup'))}</button>
+        <div class="switch">${esc(isLogin ? t('no_account') : t('have_account'))}
+          <a href="#" id="switch-mode">${esc(isLogin ? t('signup') : t('login'))}</a></div>
+      </form>
+    </div>`;
+  $('#lang-btn').onclick = toggleLang;
+  $('#switch-mode').onclick = (e) => { e.preventDefault(); renderAuth(isLogin ? 'signup' : 'login'); };
+  $('#auth-form').onsubmit = async (e) => {
+    e.preventDefault();
+    const f = e.target;
+    const btn = $('button[type=submit]', f);
+    btn.disabled = true;
+    try {
+      if (isLogin) {
+        const { error } = await sb.auth.signInWithPassword({ email: f.email.value.trim(), password: f.password.value });
+        if (error) throw error;
+      } else {
+        const { data, error } = await sb.auth.signUp({
+          email: f.email.value.trim(), password: f.password.value,
+          options: { data: { full_name: f.full_name.value.trim() } },
+        });
+        if (error) throw error;
+        if (!data.session) { toast(t('check_email')); renderAuth('login'); }
+      }
+    } catch (err) { toast(errMsg(err), true); } finally { btn.disabled = false; }
+  };
+}
+
+async function onSession(session) {
+  state.session = session;
+  state.profile = null;
+  if (session) {
+    try {
+      state.profile = await q(sb.from('profiles').select('*').eq('id', session.user.id).single());
+      await loadRefs();
+    } catch (e) { toast(errMsg(e), true); }
+  }
+  render();
+}
+
+// =====================================================================
+//  Generic CRUD page
+// =====================================================================
+async function crudPage(el, cfg) {
+  const canWrite = can(cfg.perm);
+  const fetchRows = () => { const qb = sb.from(cfg.table).select(cfg.select || '*').order(cfg.order || 'id'); return q(cfg.filter ? cfg.filter(qb) : qb); };
+  let rows = await fetchRows();
+  let term = '';
+
+  el.innerHTML = `
+    <div class="page-head"><h1>${esc(t(cfg.title))}</h1>
+      <button class="btn" id="csv">${esc(t('export_csv'))}</button>
+      ${canWrite ? `<button class="btn primary" id="add">+ ${esc(t('add'))}</button>` : ''}
+    </div>
+    ${state.profile.role === 'viewer' ? `<div class="notice">${esc(t('viewer_notice'))}</div>` : ''}
+    <div class="card">
+      <div class="toolbar"><input id="search" placeholder="${esc(t('search'))}"></div>
+      <div class="table-wrap"><table>
+        <thead><tr>${cfg.columns.map((c) => `<th class="${c.num ? 'num' : ''}">${esc(t(c.label || c.k))}</th>`).join('')}
+          ${canWrite ? `<th>${esc(t('actions'))}</th>` : ''}</tr></thead>
+        <tbody id="tbody"></tbody>
+      </table></div>
+    </div>`;
+
+  const cell = (c, r) => (c.render ? c.render(r) : esc(r[c.k]));
+  const draw = () => {
+    const list = rows.filter((r) => !term || cfg.columns.some((c) => String(c.text ? c.text(r) : r[c.k] ?? '').toLowerCase().includes(term)));
+    $('#tbody', el).innerHTML = list.length ? list.map((r) => `
+      <tr>${cfg.columns.map((c) => `<td class="${c.num ? 'num' : ''}">${cell(c, r)}</td>`).join('')}
+        ${canWrite ? `<td><div class="btn-row">
+          <button class="btn sm" data-edit="${r.id}">${esc(t('edit'))}</button>
+          ${can('delete') ? `<button class="btn sm danger" data-del="${r.id}">${esc(t('delete'))}</button>` : ''}
+        </div></td>` : ''}
+      </tr>`).join('') : `<tr><td colspan="99" class="empty">${esc(t('no_data'))}</td></tr>`;
+  };
+  const reload = async () => {
+    rows = await fetchRows();
+    await loadRefs();
+    draw();
+  };
+  const edit = async (row) => {
+    const done = await openModal({
+      title: `${t(row ? 'edit' : 'add')} — ${t(cfg.title)}`,
+      body: `<div class="form-grid">${cfg.fields.map((f) => fieldHtml(f, row?.[f.k])).join('')}</div>`,
+      onSubmit: async (form) => {
+        const data = readFields(form, cfg.fields);
+        if (row) await q(sb.from(cfg.table).update(data).eq('id', row.id));
+        else await q(sb.from(cfg.table).insert(data));
+        return true;
+      },
+    });
+    if (done) { toast(t('saved')); await reload(); }
+  };
+
+  draw();
+  $('#search', el).oninput = (e) => { term = e.target.value.trim().toLowerCase(); draw(); };
+  $('#csv', el).onclick = () => downloadCSV(`${cfg.table}.csv`, cfg.columns.map((c) => t(c.label || c.k)),
+    rows.map((r) => cfg.columns.map((c) => (c.text ? c.text(r) : r[c.k]))));
+  if (canWrite) {
+    $('#add', el).onclick = () => edit(null);
+    $('#tbody', el).onclick = async (e) => {
+      const id = e.target.dataset.edit || e.target.dataset.del;
+      if (!id) return;
+      const row = rows.find((r) => String(r.id) === id);
+      if (e.target.dataset.edit) return edit(row);
+      if (await confirmBox(t('confirm_delete'))) {
+        try { await q(sb.from(cfg.table).delete().eq('id', row.id)); toast(t('deleted')); await reload(); }
+        catch (err) { toast(errMsg(err), true); }
+      }
+    };
+  }
+}
+
+const yesNo = (v) => (v ? `<span class="badge ok">${esc(t('yes'))}</span>` : `<span class="badge">${esc(t('no'))}</span>`);
+
+function pageWarehouses(el) {
+  return crudPage(el, {
+    table: 'warehouses', title: 'warehouses', perm: 'warehouses', order: 'code', filter: (qb) => qb.eq('kind', 'main'),
+    columns: [{ k: 'code' }, { k: 'name_ar' }, { k: 'name_en' }, { k: 'location' }, { k: 'active', render: (r) => yesNo(r.active), text: (r) => (r.active ? t('yes') : t('no')) }],
+    fields: [{ k: 'code', req: true }, { k: 'location' }, { k: 'name_ar', req: true }, { k: 'name_en' }, { k: 'active', type: 'checkbox' }],
+  });
+}
+
+function pageCategories(el) {
+  return crudPage(el, {
+    table: 'categories', title: 'categories', perm: 'categories', order: 'name_ar',
+    columns: [{ k: 'name_ar' }, { k: 'name_en' }],
+    fields: [{ k: 'name_ar', req: true }, { k: 'name_en' }],
+  });
+}
+
+function pageSuppliers(el) {
+  return crudPage(el, {
+    table: 'suppliers', title: 'suppliers', perm: 'suppliers', order: 'name',
+    columns: [{ k: 'name' }, { k: 'contact_person' }, { k: 'phone' }, { k: 'email' }, { k: 'tax_number' },
+      { k: 'active', render: (r) => yesNo(r.active), text: (r) => (r.active ? t('yes') : t('no')) }],
+    fields: [{ k: 'name', req: true, full: true }, { k: 'contact_person' }, { k: 'phone' }, { k: 'email', type: 'email' },
+      { k: 'tax_number' }, { k: 'address', type: 'textarea', full: true }, { k: 'active', type: 'checkbox' }],
+  });
+}
+
+function pageItems(el) {
+  const catName = (r) => nm(state.refs.categories.find((c) => c.id === r.category_id));
+  return crudPage(el, {
+    table: 'items', title: 'items', perm: 'items', order: 'sku',
+    columns: [{ k: 'sku' }, { k: 'name_ar' }, { k: 'name_en' }, { k: 'category', render: (r) => esc(catName(r)), text: catName },
+      { k: 'unit' }, { k: 'reorder_level', num: true, render: (r) => num(r.reorder_level, 3) },
+      { k: 'unit_cost', num: true, render: (r) => num(r.unit_cost) },
+      { k: 'last_price', num: true, render: (r) => (pstat(r.id) ? `<span title="${esc(`${pstat(r.id).last_supplier ?? ''} — ${dt(pstat(r.id).last_date)}`)}">${num(pstat(r.id).last_price)}</span>` : '—'), text: (r) => pstat(r.id)?.last_price ?? '' },
+      { k: 'max_price', num: true, render: (r) => (pstat(r.id) ? num(pstat(r.id).max_price) : '—'), text: (r) => pstat(r.id)?.max_price ?? '' },
+      { k: 'min_price', num: true, render: (r) => (pstat(r.id) ? num(pstat(r.id).min_price) : '—'), text: (r) => pstat(r.id)?.min_price ?? '' },
+      { k: 'avg_price', num: true, render: (r) => (pstat(r.id) ? num(pstat(r.id).avg_price) : '—'), text: (r) => pstat(r.id)?.avg_price ?? '' },
+      { k: 'active', render: (r) => yesNo(r.active), text: (r) => (r.active ? t('yes') : t('no')) }],
+    fields: [{ k: 'sku', req: true }, { k: 'unit', req: true, default: state.lang === 'ar' ? 'حبة' : 'pcs' },
+      { k: 'name_ar', req: true }, { k: 'name_en' },
+      { k: 'category_id', label: 'category', type: 'select', options: (v) => options(state.refs.categories, { label: nm, selected: v, empty: '—' }) },
+      { k: 'reorder_level', type: 'number', step: 'any', default: 0 },
+      { k: 'unit_cost', type: 'number', step: '0.001', default: 0 }, { k: 'active', type: 'checkbox' }],
+  });
+}
+
+// =====================================================================
+//  Buildings / plots (القسائم) — each has its own site warehouse
+// =====================================================================
+const B_STATUSES = ['planned', 'active', 'on_hold', 'completed'];
+const bBadge = (s) => `<span class="badge ${{ active: 'ok', planned: 'info', on_hold: 'warn', completed: '' }[s]}">${esc(t(`bst_${s}`))}</span>`;
+const bAddress = (b) => [b.area, b.block && `${t('block')} ${b.block}`, b.plot_no && `${t('plot_no')} ${b.plot_no}`].filter(Boolean).join(' · ');
+const BUILDING_FIELDS = [
+  { k: 'code', label: 'plot_code', req: true, hint: 'plot_code_hint' },
+  { k: 'status', type: 'select', numeric: false, options: (v) => B_STATUSES.map((s) => `<option value="${s}" ${s === (v || 'active') ? 'selected' : ''}>${esc(t(`bst_${s}`))}</option>`).join('') },
+  { k: 'name_ar', req: true }, { k: 'name_en' },
+  { k: 'area' }, { k: 'block' }, { k: 'plot_no' }, { k: 'client_name' },
+  { k: 'engineer' }, { k: 'active', type: 'checkbox' },
+  { k: 'notes', type: 'textarea', full: true },
+];
+
+async function buildingForm(b = null) {
+  const done = await openModal({
+    title: `${t(b ? 'edit' : 'add')} — ${t('building')}`, wide: true,
+    body: `<div class="form-grid">${BUILDING_FIELDS.map((f) => fieldHtml(f, b?.[f.k])).join('')}</div>`,
+    onSubmit: async (form) => {
+      const data = readFields(form, BUILDING_FIELDS);
+      if (b) await q(sb.from('buildings').update(data).eq('id', b.id));
+      else return (await q(sb.from('buildings').insert(data).select().single())).id;
+      return b.id;
+    },
+  });
+  if (done) { await loadRefs(); toast(t('saved')); }
+  return done;
+}
+
+async function pageBuildings(el, id) {
+  if (id) return pageBuildingDetail(el, Number(id));
+  const canWrite = can('buildings');
+  const summary = await q(sb.from('v_building_summary').select('*'));
+  const sumOf = (b) => summary.find((x) => x.building_id === b.id) || { stock_value: 0, item_count: 0 };
+  el.innerHTML = `
+    <div class="page-head"><h1>${esc(t('buildings'))}</h1>
+      <button class="btn" id="csv">${esc(t('export_csv'))}</button>
+      ${canWrite ? `<button class="btn primary" id="add">+ ${esc(t('add_building'))}</button>` : ''}</div>
+    <div class="card">
+      <div class="toolbar"><input id="search" placeholder="${esc(t('search'))}">
+        <select id="f-st"><option value="">${esc(t('status'))}: ${esc(t('all'))}</option>${B_STATUSES.map((s) => `<option value="${s}">${esc(t(`bst_${s}`))}</option>`).join('')}</select></div>
+      <div class="table-wrap"><table><thead><tr>
+        <th>${esc(t('plot_code'))}</th><th>${esc(t('building'))}</th><th>${esc(t('address'))}</th><th>${esc(t('client_name'))}</th>
+        <th>${esc(t('engineer'))}</th><th>${esc(t('status'))}</th><th class="num">${esc(t('items'))}</th><th class="num">${esc(t('site_value'))}</th><th></th>
+      </tr></thead><tbody id="tbody"></tbody><tfoot id="tfoot"></tfoot></table></div>
+    </div>`;
+  let list = [];
+  const draw = () => {
+    const term = $('#search', el).value.trim().toLowerCase();
+    const st = $('#f-st', el).value;
+    list = state.refs.buildings.filter((b) => (!st || b.status === st)
+      && (!term || `${b.code} ${b.name_ar} ${b.name_en ?? ''} ${b.area ?? ''} ${b.client_name ?? ''} ${b.engineer ?? ''}`.toLowerCase().includes(term)));
+    $('#tbody', el).innerHTML = list.length ? list.map((b) => `<tr style="cursor:pointer" data-id="${b.id}">
+      <td><strong>${esc(b.code)}</strong></td><td>${esc(nm(b))}</td><td>${esc(bAddress(b))}</td><td>${esc(b.client_name)}</td>
+      <td>${esc(b.engineer)}</td><td>${bBadge(b.status)}</td><td class="num">${num(sumOf(b).item_count, 0)}</td>
+      <td class="num">${num(sumOf(b).stock_value)}</td><td><button class="btn sm" data-open="${b.id}">${esc(t('open_site'))}</button></td></tr>`).join('')
+      : `<tr><td colspan="99" class="empty">${esc(t('no_buildings'))}</td></tr>`;
+    $('#tfoot', el).innerHTML = list.length ? `<tr><td colspan="7">${esc(t('total'))}</td><td class="num">${esc(money(list.reduce((s2, b) => s2 + Number(sumOf(b).stock_value), 0)))}</td><td></td></tr>` : '';
+  };
+  draw();
+  $('#search', el).oninput = draw; $('#f-st', el).onchange = draw;
+  $('#tbody', el).onclick = (e) => { const tr = e.target.closest('tr[data-id]'); if (tr) location.hash = `#/buildings/${tr.dataset.id}`; };
+  $('#csv', el).onclick = () => downloadCSV('buildings.csv',
+    [t('plot_code'), t('building'), t('area'), t('block'), t('plot_no'), t('client_name'), t('engineer'), t('status'), t('site_value')],
+    list.map((b) => [b.code, nm(b), b.area, b.block, b.plot_no, b.client_name, b.engineer, t(`bst_${b.status}`), sumOf(b).stock_value]));
+  $('#add', el)?.addEventListener('click', async () => { const nid = await buildingForm(); if (nid) location.hash = `#/buildings/${nid}`; });
+}
+
+async function pageBuildingDetail(el, id) {
+  await loadRefs();
+  const b = state.refs.buildings.find((x) => x.id === id);
+  if (!b) { location.hash = '#/buildings'; return; }
+  const wh = b.warehouse_id;
+  const [stock, moves, orders] = await Promise.all([
+    q(sb.from('v_stock').select('*').eq('warehouse_id', wh).order('sku')),
+    q(sb.from('stock_movements').select('*, items(sku,name_ar,name_en,unit,unit_cost), warehouses(code), profiles(full_name)')
+      .eq('warehouse_id', wh).order('created_at', { ascending: false }).limit(300)),
+    q(sb.from('purchase_orders').select('id, number, status, order_date, suppliers(name), purchase_order_lines(quantity,unit_price)')
+      .eq('warehouse_id', wh).order('created_at', { ascending: false })),
+  ]);
+  const val = (m) => Number(m.quantity) * Number(m.unit_cost ?? m.items?.unit_cost ?? 0);
+  const supplied = moves.filter((m) => ['transfer_in', 'receipt'].includes(m.movement_type)).reduce((s2, m) => s2 + val(m), 0);
+  const consumed = -moves.filter((m) => m.movement_type === 'issue').reduce((s2, m) => s2 + val(m), 0);
+  const stockValue = stock.reduce((s2, r) => s2 + Number(r.stock_value || 0), 0);
+  const mainWh = state.refs.warehouses.find((w) => w.kind !== 'site' && w.active);
+  const canMove = can('move');
+
+  el.innerHTML = `
+    <div class="page-head"><a class="btn no-print" href="#/buildings">${state.lang === 'ar' ? '→' : '←'} ${esc(t('back'))}</a>
+      <h1>${esc(nm(b))} <small class="muted-code">${esc(b.code)}</small> ${bBadge(b.status)}</h1>
+      <div class="btn-row">
+        ${canMove ? `<button class="btn primary" data-act="supply">⇣ ${esc(t('supply_site'))}</button>
+          <button class="btn" data-act="consume">− ${esc(t('consume_site'))}</button>
+          <button class="btn" data-act="return">⇡ ${esc(t('return_site'))}</button>` : ''}
+        ${can('po') ? `<button class="btn" data-act="po">+ ${esc(t('po_for_site'))}</button>` : ''}
+        ${can('buildings') ? `<button class="btn" data-act="edit">${esc(t('edit'))}</button>` : ''}
+        ${can('delete') ? `<button class="btn danger" data-act="delete">${esc(t('delete'))}</button>` : ''}
+        <button class="btn" onclick="window.print()">${esc(t('print'))}</button>
+      </div></div>
+    <div class="card card-pad" style="margin-bottom:16px"><div class="meta">
+      <div><small>${esc(t('address'))}</small>${esc(bAddress(b) || '—')}</div>
+      <div><small>${esc(t('client_name'))}</small>${esc(b.client_name || '—')}</div>
+      <div><small>${esc(t('engineer'))}</small>${esc(b.engineer || '—')}</div>
+      ${b.notes ? `<div><small>${esc(t('notes'))}</small>${esc(b.notes)}</div>` : ''}
+    </div></div>
+    <div class="grid kpis">
+      <div class="card kpi"><div class="label">${esc(t('site_value'))}</div><div class="value">${esc(money(stockValue))}</div></div>
+      <div class="card kpi"><div class="label">${esc(t('supplied_value'))}</div><div class="value">${esc(money(supplied))}</div></div>
+      <div class="card kpi"><div class="label">${esc(t('consumed_value'))}</div><div class="value">${esc(money(consumed))}</div></div>
+      <div class="card kpi"><div class="label">${esc(t('items'))}</div><div class="value">${num(stock.filter((r) => Number(r.quantity) > 0).length, 0)}</div></div>
+    </div>
+    <div class="tabs no-print">
+      <button class="active" data-tab="stock">${esc(t('site_stock'))}</button>
+      <button data-tab="moves">${esc(t('movements'))} (${moves.length})</button>
+      <button data-tab="orders">${esc(t('orders'))} (${orders.length})</button>
+    </div>
+    <div class="card" id="tab-stock"><div class="table-wrap"><table><thead><tr>
+        <th>${esc(t('sku'))}</th><th>${esc(t('item'))}</th><th class="num">${esc(t('quantity'))}</th><th>${esc(t('unit'))}</th>
+        <th class="num">${esc(t('unit_cost'))}</th><th class="num">${esc(t('value'))}</th></tr></thead><tbody>
+      ${stock.filter((r) => Number(r.quantity) !== 0).map((r) => `<tr><td>${esc(r.sku)}</td><td>${esc(nm(r, 'item_name'))}</td>
+        <td class="num">${num(r.quantity, 3)}</td><td>${esc(r.unit)}</td><td class="num">${num(r.unit_cost)}</td><td class="num">${num(r.stock_value)}</td></tr>`).join('')
+        || `<tr><td colspan="99" class="empty">${esc(t('site_empty'))}</td></tr>`}
+      </tbody><tfoot><tr><td colspan="5">${esc(t('total'))}</td><td class="num">${esc(money(stockValue))}</td></tr></tfoot></table></div></div>
+    <div class="card card-pad" id="tab-moves" hidden>${movementsTable(moves)}</div>
+    <div class="card" id="tab-orders" hidden><div class="table-wrap"><table><thead><tr>
+      <th>${esc(t('number'))}</th><th>${esc(t('order_date'))}</th><th>${esc(t('supplier'))}</th><th class="num">${esc(t('total'))}</th><th>${esc(t('status'))}</th></tr></thead><tbody>
+      ${orders.map((o) => `<tr style="cursor:pointer" onclick="location.hash='#/orders/${o.id}'"><td><strong>${esc(o.number)}</strong></td><td>${esc(dt(o.order_date))}</td>
+        <td>${esc(o.suppliers?.name)}</td><td class="num">${num(poTotal(o.purchase_order_lines))}</td><td>${badge(o.status)}</td></tr>`).join('')
+        || `<tr><td colspan="99" class="empty">${esc(t('no_data'))}</td></tr>`}
+    </tbody></table></div></div>`;
+
+  $$('[data-tab]', el).forEach((btn) => { btn.onclick = () => {
+    $$('[data-tab]', el).forEach((x) => x.classList.toggle('active', x === btn));
+    ['stock', 'moves', 'orders'].forEach((k) => { $(`#tab-${k}`, el).hidden = k !== btn.dataset.tab; });
+  }; });
+  const refresh = () => pageBuildingDetail(el, id);
+  $$('[data-act]', el).forEach((btn) => { btn.onclick = async () => {
+    const act = btn.dataset.act;
+    try {
+      if (act === 'supply' && await movementForm('transfer', { wh: mainWh?.id, to: wh, title: `${t('supply_site')} — ${nm(b)}` })) { toast(t('saved')); refresh(); }
+      if (act === 'return' && await movementForm('transfer', { wh, to: mainWh?.id, title: `${t('return_site')} — ${nm(b)}` })) { toast(t('saved')); refresh(); }
+      if (act === 'consume' && await movementForm('issue', { wh, title: `${t('consume_site')} — ${nm(b)}` })) { toast(t('saved')); refresh(); }
+      if (act === 'po') { const nid = await orderForm(null, { warehouse_id: wh }); if (nid) { toast(t('saved')); location.hash = `#/orders/${nid}`; } }
+      if (act === 'edit' && await buildingForm(b)) refresh();
+      if (act === 'delete' && await confirmBox(t('confirm_delete'))) {
+        await q(sb.from('buildings').delete().eq('id', b.id));
+        await loadRefs(); toast(t('deleted')); location.hash = '#/buildings';
+      }
+    } catch (e) { toast(errMsg(e), true); }
+  }; });
+}
+
+// =====================================================================
+//  Dashboard
+// =====================================================================
+async function pageDashboard(el) {
+  const [totals, stockRows, openPO, pendingPR, recent] = await Promise.all([
+    q(sb.from('v_item_totals').select('*').eq('active', true)),
+    q(sb.from('v_stock').select('warehouse_id, stock_value')),
+    q(sb.from('purchase_orders').select('id', { count: 'exact', head: true }).in('status', ['draft', 'approved', 'sent', 'partially_received'])),
+    myInbox().length ? q(sb.from('purchase_requests').select('id', { count: 'exact', head: true }).in('status', myInbox())) : Promise.resolve(0),
+    q(sb.from('stock_movements').select('*, items(sku,name_ar,name_en,unit), warehouses(code)').order('created_at', { ascending: false }).limit(8)),
+  ]);
+  const low = totals.filter((r) => r.below_reorder && Number(r.reorder_level) > 0);
+  const totalValue = totals.reduce((s, r) => s + Number(r.total_value || 0), 0);
+  const valOf = (ids) => stockRows.filter((s) => ids.includes(s.warehouse_id)).reduce((a, s) => a + Number(s.stock_value || 0), 0);
+  const siteIds = state.refs.warehouses.filter((w) => w.kind === 'site').map((w) => w.id);
+  const byWh = state.refs.warehouses.filter((w) => w.kind !== 'site').map((w) => ({ w, v: valOf([w.id]) }));
+  if (siteIds.length) byWh.push({ w: { name_ar: `${t('wh_sites')} (${siteIds.length})`, name_en: `${t('wh_sites')} (${siteIds.length})` }, v: valOf(siteIds) });
+  const activeSites = state.refs.buildings.filter((b) => b.active && b.status === 'active').length;
+  const maxV = Math.max(1, ...byWh.map((x) => x.v));
+
+  el.innerHTML = `
+    <section class="hero">
+      <div class="hero-text">
+        <div class="hero-date">${esc(new Date().toLocaleDateString(locale(), { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }))}</div>
+        <h1>${esc(t('welcome'))}${state.lang === 'ar' ? '،' : ','} ${esc(state.profile.full_name || '')}</h1>
+        <p>${esc(t('hero_sub'))}</p>
+      </div>
+      <div class="hero-art">${TOWERS_SVG}</div>
+      ${SADU}
+    </section>
+    ${state.profile.role === 'viewer' ? `<div class="notice">${esc(t('viewer_notice'))}</div>` : ''}
+    <div class="grid kpis">
+      <div class="card kpi"><div class="label">${esc(t('kpi_items'))}</div><div class="value">${num(totals.length, 0)}</div></div>
+      <div class="card kpi"><div class="label">${esc(t('kpi_value'))}</div><div class="value">${esc(money(totalValue))}</div></div>
+      <a class="card kpi ${low.length ? 'warn' : ''}" href="#/reports/low"><div class="label">${esc(t('kpi_low'))}</div><div class="value">${num(low.length, 0)}</div></a>
+      <a class="card kpi" href="#/orders"><div class="label">${esc(t('kpi_open_po'))}</div><div class="value">${num(openPO, 0)}</div></a>
+      <a class="card kpi" href="#/requests"><div class="label">${esc(t('kpi_pending_pr'))}</div><div class="value">${num(pendingPR, 0)}</div></a>
+      <a class="card kpi" href="#/buildings"><div class="label">${esc(t('kpi_sites'))}</div><div class="value">${num(activeSites, 0)}</div></a>
+    </div>
+    <div class="grid two-col">
+      <div class="card card-pad"><h3>${esc(t('low_stock'))}</h3>
+        ${low.length ? `<div class="table-wrap"><table><thead><tr><th>${esc(t('item'))}</th><th class="num">${esc(t('quantity'))}</th><th class="num">${esc(t('reorder_level'))}</th></tr></thead><tbody>
+          ${low.slice(0, 10).map((r) => `<tr><td>${esc(r.sku)} — ${esc(nm(r))}</td><td class="num neg">${num(r.total_qty, 3)}</td><td class="num">${num(r.reorder_level, 3)}</td></tr>`).join('')}
+        </tbody></table></div>` : `<div class="empty">✓</div>`}
+      </div>
+      <div class="card card-pad"><h3>${esc(t('stock_by_wh'))}</h3>
+        ${byWh.length ? byWh.map(({ w, v }) => `<div class="bar-row"><span>${esc(nm(w))}</span><div class="bar"><i style="width:${(v / maxV) * 100}%"></i></div><span class="num">${esc(money(v))}</span></div>`).join('') : `<div class="empty">${esc(t('no_data'))}</div>`}
+      </div>
+    </div>
+    <div class="card card-pad" style="margin-top:16px"><h3>${esc(t('recent_movements'))}</h3>${movementsTable(recent)}</div>`;
+}
+
+function movementsTable(rows) {
+  if (!rows.length) return `<div class="empty">${esc(t('no_data'))}</div>`;
+  return `<div class="table-wrap"><table><thead><tr>
+      <th>${esc(t('date'))}</th><th>${esc(t('type'))}</th><th>${esc(t('item'))}</th><th>${esc(t('warehouse'))}</th>
+      <th class="num">${esc(t('quantity'))}</th><th>${esc(t('note'))}</th><th>${esc(t('user'))}</th></tr></thead><tbody>
+    ${rows.map((m) => `<tr><td>${esc(dt(m.created_at, true))}</td><td>${esc(t(`mv_${m.movement_type}`))}</td>
+      <td>${esc(m.items?.sku)} — ${esc(nm(m.items))}</td><td>${esc(m.warehouses?.code)}</td>
+      <td class="num ${m.quantity < 0 ? 'neg' : 'pos'}">${m.quantity > 0 ? '+' : ''}${num(m.quantity, 3)} ${esc(m.items?.unit)}</td>
+      <td>${esc(m.note)}</td><td>${esc(m.profiles?.full_name ?? '')}</td></tr>`).join('')}
+  </tbody></table></div>`;
+}
+
+// =====================================================================
+//  Stock
+// =====================================================================
+async function pageStock(el) {
+  const rows = await q(sb.from('v_stock').select('*').order('sku'));
+  el.innerHTML = `
+    <div class="page-head"><h1>${esc(t('stock'))}</h1><button class="btn" id="csv">${esc(t('export_csv'))}</button></div>
+    <div class="card">
+      <div class="toolbar">
+        <input id="search" placeholder="${esc(t('search'))}">
+        <select id="wh">${whOptions({ all: true, empty: `${t('warehouse')}: ${t('all')}` })}</select>
+        <label class="check" style="margin:0"><input type="checkbox" id="low"> ${esc(t('rep_low'))}</label>
+      </div>
+      <div class="table-wrap"><table><thead><tr>
+        <th>${esc(t('sku'))}</th><th>${esc(t('item'))}</th><th>${esc(t('category'))}</th><th>${esc(t('warehouse'))}</th>
+        <th class="num">${esc(t('quantity'))}</th><th>${esc(t('unit'))}</th><th class="num">${esc(t('unit_cost'))}</th><th class="num">${esc(t('value'))}</th>
+      </tr></thead><tbody id="tbody"></tbody><tfoot id="tfoot"></tfoot></table></div>
+    </div>`;
+  let list = rows;
+  const draw = () => {
+    const term = $('#search', el).value.trim().toLowerCase();
+    const wh = $('#wh', el).value;
+    const low = $('#low', el).checked;
+    list = rows.filter((r) => (!wh || String(r.warehouse_id) === wh)
+      && (!term || `${r.sku} ${r.item_name_ar} ${r.item_name_en}`.toLowerCase().includes(term))
+      && (!low || Number(r.quantity) <= Number(r.reorder_level)));
+    $('#tbody', el).innerHTML = list.length ? list.map((r) => `<tr>
+      <td>${esc(r.sku)}</td><td>${esc(nm(r, 'item_name'))}</td><td>${esc(nm(r, 'category_name'))}</td><td>${esc(nm(r, 'warehouse_name'))}</td>
+      <td class="num ${Number(r.quantity) <= Number(r.reorder_level) ? 'neg' : ''}">${num(r.quantity, 3)}</td><td>${esc(r.unit)}</td>
+      <td class="num">${num(r.unit_cost)}</td><td class="num">${num(r.stock_value)}</td></tr>`).join('')
+      : `<tr><td colspan="99" class="empty">${esc(t('no_data'))}</td></tr>`;
+    $('#tfoot', el).innerHTML = `<tr><td colspan="7">${esc(t('total'))}</td><td class="num">${esc(money(list.reduce((s, r) => s + Number(r.stock_value || 0), 0)))}</td></tr>`;
+  };
+  draw();
+  $('#search', el).oninput = draw; $('#wh', el).onchange = draw; $('#low', el).onchange = draw;
+  $('#csv', el).onclick = () => downloadCSV('stock.csv',
+    [t('sku'), t('item'), t('warehouse'), t('quantity'), t('unit'), t('unit_cost'), t('value')],
+    list.map((r) => [r.sku, nm(r, 'item_name'), nm(r, 'warehouse_name'), r.quantity, r.unit, r.unit_cost, r.stock_value]));
+}
+
+// =====================================================================
+//  Movements
+// =====================================================================
+async function pageMovements(el) {
+  const canMove = can('move');
+  el.innerHTML = `
+    <div class="page-head"><h1>${esc(t('movements'))}</h1>
+      ${canMove ? `<div class="btn-row">
+        <button class="btn primary" data-mv="receipt">+ ${esc(t('new_receipt'))}</button>
+        <button class="btn" data-mv="issue">− ${esc(t('new_issue'))}</button>
+        <button class="btn" data-mv="transfer">⇄ ${esc(t('new_transfer'))}</button>
+        <button class="btn" data-mv="adjustment">± ${esc(t('new_adjustment'))}</button>
+      </div>` : ''}
+    </div>
+    <div class="card">
+      <div class="toolbar">
+        <select id="f-type"><option value="">${esc(t('type'))}: ${esc(t('all'))}</option>
+          ${['receipt', 'issue', 'transfer_in', 'transfer_out', 'adjustment'].map((k) => `<option value="${k}">${esc(t(`mv_${k}`))}</option>`).join('')}</select>
+        <select id="f-wh">${whOptions({ all: true, empty: `${t('warehouse')}: ${t('all')}` })}</select>
+        <select id="f-item">${options(state.refs.items, { label: itemLabel, empty: `${t('item')}: ${t('all')}` })}</select>
+        <input type="date" id="f-from" title="${esc(t('date_from'))}"><input type="date" id="f-to" title="${esc(t('date_to'))}">
+        <button class="btn" id="csv">${esc(t('export_csv'))}</button>
+      </div>
+      <div id="list"></div>
+    </div>`;
+  let rows = [];
+  const load = async () => {
+    let qry = sb.from('stock_movements').select('*, items(sku,name_ar,name_en,unit), warehouses(code), profiles(full_name)')
+      .order('created_at', { ascending: false }).limit(500);
+    const v = (id) => $(id, el).value;
+    if (v('#f-type')) qry = qry.eq('movement_type', v('#f-type'));
+    if (v('#f-wh')) qry = qry.eq('warehouse_id', v('#f-wh'));
+    if (v('#f-item')) qry = qry.eq('item_id', v('#f-item'));
+    if (v('#f-from')) qry = qry.gte('created_at', v('#f-from'));
+    if (v('#f-to')) qry = qry.lt('created_at', new Date(new Date(v('#f-to')).getTime() + 864e5).toISOString());
+    rows = await q(qry);
+    $('#list', el).innerHTML = movementsTable(rows);
+  };
+  $$('.toolbar select, .toolbar input', el).forEach((i) => { i.onchange = () => load().catch((e) => toast(errMsg(e), true)); });
+  $('#csv', el).onclick = () => downloadCSV('movements.csv',
+    [t('date'), t('type'), t('sku'), t('item'), t('warehouse'), t('quantity'), t('note'), t('user')],
+    rows.map((m) => [dt(m.created_at, true), t(`mv_${m.movement_type}`), m.items?.sku, nm(m.items), m.warehouses?.code, m.quantity, m.note, m.profiles?.full_name]));
+  $$('[data-mv]', el).forEach((b) => { b.onclick = async () => { if (await movementForm(b.dataset.mv)) { toast(t('saved')); load(); } }; });
+  await load();
+}
+
+async function availableQty(itemId, whId) {
+  if (!itemId || !whId) return null;
+  const r = await q(sb.from('stock').select('quantity').eq('item_id', itemId).eq('warehouse_id', whId).maybeSingle());
+  return r ? Number(r.quantity) : 0;
+}
+
+function movementForm(kind, preset = {}) {
+  const isTransfer = kind === 'transfer';
+  const titles = { receipt: 'new_receipt', issue: 'new_issue', transfer: 'new_transfer', adjustment: 'new_adjustment' };
+  const body = `
+    <label class="field req"><span>${esc(t('item'))}</span><select name="item" required>${options(activeI(), { label: itemLabel, empty: '—' })}</select></label>
+    <div class="form-grid">
+      <label class="field req"><span>${esc(t(isTransfer ? 'from_wh' : 'warehouse'))}</span><select name="wh" required>${whOptions({ empty: '—', selected: preset.wh })}</select></label>
+      ${isTransfer ? `<label class="field req"><span>${esc(t('to_wh'))}</span><select name="to" required>${whOptions({ empty: '—', selected: preset.to })}</select></label>` : ''}
+      <label class="field req"><span>${esc(t('quantity'))}</span><input name="qty" type="number" step="any" ${kind === 'adjustment' ? '' : 'min="0"'} required></label>
+      ${kind === 'receipt' ? `<label class="field"><span>${esc(t('unit_cost'))}</span><input name="cost" type="number" step="0.001" min="0"></label>` : ''}
+    </div>
+    ${kind === 'adjustment' ? `<div class="hint">${esc(t('adj_hint'))}</div>` : ''}
+    <div class="hint" id="avail"></div>
+    <label class="field"><span>${esc(t('note'))}</span><input name="note"></label>`;
+  return openModal({
+    title: preset.title || t(titles[kind]), body,
+    onOpen: (form) => {
+      const upd = async () => {
+        const a = await availableQty(form.item.value, form.wh.value).catch(() => null);
+        $('#avail', form).textContent = a == null ? '' : `${t('available')}: ${num(a, 3)}`;
+      };
+      form.item.onchange = () => {
+        upd();
+        const it = state.refs.items.find((i) => String(i.id) === form.item.value);
+        if (form.cost && it && !form.cost.value) form.cost.value = it.unit_cost;
+      };
+      form.wh.onchange = upd;
+      if (preset.wh) upd();
+    },
+    onSubmit: async (form) => {
+      const item = Number(form.item.value);
+      const wh = Number(form.wh.value);
+      const qty = Number(form.qty.value);
+      const note = form.note.value.trim() || null;
+      if (!qty || (kind !== 'adjustment' && qty < 0)) { toast(t('err_required'), true); return false; }
+      if (isTransfer) {
+        await q(sb.rpc('transfer_stock', { p_item: item, p_from: wh, p_to: Number(form.to.value), p_qty: qty, p_note: note }));
+      } else {
+        const signed = kind === 'issue' ? -Math.abs(qty) : qty;
+        const unit_cost = kind === 'receipt' && form.cost.value !== '' ? Number(form.cost.value) : null;
+        await q(sb.from('stock_movements').insert({
+          movement_type: kind, item_id: item, warehouse_id: wh, quantity: signed, unit_cost,
+          ref_type: 'manual', note, created_by: state.session.user.id,
+        }));
+      }
+      return true;
+    },
+  });
+}
+
+// =====================================================================
+//  Lines editor (used by requests & orders)
+// =====================================================================
+function linesEditorHtml(withPrice) {
+  return `
+    <div class="table-wrap"><table class="lines-table"><thead><tr>
+      <th style="min-width:240px">${esc(t('item'))}</th><th style="width:120px">${esc(t('quantity'))}</th>
+      ${withPrice ? `<th style="width:130px">${esc(t('unit_price'))}</th><th>${esc(t('price_history'))}</th><th class="num" style="width:110px">${esc(t('total'))}</th>` : ''}<th></th>
+    </tr></thead><tbody id="lines"></tbody>
+    ${withPrice ? `<tfoot><tr><td colspan="4">${esc(t('total'))}</td><td class="num" id="grand"></td><td></td></tr></tfoot>` : ''}
+    </table></div>
+    <button type="button" class="btn sm" id="add-line" style="margin-top:8px">+ ${esc(t('add_line'))}</button>`;
+}
+
+function initLinesEditor(form, withPrice, initial = []) {
+  const body = $('#lines', form);
+  const recalc = () => {
+    if (!withPrice) return;
+    let g = 0;
+    $$('tr', body).forEach((tr) => {
+      const v = Number($('[name=lqty]', tr).value || 0) * Number($('[name=lprice]', tr).value || 0);
+      g += v;
+      $('.ltotal', tr).textContent = num(v);
+      const itemId = $('[name=litem]', tr).value;
+      const price = Number($('[name=lprice]', tr).value || 0);
+      $('.lhist', tr).innerHTML = itemId ? priceHistoryHtml(itemId, price) + (pstat(itemId) ? `<button type="button" class="btn sm ph-use" data-use="${pstat(itemId).last_price}">${esc(t('use_last'))}</button>` : '') : '';
+      const p = pstat(itemId);
+      $('[name=lprice]', tr).classList.toggle('above-avg', !!(p && price > Number(p.avg_price)));
+    });
+    $('#grand', form).textContent = money(g);
+  };
+  const add = (l = {}) => {
+    const tr = document.createElement('tr');
+    tr.innerHTML = `
+      <td><select name="litem">${options(activeI(), { label: itemLabel, selected: l.item_id, empty: '—' })}</select></td>
+      <td><input name="lqty" type="number" step="any" min="0" placeholder="${esc(t('quantity'))}" value="${esc(l.quantity ?? '')}"></td>
+      ${withPrice ? `<td><input name="lprice" type="number" step="0.001" min="0" placeholder="${esc(t('unit_price'))}" value="${esc(l.unit_price ?? '')}"></td><td class="lhist"></td><td class="num ltotal"></td>` : ''}
+      <td><button type="button" class="btn sm danger" data-rm>✕</button></td>`;
+    body.appendChild(tr);
+    $('[data-rm]', tr).onclick = () => { tr.remove(); recalc(); };
+    if (withPrice) $('.lhist', tr).onclick = (e) => { if (e.target.dataset.use) { $('[name=lprice]', tr).value = e.target.dataset.use; recalc(); } };
+    $('[name=litem]', tr).onchange = (e) => {
+      const it = state.refs.items.find((i) => String(i.id) === e.target.value);
+      if (withPrice && it && !$('[name=lprice]', tr).value) $('[name=lprice]', tr).value = pstat(it.id)?.last_price ?? it.unit_cost;
+      recalc();
+    };
+    $$('input', tr).forEach((i) => { i.oninput = recalc; });
+    recalc();
+  };
+  $('#add-line', form).onclick = () => add();
+  (initial.length ? initial : [{}]).forEach(add);
+  return () => $$('tr', body).map((tr) => ({
+    item_id: Number($('[name=litem]', tr).value),
+    quantity: Number($('[name=lqty]', tr).value),
+    ...(withPrice ? { unit_price: Number($('[name=lprice]', tr).value || 0) } : {}),
+  })).filter((l) => l.item_id && l.quantity > 0);
+}
+
+// =====================================================================
+//  Purchase requests — approval workflow
+//  1) requester submits → 2) purchasing manager prices & picks supplier → 3) general manager
+//  approves / rejects / returns → 4) purchasing manager final-approves → purchase order is issued
+// =====================================================================
+const PR_OPEN = ['submitted', 'priced', 'returned', 'gm_approved'];
+const prBadge = (s) => `<span class="badge ${{ submitted: 'warn', priced: 'info', returned: 'danger', gm_approved: 'info', rejected: 'danger', ordered: 'ok', cancelled: '' }[s] ?? ''}">${esc(t(`pst_${s}`))}</span>`;
+const prTotal = (lines) => lines.reduce((s2, l) => s2 + Number(l.quantity) * Number(l.unit_price || 0), 0);
+// Statuses waiting for the current user's action
+function myInbox() {
+  const r = state.profile?.role;
+  if (r === 'admin') return PR_OPEN;
+  if (r === 'purchasing') return ['submitted', 'returned', 'gm_approved'];
+  if (r === 'general_manager') return ['priced'];
+  return [];
+}
+const PR_SELECT = '*, warehouses(code,name_ar,name_en,kind), suppliers(name), requester:profiles!purchase_requests_requested_by_fkey(full_name)';
+
+async function pageRequests(el, id) {
+  if (id) return pageRequestDetail(el, Number(id));
+  const rows = await q(sb.from('purchase_requests').select(`${PR_SELECT}, purchase_request_lines(quantity,unit_price)`).order('created_at', { ascending: false }));
+  const inbox = myInbox();
+  let tab = inbox.length ? 'inbox' : 'open';
+  el.innerHTML = `
+    <div class="page-head"><h1>${esc(t('requests'))}</h1>
+      ${can('pr') ? `<button class="btn primary" id="add">+ ${esc(t('new_request'))}</button>` : ''}</div>
+    <div class="workflow-strip">${[1, 2, 3, 4].map((n) => `<div><b>${n}</b><span>${esc(t(`step${n}`))}</span><small>${esc(t(`step${n}_who`))}</small></div>`).join('<i>›</i>')}</div>
+    <div class="tabs">
+      ${inbox.length ? `<button data-tab="inbox">${esc(t('tab_inbox'))} (${rows.filter((r) => inbox.includes(r.status)).length})</button>` : ''}
+      <button data-tab="open">${esc(t('tab_open'))} (${rows.filter((r) => PR_OPEN.includes(r.status)).length})</button>
+      <button data-tab="all">${esc(t('tab_all'))} (${rows.length})</button>
+    </div>
+    <div class="card"><div class="table-wrap"><table><thead><tr>
+      <th>${esc(t('number'))}</th><th>${esc(t('date'))}</th><th>${esc(t('requested_by'))}</th><th>${esc(t('deliver_to'))}</th>
+      <th>${esc(t('supplier'))}</th><th class="num">${esc(t('lines'))}</th><th class="num">${esc(t('total'))}</th><th>${esc(t('status'))}</th></tr></thead>
+      <tbody id="tbody"></tbody></table></div></div>`;
+  const draw = () => {
+    $$('[data-tab]', el).forEach((b) => b.classList.toggle('active', b.dataset.tab === tab));
+    const list = rows.filter((r) => tab === 'all' || (tab === 'open' ? PR_OPEN.includes(r.status) : inbox.includes(r.status)));
+    $('#tbody', el).innerHTML = list.length ? list.map((r) => `<tr style="cursor:pointer" data-id="${r.id}" class="${inbox.includes(r.status) ? 'row-attn' : ''}">
+      <td><strong>${esc(r.number)}</strong></td><td>${esc(dt(r.created_at))}</td><td>${esc(r.requester?.full_name)}</td>
+      <td>${esc(r.warehouses ? whLabel(r.warehouses) : '')}</td><td>${esc(r.suppliers?.name ?? '—')}</td>
+      <td class="num">${r.purchase_request_lines.length}</td>
+      <td class="num">${prTotal(r.purchase_request_lines) ? num(prTotal(r.purchase_request_lines)) : '—'}</td>
+      <td>${prBadge(r.status)}</td></tr>`).join('') : `<tr><td colspan="99" class="empty">${esc(t('no_data'))}</td></tr>`;
+  };
+  draw();
+  $$('[data-tab]', el).forEach((b) => { b.onclick = () => { tab = b.dataset.tab; draw(); }; });
+  $('#tbody', el).onclick = (e) => { const tr = e.target.closest('tr[data-id]'); if (tr) location.hash = `#/requests/${tr.dataset.id}`; };
+
+  $('#add', el)?.addEventListener('click', async () => {
+    let getLines;
+    const newId = await openModal({
+      title: t('new_request'), wide: true,
+      body: `<div class="form-grid">
+          <label class="field req"><span>${esc(t('deliver_to'))}</span><select name="warehouse_id" required>${whOptions({ empty: '—' })}</select></label>
+          <label class="field"><span>${esc(t('needed_by'))}</span><input type="date" name="needed_by"></label>
+          <label class="field full"><span>${esc(t('notes'))}</span><input name="notes"></label></div>
+        <h3>${esc(t('lines'))}</h3>${linesEditorHtml(false)}`,
+      submitLabel: t('submit_request'),
+      onOpen: (form) => { getLines = initLinesEditor(form, false); },
+      onSubmit: async (form) => {
+        const lines = getLines();
+        if (!lines.length) { toast(t('err_NEED_LINES'), true); return false; }
+        const pr = await q(sb.from('purchase_requests').insert({
+          warehouse_id: Number(form.warehouse_id.value), needed_by: form.needed_by.value || null,
+          notes: form.notes.value.trim() || null, requested_by: state.session.user.id,
+        }).select().single());
+        try {
+          await q(sb.from('purchase_request_lines').insert(lines.map((l) => ({ ...l, request_id: pr.id }))));
+        } catch (e) { await sb.from('purchase_requests').delete().eq('id', pr.id); throw e; }
+        return pr.id;
+      },
+    });
+    if (newId) { toast(t('saved')); location.hash = `#/requests/${newId}`; }
+  });
+}
+
+function prStepper(r) {
+  // step index of current status
+  const cur = { submitted: 2, returned: 2, priced: 3, gm_approved: 4, ordered: 5, rejected: 3, cancelled: 1 }[r.status];
+  return `<div class="stepper">${[1, 2, 3, 4].map((n) => {
+    let cls = n < cur ? 'done' : n === cur ? 'current' : '';
+    if (n === cur && (r.status === 'rejected' || r.status === 'cancelled')) cls = 'stopped';
+    if (r.status === 'cancelled' && n === 1) cls = 'stopped';
+    return `<div class="step ${cls}"><div class="dot">${cls === 'done' ? '✓' : cls === 'stopped' ? '✕' : n}</div>
+      <div class="lbl">${esc(t(`step${n}`))}<small>${esc(t(`step${n}_who`))}</small></div></div>`;
+  }).join('<div class="bar-line"></div>')}</div>`;
+}
+
+async function pageRequestDetail(el, id) {
+  const r = await q(sb.from('purchase_requests')
+    .select(`${PR_SELECT}, purchase_request_lines(*, items(sku,name_ar,name_en,unit,unit_cost)), purchase_request_events(*, profiles(full_name, role))`)
+    .eq('id', id).single());
+  r.purchase_request_lines.sort((a, b) => a.id - b.id);
+  r.purchase_request_events.sort((a, b) => a.id - b.id);
+  const po = r.po_id ? await q(sb.from('purchase_orders').select('id, number, status').eq('id', r.po_id).maybeSingle()) : null;
+  const s = r.status;
+  const mine = r.requested_by === state.session.user.id;
+  const canPrice = can('price') && ['submitted', 'returned'].includes(s);
+  const canGM = can('gm') && s === 'priced';
+  const canFinal = can('price') && s === 'gm_approved';
+  const lines = r.purchase_request_lines;
+  const hasPrices = lines.some((l) => l.unit_price != null);
+
+  const readOnlyLines = `<div class="table-wrap"><table><thead><tr>
+      <th>${esc(t('item'))}</th><th class="num">${esc(t('quantity'))}</th><th>${esc(t('unit'))}</th>
+      ${hasPrices ? `<th class="num">${esc(t('unit_price'))}</th><th class="no-print">${esc(t('price_history'))}</th><th class="num">${esc(t('total'))}</th>` : ''}</tr></thead><tbody>
+      ${lines.map((l) => `<tr><td>${esc(l.items.sku)} — ${esc(nm(l.items))}</td><td class="num">${num(l.quantity, 3)}</td><td>${esc(l.items.unit)}</td>
+        ${hasPrices ? `<td class="num ${pstat(l.item_id) && Number(l.unit_price) > Number(pstat(l.item_id).avg_price) ? 'neg' : ''}">${num(l.unit_price)}</td><td class="no-print">${priceHistoryHtml(l.item_id, Number(l.unit_price))}</td><td class="num">${num(Number(l.quantity) * Number(l.unit_price || 0))}</td>` : ''}</tr>`).join('')}
+    </tbody>${hasPrices ? `<tfoot><tr><td colspan="4">${esc(t('total'))}</td><td class="no-print"></td><td class="num">${esc(money(prTotal(lines)))}</td></tr></tfoot>` : ''}</table></div>`;
+
+  el.innerHTML = `
+    <div class="page-head"><a class="btn no-print" href="#/requests">${state.lang === 'ar' ? '→' : '←'} ${esc(t('back'))}</a>
+      <h1>${esc(t('request_doc'))} — ${esc(r.number)} ${prBadge(s)}</h1>
+      <div class="btn-row">
+        ${po ? `<a class="btn primary" href="#/orders/${po.id}">${esc(t('view_po'))} ${esc(po.number)}</a>` : ''}
+        ${s === 'submitted' && (mine || can('delete')) ? `<button class="btn danger" data-act="cancel">${esc(t('cancel_request'))}</button>` : ''}
+        <button class="btn" onclick="window.print()">${esc(t('print'))}</button>
+      </div></div>
+    ${prStepper(r)}
+    ${r.last_comment && ['returned', 'rejected'].includes(s) ? `<div class="notice ${s === 'rejected' ? 'danger' : ''}"><strong>${esc(t('gm_comment'))}:</strong> ${esc(r.last_comment)}</div>` : ''}
+    <div class="card card-pad" style="margin-bottom:16px"><div class="meta">
+      <div><small>${esc(t('requested_by'))}</small>${esc(r.requester?.full_name)}</div>
+      <div><small>${esc(t('date'))}</small>${esc(dt(r.created_at))}</div>
+      <div><small>${esc(t('deliver_to'))}</small>${esc(r.warehouses ? whLabel(r.warehouses) : '—')}</div>
+      <div><small>${esc(t('needed_by'))}</small>${esc(dt(r.needed_by) || '—')}</div>
+      <div><small>${esc(t('supplier'))}</small>${esc(r.suppliers?.name ?? '—')}</div>
+      ${r.notes ? `<div><small>${esc(t('notes'))}</small>${esc(r.notes)}</div>` : ''}
+    </div></div>
+
+    ${canPrice ? `
+    <form class="card card-pad action-panel" id="price-form" novalidate>
+      <h3>${esc(t('step2'))} — ${esc(t('step2_who'))}</h3>
+      <p class="hint" style="margin:0 0 12px">${esc(t('prices_hint'))}</p>
+      <div class="form-grid">
+        <label class="field req"><span>${esc(t('supplier'))}</span><select name="supplier_id">${options(activeS(), { label: (x) => x.name, selected: r.supplier_id, empty: '—' })}</select></label>
+        <label class="field"><span>${esc(t('notes'))}</span><input name="notes" value="${esc(r.notes ?? '')}"></label>
+      </div>
+      ${linesEditorHtml(true)}
+      <label class="field" style="margin-top:14px"><span>${esc(t('comment'))}</span><input name="comment" placeholder="${esc(t('comment_optional'))}"></label>
+      <div class="btn-row">
+        <button type="button" class="btn" data-save="draft">${esc(t('save'))}</button>
+        <button type="button" class="btn primary" data-save="send">${esc(t('send_gm'))}</button>
+      </div>
+    </form>` : `<div class="card" style="margin-bottom:16px">${readOnlyLines}</div>`}
+
+    ${canGM ? `
+    <div class="card card-pad action-panel gm">
+      <h3>${esc(t('step3'))} — ${esc(t('step3_who'))}</h3>
+      <label class="field"><span>${esc(t('comment'))}</span><textarea id="gm-comment" rows="2" placeholder="${esc(t('comment_required_hint'))}"></textarea></label>
+      <div class="btn-row">
+        <button class="btn primary" data-gm="gm_approve">✓ ${esc(t('gm_approve'))}</button>
+        <button class="btn" data-gm="gm_return">↺ ${esc(t('gm_return'))}</button>
+        <button class="btn danger" data-gm="gm_reject">✕ ${esc(t('gm_reject'))}</button>
+      </div>
+    </div>` : ''}
+
+    ${canFinal ? `
+    <div class="card card-pad action-panel final">
+      <h3>${esc(t('step4'))} — ${esc(t('step4_who'))}</h3>
+      <p class="hint" style="margin:0 0 12px">${esc(t('final_hint'))}</p>
+      <button class="btn primary" id="final-btn">✓ ${esc(t('final_approve'))}</button>
+    </div>` : ''}
+
+    <div class="card card-pad" style="margin-top:16px"><h3>${esc(t('approvals'))}</h3>
+      <ol class="timeline">${r.purchase_request_events.map((e) => `<li class="ev-${esc(e.action)}">
+        <div><strong>${esc(t(`ev_${e.action}`))}</strong> — ${esc(e.profiles?.full_name ?? '')} <span class="muted">(${esc(t(`role_${e.profiles?.role ?? 'viewer'}`))})</span></div>
+        <small>${esc(dt(e.created_at, true))}</small>${e.comment ? `<div class="ev-comment">${esc(e.comment)}</div>` : ''}</li>`).join('')}</ol>
+    </div>`;
+
+  const refresh = () => pageRequestDetail(el, id);
+  const act = async (action, comment = null) => {
+    const res = await q(sb.rpc('pr_action', { p_id: r.id, p_action: action, p_comment: comment }));
+    toast(t('saved'));
+    return res;
+  };
+
+  if (canPrice) {
+    const form = $('#price-form', el);
+    const getLines = initLinesEditor(form, true, lines);
+    $$('[data-save]', form).forEach((b) => { b.onclick = async () => {
+      b.disabled = true;
+      try {
+        const newLines = getLines();
+        if (!newLines.length) throw new Error('NEED_LINES');
+        await q(sb.from('purchase_requests').update({
+          supplier_id: form.supplier_id.value ? Number(form.supplier_id.value) : null, notes: form.notes.value.trim() || null,
+        }).eq('id', r.id));
+        await q(sb.from('purchase_request_lines').delete().eq('request_id', r.id));
+        await q(sb.from('purchase_request_lines').insert(newLines.map((l) => ({ ...l, unit_price: l.unit_price || null, request_id: r.id }))));
+        if (b.dataset.save === 'send') await act('price', form.comment.value);
+        else toast(t('saved'));
+        refresh();
+      } catch (e) { toast(errMsg(e), true); b.disabled = false; }
+    }; });
+  }
+  $$('[data-gm]', el).forEach((b) => { b.onclick = async () => {
+    const comment = $('#gm-comment', el).value.trim();
+    const action = b.dataset.gm;
+    if (action !== 'gm_approve' && !comment) { toast(t('err_NEED_COMMENT'), true); $('#gm-comment', el).focus(); return; }
+    if (!(await confirmBox(`${t(action)}${state.lang === 'ar' ? '؟' : '?'}`))) return;
+    try { await act(action, comment); refresh(); } catch (e) { toast(errMsg(e), true); }
+  }; });
+  $('#final-btn', el)?.addEventListener('click', async () => {
+    if (!(await confirmBox(t('final_confirm')))) return;
+    try { const poId = await act('final_approve'); if (poId) location.hash = `#/orders/${poId}`; else refresh(); } catch (e) { toast(errMsg(e), true); }
+  });
+  $('[data-act=cancel]', el)?.addEventListener('click', async () => {
+    if (!(await confirmBox(`${t('cancel_request')}?`))) return;
+    try { await act('cancel'); refresh(); } catch (e) { toast(errMsg(e), true); }
+  });
+}
+
+// Approval signatures block (printed on purchase orders created from a request)
+async function approvalSignatures(requestId) {
+  const ev = await q(sb.from('purchase_request_events').select('action, created_at, profiles(full_name)').eq('request_id', requestId).order('id'));
+  const last = (a) => [...ev].reverse().find((e) => e.action === a);
+  const boxes = [['sig_requester', last('submit')], ['sig_purchasing', last('price')], ['sig_gm', last('gm_approve')], ['sig_final', last('final_approve')]];
+  return `<div class="sig-grid">${boxes.map(([k, e]) => `<div class="sig">
+    <small>${esc(t(k))}</small><strong>${esc(e?.profiles?.full_name ?? '—')}</strong>
+    <span>${esc(e ? dt(e.created_at, true) : '')}</span><div class="sig-line">${esc(t('signature'))}</div></div>`).join('')}</div>`;
+}
+
+// =====================================================================
+//  Purchase orders
+// =====================================================================
+const poTotal = (lines) => lines.reduce((s, l) => s + Number(l.quantity) * Number(l.unit_price), 0);
+
+async function pageOrders(el, id) {
+  if (id) return pageOrderDetail(el, Number(id));
+  const rows = await q(sb.from('purchase_orders')
+    .select('*, suppliers(name), warehouses(code,name_ar,name_en), purchase_order_lines(quantity,unit_price)')
+    .order('created_at', { ascending: false }));
+  el.innerHTML = `
+    <div class="page-head"><h1>${esc(t('orders'))}</h1>
+      <button class="btn" id="csv">${esc(t('export_csv'))}</button>
+      ${can('po') ? `<button class="btn primary" id="add">+ ${esc(t('new_order'))}</button>` : ''}</div>
+    <div class="card">
+      <div class="toolbar"><select id="f-st"><option value="">${esc(t('status'))}: ${esc(t('all'))}</option>
+        ${['draft', 'approved', 'sent', 'partially_received', 'received', 'cancelled'].map((s) => `<option value="${s}">${esc(t(`st_${s}`))}</option>`).join('')}
+      </select><input id="search" placeholder="${esc(t('search'))}"></div>
+      <div class="table-wrap"><table><thead><tr>
+        <th>${esc(t('number'))}</th><th>${esc(t('order_date'))}</th><th>${esc(t('supplier'))}</th><th>${esc(t('warehouse'))}</th>
+        <th>${esc(t('expected_date'))}</th><th class="num">${esc(t('total'))}</th><th>${esc(t('status'))}</th></tr></thead>
+        <tbody id="tbody"></tbody></table></div>
+    </div>`;
+  let list = rows;
+  const draw = () => {
+    const st = $('#f-st', el).value;
+    const term = $('#search', el).value.trim().toLowerCase();
+    list = rows.filter((r) => (!st || r.status === st) && (!term || `${r.number} ${r.suppliers?.name}`.toLowerCase().includes(term)));
+    $('#tbody', el).innerHTML = list.length ? list.map((r) => `<tr style="cursor:pointer" data-id="${r.id}">
+      <td><strong>${esc(r.number)}</strong></td><td>${esc(dt(r.order_date))}</td><td>${esc(r.suppliers?.name)}</td>
+      <td>${esc(nm(r.warehouses))}</td><td>${esc(dt(r.expected_date))}</td><td class="num">${num(poTotal(r.purchase_order_lines))}</td>
+      <td>${badge(r.status)}</td></tr>`).join('') : `<tr><td colspan="99" class="empty">${esc(t('no_data'))}</td></tr>`;
+  };
+  draw();
+  $('#f-st', el).onchange = draw; $('#search', el).oninput = draw;
+  $('#tbody', el).onclick = (e) => { const tr = e.target.closest('tr[data-id]'); if (tr) location.hash = `#/orders/${tr.dataset.id}`; };
+  $('#csv', el).onclick = () => downloadCSV('purchase_orders.csv',
+    [t('number'), t('order_date'), t('supplier'), t('warehouse'), t('total'), t('status')],
+    list.map((r) => [r.number, r.order_date, r.suppliers?.name, nm(r.warehouses), poTotal(r.purchase_order_lines), t(`st_${r.status}`)]));
+  $('#add', el)?.addEventListener('click', async () => {
+    const newId = await orderForm();
+    if (newId) { toast(t('saved')); location.hash = `#/orders/${newId}`; }
+  });
+}
+
+function orderForm(po = null, preset = {}) {
+  let getLines;
+  return openModal({
+    title: po ? `${t('edit')} — ${po.number}` : t('new_order'), wide: true,
+    body: `<div class="form-grid">
+        <label class="field req"><span>${esc(t('supplier'))}</span><select name="supplier_id" required>${options(activeS(), { label: (s) => s.name, selected: po?.supplier_id, empty: '—' })}</select></label>
+        <label class="field req"><span>${esc(t('warehouse'))}</span><select name="warehouse_id" required>${whOptions({ selected: po?.warehouse_id ?? preset.warehouse_id, empty: '—' })}</select></label>
+        <label class="field req"><span>${esc(t('order_date'))}</span><input type="date" name="order_date" value="${esc(po?.order_date ?? today())}" required></label>
+        <label class="field"><span>${esc(t('expected_date'))}</span><input type="date" name="expected_date" value="${esc(po?.expected_date ?? '')}"></label>
+        <label class="field full"><span>${esc(t('notes'))}</span><input name="notes" value="${esc(po?.notes ?? '')}"></label></div>
+      <h3>${esc(t('lines'))}</h3>${linesEditorHtml(true)}`,
+    onOpen: (form) => { getLines = initLinesEditor(form, true, po?.purchase_order_lines ?? []); },
+    onSubmit: async (form) => {
+      const lines = getLines();
+      if (!lines.length) { toast(t('err_required'), true); return false; }
+      const head = {
+        supplier_id: Number(form.supplier_id.value), warehouse_id: Number(form.warehouse_id.value),
+        order_date: form.order_date.value, expected_date: form.expected_date.value || null, notes: form.notes.value.trim() || null,
+      };
+      if (po) {
+        await q(sb.from('purchase_orders').update(head).eq('id', po.id));
+        await q(sb.from('purchase_order_lines').delete().eq('order_id', po.id));
+        await q(sb.from('purchase_order_lines').insert(lines.map((l) => ({ ...l, order_id: po.id }))));
+        return po.id;
+      }
+      const row = await q(sb.from('purchase_orders').insert(head).select().single());
+      try {
+        await q(sb.from('purchase_order_lines').insert(lines.map((l) => ({ ...l, order_id: row.id }))));
+      } catch (e) { await sb.from('purchase_orders').delete().eq('id', row.id); throw e; }
+      return row.id;
+    },
+  });
+}
+
+async function pageOrderDetail(el, id) {
+  const po = await q(sb.from('purchase_orders')
+    .select('*, suppliers(*), warehouses(code,name_ar,name_en), purchase_requests(number), creator:profiles!purchase_orders_created_by_fkey(full_name), approver:profiles!purchase_orders_approved_by_fkey(full_name), purchase_order_lines(*, items(sku,name_ar,name_en,unit))')
+    .eq('id', id).single());
+  po.purchase_order_lines.sort((a, b) => a.id - b.id);
+  const receivable = ['approved', 'sent', 'partially_received'].includes(po.status) && can('receive');
+  const s = po.status;
+  el.innerHTML = `
+    <div class="page-head"><a class="btn no-print" href="#/orders">${state.lang === 'ar' ? '→' : '←'} ${esc(t('back'))}</a>
+      <h1>${esc(t('po_doc'))} — ${esc(po.number)} ${badge(s)}</h1>
+      <div class="btn-row">
+        ${s === 'draft' && can('po') ? `<button class="btn" data-act="edit">${esc(t('edit'))}</button>` : ''}
+        ${s === 'draft' && can('approve') ? `<button class="btn primary" data-act="approved">${esc(t('approve'))}</button>` : ''}
+        ${s === 'approved' && can('po') ? `<button class="btn primary" data-act="sent">${esc(t('send_supplier'))}</button>` : ''}
+        ${receivable ? `<button class="btn primary" data-act="receive_all">${esc(t('receive'))}</button>` : ''}
+        ${['draft', 'approved', 'sent'].includes(s) && can('po') ? `<button class="btn danger" data-act="cancelled">${esc(t('cancel_order'))}</button>` : ''}
+        ${s === 'draft' && can('po') ? `<button class="btn danger" data-act="delete">${esc(t('delete'))}</button>` : ''}
+        <button class="btn" onclick="window.print()">${esc(t('print'))}</button>
+      </div></div>
+    <div class="card card-pad" style="margin-bottom:16px"><div class="meta">
+      <div><small>${esc(t('supplier'))}</small><strong>${esc(po.suppliers?.name)}</strong><br>${esc(po.suppliers?.phone ?? '')} ${esc(po.suppliers?.email ?? '')}</div>
+      <div><small>${esc(t('warehouse'))}</small>${esc(nm(po.warehouses))}</div>
+      <div><small>${esc(t('order_date'))}</small>${esc(dt(po.order_date))}</div>
+      <div><small>${esc(t('expected_date'))}</small>${esc(dt(po.expected_date))}</div>
+      ${po.purchase_requests ? `<div><small>${esc(t('request_doc'))}</small><a href="#/requests/${po.request_id}">${esc(po.purchase_requests.number)}</a></div>` : ''}
+      <div><small>${esc(t('user'))}</small>${esc(po.creator?.full_name)}${po.approver ? ` / ${esc(t('st_approved'))}: ${esc(po.approver.full_name)}` : ''}</div>
+      ${po.notes ? `<div><small>${esc(t('notes'))}</small>${esc(po.notes)}</div>` : ''}
+    </div></div>
+    <div class="card"><div class="table-wrap"><table><thead><tr>
+      <th>${esc(t('item'))}</th><th class="num">${esc(t('quantity'))}</th><th>${esc(t('unit'))}</th><th class="num">${esc(t('unit_price'))}</th>
+      <th class="num">${esc(t('total'))}</th><th class="num no-print">${esc(t('received'))}</th><th class="num no-print">${esc(t('remaining'))}</th>${receivable ? '<th class="no-print"></th>' : ''}
+    </tr></thead><tbody>
+      ${po.purchase_order_lines.map((l) => { const rem = Number(l.quantity) - Number(l.received_qty); return `<tr>
+        <td>${esc(l.items.sku)} — ${esc(nm(l.items))}</td><td class="num">${num(l.quantity, 3)}</td><td>${esc(l.items.unit)}</td>
+        <td class="num">${num(l.unit_price)}</td><td class="num">${num(l.quantity * l.unit_price)}</td>
+        <td class="num no-print">${num(l.received_qty, 3)}</td><td class="num no-print ${rem > 0 ? 'neg' : 'pos'}">${num(rem, 3)}</td>
+        ${receivable ? `<td class="no-print">${rem > 0 ? `<button class="btn sm" data-recv="${l.id}">${esc(t('receive'))}</button>` : '✓'}</td>` : ''}</tr>`; }).join('')}
+    </tbody><tfoot><tr><td colspan="4">${esc(t('total'))}</td><td class="num">${esc(money(poTotal(po.purchase_order_lines)))}</td><td colspan="3" class="no-print"></td></tr></tfoot>
+    </table></div></div>
+    ${po.request_id ? `<div class="card card-pad" style="margin-top:16px"><h3>${esc(t('approvals'))}</h3>${await approvalSignatures(po.request_id)}</div>` : ''}`;
+
+  const refresh = () => pageOrderDetail(el, id);
+  $$('[data-recv]', el).forEach((b) => { b.onclick = async () => {
+    const l = po.purchase_order_lines.find((x) => String(x.id) === b.dataset.recv);
+    const rem = Number(l.quantity) - Number(l.received_qty);
+    const ok = await openModal({
+      title: `${t('receive')} — ${l.items.sku} ${nm(l.items)}`,
+      body: `<label class="field req"><span>${esc(t('receive_qty'))} (${esc(t('remaining'))}: ${num(rem, 3)})</span>
+        <input name="qty" type="number" step="any" min="0" max="${rem}" value="${rem}" required></label>
+        <label class="field"><span>${esc(t('note'))}</span><input name="note"></label>`,
+      onSubmit: async (f) => q(sb.rpc('receive_po_line', { p_line_id: l.id, p_qty: Number(f.qty.value), p_note: f.note.value.trim() || null })).then(() => true),
+    });
+    if (ok) { toast(t('saved')); refresh(); }
+  }; });
+
+  $$('[data-act]', el).forEach((b) => { b.onclick = async () => {
+    const act = b.dataset.act;
+    try {
+      if (act === 'edit') { if (await orderForm(po)) { toast(t('saved')); refresh(); } return; }
+      if (act === 'delete') {
+        if (!(await confirmBox(t('confirm_delete')))) return;
+        await q(sb.from('purchase_orders').delete().eq('id', po.id));
+        toast(t('deleted')); location.hash = '#/orders'; return;
+      }
+      if (act === 'receive_all') {
+        const open = po.purchase_order_lines.filter((l) => Number(l.quantity) > Number(l.received_qty));
+        if (!(await confirmBox(`${t('receive')}: ${open.length} ${t('lines')}?`))) return;
+        for (const l of open) {
+          await q(sb.rpc('receive_po_line', { p_line_id: l.id, p_qty: Number(l.quantity) - Number(l.received_qty), p_note: null }));
+        }
+        toast(t('saved')); refresh(); return;
+      }
+      if (act === 'cancelled' && !(await confirmBox(`${t('cancel_order')}?`))) return;
+      await q(sb.rpc('set_po_status', { p_id: po.id, p_status: act }));
+      toast(t('saved')); refresh();
+    } catch (e) { toast(errMsg(e), true); }
+  }; });
+}
+
+// =====================================================================
+//  Reports
+// =====================================================================
+async function pageReports(el, tab = 'valuation') {
+  const tabs = ['valuation', 'low', 'consumption', 'movements', 'purchases'];
+  if (!tabs.includes(tab)) tab = 'valuation';
+  const labels = { valuation: 'rep_valuation', low: 'rep_low', consumption: 'rep_consumption', movements: 'rep_movements', purchases: 'rep_purchases' };
+  el.innerHTML = `
+    <div class="page-head"><h1>${esc(t('reports'))}</h1>
+      <button class="btn" id="csv">${esc(t('export_csv'))}</button><button class="btn" onclick="window.print()">${esc(t('print'))}</button></div>
+    <div class="tabs no-print">${tabs.map((k) => `<button class="${k === tab ? 'active' : ''}" data-tab="${k}">${esc(t(labels[k]))}</button>`).join('')}</div>
+    <div class="card"><div id="rep-filters"></div><div id="rep"></div></div>`;
+  $$('[data-tab]', el).forEach((b) => { b.onclick = () => { location.hash = `#/reports/${b.dataset.tab}`; }; });
+
+  let csv = { headers: [], rows: [] };
+  $('#csv', el).onclick = () => downloadCSV(`report_${tab}.csv`, csv.headers, csv.rows);
+  const table = (headers, rows, numCols = [], foot = null) => {
+    csv = { headers, rows: rows.map((r) => r.map((c) => (typeof c === 'object' && c ? c.v : c))) };
+    if (!rows.length) return `<div class="empty">${esc(t('no_data'))}</div>`;
+    return `<div class="table-wrap"><table><thead><tr>${headers.map((h, i) => `<th class="${numCols.includes(i) ? 'num' : ''}">${esc(h)}</th>`).join('')}</tr></thead>
+      <tbody>${rows.map((r) => `<tr>${r.map((c, i) => `<td class="${numCols.includes(i) ? 'num' : ''}">${esc(typeof c === 'object' && c ? c.d : c)}</td>`).join('')}</tr>`).join('')}</tbody>
+      ${foot ? `<tfoot><tr>${foot.map((c, i) => `<td class="${numCols.includes(i) ? 'num' : ''}">${esc(c)}</td>`).join('')}</tr></tfoot>` : ''}</table></div>`;
+  };
+  const N = (v, d = 3) => ({ v, d: num(v, d) });
+
+  if (tab === 'valuation' || tab === 'low') {
+    let rows = await q(sb.from('v_item_totals').select('*').eq('active', true).order('sku'));
+    if (tab === 'low') rows = rows.filter((r) => r.below_reorder && Number(r.reorder_level) > 0);
+    const total = rows.reduce((s, r) => s + Number(r.total_value || 0), 0);
+    $('#rep', el).innerHTML = tab === 'valuation'
+      ? table([t('sku'), t('item'), t('unit'), t('quantity'), t('unit_cost'), t('value')],
+        rows.map((r) => [r.sku, nm(r), r.unit, N(r.total_qty, 3), N(r.unit_cost), N(r.total_value)]), [3, 4, 5],
+        [t('total'), '', '', '', '', money(total)])
+      : table([t('sku'), t('item'), t('unit'), t('quantity'), t('reorder_level')],
+        rows.map((r) => [r.sku, nm(r), r.unit, N(r.total_qty, 3), N(r.reorder_level, 3)]), [3, 4]);
+    return;
+  }
+
+  const first = new Date(); first.setDate(1);
+  $('#rep-filters', el).innerHTML = `<div class="toolbar">
+    <label>${esc(t('date_from'))}</label><input type="date" id="from" value="${first.toISOString().slice(0, 10)}">
+    <label>${esc(t('date_to'))}</label><input type="date" id="to" value="${today()}">
+    ${tab === 'movements' ? `<select id="wh">${whOptions({ all: true, empty: `${t('warehouse')}: ${t('all')}` })}</select>` : ''}
+    <button class="btn primary" id="run">${esc(t('run'))}</button></div>`;
+  const run = async () => {
+    const from = $('#from', el).value;
+    const to = $('#to', el).value;
+    if (tab === 'movements') {
+      let qry = sb.from('stock_movements').select('*, items(sku,name_ar,name_en,unit), warehouses(code), profiles(full_name)')
+        .gte('created_at', from).lt('created_at', new Date(new Date(to).getTime() + 864e5).toISOString()).order('created_at');
+      if ($('#wh', el).value) qry = qry.eq('warehouse_id', $('#wh', el).value);
+      const rows = await q(qry);
+      $('#rep', el).innerHTML = table([t('date'), t('type'), t('sku'), t('item'), t('warehouse'), t('quantity'), t('note'), t('user')],
+        rows.map((m) => [dt(m.created_at, true), t(`mv_${m.movement_type}`), m.items?.sku, nm(m.items), m.warehouses?.code, N(m.quantity, 3), m.note ?? '', m.profiles?.full_name ?? '']), [5]);
+    } else if (tab === 'consumption') {
+      const blds = state.refs.buildings;
+      const rows = blds.length ? await q(sb.from('stock_movements').select('movement_type, quantity, warehouse_id, unit_cost, items(unit_cost)')
+        .in('warehouse_id', blds.map((b) => b.warehouse_id))
+        .gte('created_at', from).lt('created_at', new Date(new Date(to).getTime() + 864e5).toISOString())) : [];
+      const agg = Object.fromEntries(blds.map((b) => [b.warehouse_id, { b, sup: 0, use: 0, ret: 0 }]));
+      rows.forEach((m) => {
+        const a = agg[m.warehouse_id];
+        if (!a) return;
+        const v = Number(m.quantity) * Number(m.unit_cost ?? m.items?.unit_cost ?? 0);
+        if (m.movement_type === 'issue') a.use += -v;
+        else if (m.movement_type === 'transfer_out') a.ret += -v;
+        else if (m.movement_type !== 'adjustment') a.sup += v;
+      });
+      const list = Object.values(agg).filter((a) => a.sup || a.use || a.ret).sort((x, y) => y.use - x.use);
+      const sum = (k) => money(list.reduce((s2, a) => s2 + a[k], 0));
+      $('#rep', el).innerHTML = table([t('plot_code'), t('building'), t('area'), t('supplied_value'), t('consumed_value'), t('returned_value')],
+        list.map((a) => [a.b.code, nm(a.b), a.b.area ?? '', N(a.sup), N(a.use), N(a.ret)]), [3, 4, 5],
+        [t('total'), '', '', sum('sup'), sum('use'), sum('ret')]);
+    } else {
+      const rows = await q(sb.from('purchase_orders').select('status, suppliers(name), purchase_order_lines(quantity,unit_price,received_qty)')
+        .gte('order_date', from).lte('order_date', to).not('status', 'in', '(draft,cancelled)'));
+      const agg = {};
+      rows.forEach((o) => {
+        const k = o.suppliers?.name ?? '-';
+        agg[k] ??= { n: 0, total: 0, recv: 0 };
+        agg[k].n += 1;
+        agg[k].total += poTotal(o.purchase_order_lines);
+        agg[k].recv += o.purchase_order_lines.reduce((s, l) => s + Number(l.received_qty) * Number(l.unit_price), 0);
+      });
+      const list = Object.entries(agg).sort((a, b) => b[1].total - a[1].total);
+      $('#rep', el).innerHTML = table([t('supplier'), t('po_count'), t('po_total'), t('received')],
+        list.map(([k, v]) => [k, N(v.n, 0), N(v.total), N(v.recv)]), [1, 2, 3],
+        [t('total'), num(list.reduce((s, [, v]) => s + v.n, 0), 0), money(list.reduce((s, [, v]) => s + v.total, 0)), money(list.reduce((s, [, v]) => s + v.recv, 0))]);
+    }
+  };
+  $('#run', el).onclick = () => run().catch((e) => toast(errMsg(e), true));
+  await run();
+}
+
+// =====================================================================
+//  Users (admin)
+// =====================================================================
+async function pageUsers(el) {
+  if (!can('users')) { location.hash = '#/dashboard'; return; }
+  const rows = await q(sb.from('profiles').select('*').order('created_at'));
+  el.innerHTML = `
+    <div class="page-head"><h1>${esc(t('users'))}</h1></div>
+    <div class="card"><div class="table-wrap"><table><thead><tr>
+      <th>${esc(t('full_name'))}</th><th>${esc(t('email'))}</th><th>${esc(t('role'))}</th><th>${esc(t('active'))}</th><th>${esc(t('date'))}</th><th></th>
+    </tr></thead><tbody>
+      ${rows.map((u) => `<tr data-id="${u.id}">
+        <td><input name="full_name" value="${esc(u.full_name)}"></td><td>${esc(u.email)}</td>
+        <td><select name="role">${ROLES.map((r) => `<option value="${r}" ${u.role === r ? 'selected' : ''}>${esc(t(`role_${r}`))}</option>`).join('')}</select></td>
+        <td><input type="checkbox" name="active" ${u.active ? 'checked' : ''} style="width:auto"></td><td>${esc(dt(u.created_at))}</td>
+        <td><button class="btn sm primary" data-save>${esc(t('save'))}</button></td></tr>`).join('')}
+    </tbody></table></div></div>`;
+  $$('[data-save]', el).forEach((b) => { b.onclick = async () => {
+    const tr = b.closest('tr');
+    try {
+      await q(sb.from('profiles').update({
+        full_name: $('[name=full_name]', tr).value.trim(), role: $('[name=role]', tr).value, active: $('[name=active]', tr).checked,
+      }).eq('id', tr.dataset.id));
+      toast(t('saved'));
+    } catch (e) { toast(errMsg(e), true); }
+  }; });
+}
+
+// =====================================================================
+//  Mobile: turn data tables into stacked cards on small screens
+//  (each cell gets a data-label taken from its column header)
+// =====================================================================
+function labelTables(root = document) {
+  $$('table', root).forEach((table) => {
+    if (table.classList.contains('lines-table')) return;
+    table.classList.add('rt');
+    const heads = $$('thead th', table).map((th) => th.textContent.trim());
+    $$('tbody tr, tfoot tr', table).forEach((tr) => {
+      let col = 0;
+      [...tr.children].forEach((td) => {
+        if (!td.hasAttribute('data-label')) td.setAttribute('data-label', td.colSpan > 1 ? '' : (heads[col] ?? ''));
+        col += td.colSpan || 1;
+      });
+    });
+  });
+}
+let labelQueued = false;
+new MutationObserver(() => {
+  if (labelQueued) return;
+  labelQueued = true;
+  requestAnimationFrame(() => { labelQueued = false; labelTables(); });
+}).observe(document.body, { childList: true, subtree: true });
+
+// =====================================================================
+//  Installable app (PWA)
+// =====================================================================
+let installPrompt = null;
+window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); installPrompt = e; setupInstallButton(); });
+window.addEventListener('appinstalled', () => { installPrompt = null; setupInstallButton(); });
+function setupInstallButton() {
+  const btn = $('#install-btn');
+  if (!btn) return;
+  btn.hidden = !installPrompt;
+  btn.onclick = async () => {
+    if (!installPrompt) return;
+    installPrompt.prompt();
+    await installPrompt.userChoice.catch(() => null);
+    installPrompt = null; btn.hidden = true;
+  };
+}
+if ('serviceWorker' in navigator && location.protocol === 'https:') {
+  window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
+}
+
+// =====================================================================
+//  Boot
+// =====================================================================
+applyLang();
+if (!configured) render();
+else {
+  sb.auth.onAuthStateChange((event, session) => {
+    if (['SIGNED_IN', 'SIGNED_OUT', 'INITIAL_SESSION', 'USER_UPDATED'].includes(event)) {
+      if (event === 'SIGNED_IN' && state.session?.user.id === session?.user.id && state.profile) { state.session = session; return; }
+      setTimeout(() => onSession(session), 0);
+    } else if (session) state.session = session;
+  });
+}
