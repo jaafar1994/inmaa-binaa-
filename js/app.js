@@ -283,6 +283,13 @@ function renderLayout() {
         <header class="topbar">
           <button class="btn menu-btn" id="menu-btn">☰</button>
           <div class="spacer"></div>
+          <div class="notif-wrap">
+            <button class="btn sm notif-btn" id="notif-btn" aria-label="${esc(t('notifications'))}" title="${esc(t('notifications'))}">
+              <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M12 22a2.5 2.5 0 0 0 2.45-2h-4.9A2.5 2.5 0 0 0 12 22Zm7-6V11a7 7 0 0 0-5.5-6.84V3.5a1.5 1.5 0 0 0-3 0v.66A7 7 0 0 0 5 11v5l-2 2v1h18v-1l-2-2Z"/></svg>
+              <span class="notif-count" id="notif-count" hidden></span>
+            </button>
+            <div class="notif-panel" id="notif-panel" hidden></div>
+          </div>
           <button class="btn sm install-btn" id="install-btn" hidden>⤓ ${esc(t('install_app'))}</button>
           <button class="btn sm" id="lang-btn">${esc(t('lang_switch'))}</button>
           <div class="user-chip"><strong>${esc(p.full_name || p.email)}</strong><small>${esc(t(`role_${p.role}`))}</small></div>
@@ -297,6 +304,7 @@ function renderLayout() {
   $('#menu-btn').onclick = () => document.body.classList.toggle('nav-open');
   $('#nav-backdrop').onclick = () => document.body.classList.remove('nav-open');
   setupInstallButton();
+  setupNotifications();
 }
 
 const ROUTES = {
@@ -308,6 +316,7 @@ const ROUTES = {
 async function route() {
   if (!state.profile) return;
   document.body.classList.remove('nav-open');
+  closeNotifPanel();
   $('#modal-root [data-close]')?.click(); // close any open dialog when the page changes (phone back button)
   const [name = 'dashboard', id] = location.hash.replace(/^#\/?/, '').split('/');
   const page = ROUTES[name] ? name : 'dashboard';
@@ -389,12 +398,14 @@ function renderAuth(mode = 'login') {
 }
 
 async function onSession(session) {
+  stopNotifications();
   state.session = session;
   state.profile = null;
   if (session) {
     try {
       state.profile = await q(sb.from('profiles').select('*').eq('id', session.user.id).single());
       await loadRefs();
+      startNotifications();
     } catch (e) { toast(errMsg(e), true); }
   }
   render();
@@ -1821,6 +1832,156 @@ async function pageUsers(el) {
       toast(t('saved'));
     } catch (e) { toast(errMsg(e), true); }
   }; });
+}
+
+// =====================================================================
+//  Notifications (الإشعارات): bell, live updates, device alerts
+// =====================================================================
+const notif = { list: [], unread: 0, channel: null, timer: null, open: false };
+const NOTIF_ICON = { pr_submitted: '📝', pr_priced: '⏳', pr_approved: '✅', pr_returned: '↩️', pr_rejected: '⛔', po_issued: '🧾', po_received: '📦', low_stock: '⚠️' };
+const nTitle = (n) => (state.lang === 'ar' ? n.title_ar : n.title_en || n.title_ar);
+function timeAgo(v) {
+  const sec = Math.round((Date.now() - new Date(v).getTime()) / 1000);
+  const rtf = new Intl.RelativeTimeFormat(locale(), { numeric: 'auto' });
+  if (sec < 60) return rtf.format(-Math.max(sec, 0), 'second');
+  if (sec < 3600) return rtf.format(-Math.round(sec / 60), 'minute');
+  if (sec < 86400) return rtf.format(-Math.round(sec / 3600), 'hour');
+  if (sec < 86400 * 7) return rtf.format(-Math.round(sec / 86400), 'day');
+  return dt(v);
+}
+
+async function loadNotifications() {
+  if (!state.session) return;
+  const [list, unread] = await Promise.all([
+    q(sb.from('notifications').select('*').order('created_at', { ascending: false }).limit(40)),
+    q(sb.from('notifications').select('id', { count: 'exact', head: true }).is('read_at', null)),
+  ]);
+  notif.list = list;
+  notif.unread = unread || 0;
+  updateBell();
+}
+
+function updateBell() {
+  const c = $('#notif-count');
+  if (c) { c.hidden = !notif.unread; c.textContent = notif.unread > 99 ? '99+' : notif.unread; }
+  try { if (navigator.setAppBadge) (notif.unread ? navigator.setAppBadge(notif.unread) : navigator.clearAppBadge()); } catch { /* not supported */ }
+  if (notif.open) renderNotifPanel();
+}
+
+function renderNotifPanel() {
+  const panel = $('#notif-panel');
+  if (!panel) return;
+  const perm = 'Notification' in window ? Notification.permission : 'unsupported';
+  panel.innerHTML = `
+    <div class="np-head"><strong>${esc(t('notifications'))}</strong>
+      ${notif.unread ? `<button class="btn sm" id="np-all">${esc(t('mark_all_read'))}</button>` : ''}</div>
+    ${perm === 'default' ? `<button class="np-enable" id="np-enable">🔔 ${esc(t('enable_device_notif'))}<small>${esc(t('enable_device_notif_hint'))}</small></button>` : ''}
+    ${perm === 'denied' ? `<div class="np-denied">${esc(t('device_notif_denied'))}</div>` : ''}
+    <div class="np-list">${notif.list.length ? notif.list.map((n) => `
+      <a class="np-item ${n.read_at ? '' : 'unread'}" href="${esc(n.link || '#/dashboard')}" data-id="${n.id}">
+        <span class="np-ico">${NOTIF_ICON[n.kind] || '🔔'}</span>
+        <span class="np-text"><strong>${esc(nTitle(n))}</strong>${n.body ? `<span>${esc(n.body)}</span>` : ''}<small>${esc(timeAgo(n.created_at))}</small></span>
+      </a>`).join('') : `<div class="empty">${esc(t('no_notifications'))}</div>`}</div>`;
+  $('#np-all', panel)?.addEventListener('click', async (e) => {
+    e.stopPropagation();
+    await q(sb.from('notifications').update({ read_at: new Date().toISOString() }).is('read_at', null).eq('user_id', state.session.user.id));
+    notif.list.forEach((n) => { n.read_at = n.read_at || new Date().toISOString(); });
+    notif.unread = 0; updateBell();
+  });
+  $('#np-enable', panel)?.addEventListener('click', async (e) => {
+    e.stopPropagation();
+    const res = await Notification.requestPermission();
+    if (res === 'granted') showDeviceNotification({ title_ar: t('device_notif_on'), title_en: t('device_notif_on'), body: COMPANY_NAME[state.lang], link: '#/dashboard', id: 'welcome' });
+    renderNotifPanel();
+  });
+  $$('.np-item', panel).forEach((a) => { a.addEventListener('click', () => markRead(Number(a.dataset.id))); });
+}
+
+async function markRead(id) {
+  const n = notif.list.find((x) => x.id === id);
+  if (!n || n.read_at) return;
+  n.read_at = new Date().toISOString();
+  notif.unread = Math.max(0, notif.unread - 1);
+  updateBell();
+  try { await q(sb.from('notifications').update({ read_at: n.read_at }).eq('id', id)); } catch { /* ignore */ }
+}
+
+function closeNotifPanel() {
+  notif.open = false;
+  const panel = $('#notif-panel');
+  if (panel) panel.hidden = true;
+}
+
+function setupNotifications() {
+  const btn = $('#notif-btn');
+  const panel = $('#notif-panel');
+  if (!btn) return;
+  btn.onclick = (e) => {
+    e.stopPropagation();
+    notif.open = panel.hidden;
+    panel.hidden = !notif.open;
+    if (notif.open) { renderNotifPanel(); loadNotifications().catch(() => {}); }
+  };
+  panel.addEventListener('click', (e) => e.stopPropagation());
+  updateBell();
+}
+document.addEventListener('click', () => { if (notif.open) closeNotifPanel(); });
+
+async function showDeviceNotification(n) {
+  if (!('Notification' in window) || Notification.permission !== 'granted') return;
+  const opts = { body: n.body || '', icon: 'assets/icon-192.png', badge: 'assets/icon-192.png', tag: `n${n.id}`,
+    data: { link: n.link || '#/dashboard' }, dir: state.lang === 'ar' ? 'rtl' : 'ltr', lang: state.lang };
+  try {
+    const reg = await navigator.serviceWorker?.getRegistration();
+    if (reg) { await reg.showNotification(nTitle(n), opts); return; }
+  } catch { /* fall back below */ }
+  try {
+    const w = new Notification(nTitle(n), opts);
+    w.onclick = () => { window.focus(); location.hash = opts.data.link; w.close(); };
+  } catch { /* not supported */ }
+}
+
+function onNewNotification(n) {
+  if (notif.list.some((x) => x.id === n.id)) return;
+  notif.list.unshift(n);
+  notif.list = notif.list.slice(0, 40);
+  if (!n.read_at) notif.unread += 1;
+  updateBell();
+  if (document.hidden) showDeviceNotification(n);
+  else toast(`${NOTIF_ICON[n.kind] || '🔔'} ${nTitle(n)}${n.body ? ` — ${n.body}` : ''}`);
+}
+
+function startNotifications() {
+  const uid = state.session?.user.id;
+  if (!uid) return;
+  loadNotifications().catch(() => {});
+  // live: Supabase Realtime
+  try {
+    notif.channel = sb.channel(`notifications-${uid}`)
+      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'notifications', filter: `user_id=eq.${uid}` },
+        (payload) => onNewNotification(payload.new))
+      .subscribe();
+  } catch { notif.channel = null; }
+  // safety net: check every minute (e.g. if live updates are blocked by the network)
+  notif.timer = setInterval(async () => {
+    try {
+      const unread = await q(sb.from('notifications').select('id', { count: 'exact', head: true }).is('read_at', null));
+      if ((unread || 0) !== notif.unread) {
+        const before = new Set(notif.list.map((x) => x.id));
+        await loadNotifications();
+        notif.list.filter((x) => !before.has(x.id) && !x.read_at).slice(0, 3).reverse()
+          .forEach((x) => { if (document.hidden) showDeviceNotification(x); });
+      }
+    } catch { /* offline */ }
+  }, 60000);
+}
+
+function stopNotifications() {
+  if (notif.channel) { try { sb.removeChannel(notif.channel); } catch { /* ignore */ } }
+  notif.channel = null;
+  clearInterval(notif.timer);
+  notif.list = []; notif.unread = 0;
+  try { navigator.clearAppBadge?.(); } catch { /* ignore */ }
 }
 
 // =====================================================================

@@ -2,7 +2,7 @@
 // Site files: network first (always fresh when online), cache as offline fallback.
 // Libraries & fonts from CDNs: served from cache, refreshed in the background.
 // Supabase data requests are never cached.
-const CACHE = 'inv-v4';
+const CACHE = 'inv-v5';
 const SHELL = ['./', 'index.html', 'css/styles.css', 'js/app.js', 'js/i18n.js', 'js/config.js', 'js/xlsx.js', 'js/import.js',
   'assets/logo.svg', 'assets/logo-light.svg', 'assets/logo-mark.svg', 'assets/icon-192.png', 'manifest.webmanifest'];
 
@@ -35,4 +35,17 @@ self.addEventListener('fetch', (e) => {
       return cached || net;
     }));
   }
+});
+
+// Tapping a device notification opens the related page in the app
+self.addEventListener('notificationclick', (e) => {
+  e.notification.close();
+  const link = (e.notification.data && e.notification.data.link) || '#/dashboard';
+  const target = new URL(self.registration.scope + 'index.html' + link).href;
+  e.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((wins) => {
+    for (const w of wins) {
+      if (w.url.startsWith(self.registration.scope)) { w.focus(); return w.navigate ? w.navigate(target) : null; }
+    }
+    return self.clients.openWindow(target);
+  }));
 });
