@@ -2,7 +2,7 @@
 // Site files: network first (always fresh when online), cache as offline fallback.
 // Libraries & fonts from CDNs: served from cache, refreshed in the background.
 // Supabase data requests are never cached.
-const CACHE = 'inv-v3';
+const CACHE = 'inv-v4';
 const SHELL = ['./', 'index.html', 'css/styles.css', 'js/app.js', 'js/i18n.js', 'js/config.js', 'js/xlsx.js', 'js/import.js',
   'assets/logo.svg', 'assets/logo-light.svg', 'assets/logo-mark.svg', 'assets/icon-192.png', 'manifest.webmanifest'];
 
@@ -20,7 +20,7 @@ self.addEventListener('fetch', (e) => {
   if (url.hostname.endsWith('supabase.co') || url.hostname.endsWith('supabase.in')) return;
 
   if (url.origin === location.origin) {
-    e.respondWith(fetch(req).then((res) => {
+    e.respondWith(fetch(req, { cache: 'no-cache' }).then((res) => {  // always check for a newer version
       if (res.ok) { const copy = res.clone(); caches.open(CACHE).then((c) => c.put(req, copy)); }
       return res;
     }).catch(() => caches.match(req).then((r) => r || caches.match('index.html'))));
