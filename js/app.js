@@ -491,14 +491,18 @@ function pageCategories(el) {
   });
 }
 
-function pageSuppliers(el) {
-  return crudPage(el, {
+async function pageSuppliers(el) {
+  await crudPage(el, {
     table: 'suppliers', title: 'suppliers', perm: 'suppliers', order: 'name',
     columns: [{ k: 'name' }, { k: 'contact_person' }, { k: 'phone' }, { k: 'email' }, { k: 'tax_number' },
       { k: 'active', render: (r) => yesNo(r.active), text: (r) => (r.active ? t('yes') : t('no')) }],
     fields: [{ k: 'name', req: true, full: true }, { k: 'contact_person' }, { k: 'phone' }, { k: 'email', type: 'email' },
       { k: 'tax_number' }, { k: 'address', type: 'textarea', full: true }, { k: 'active', type: 'checkbox' }],
   });
+  if (can('suppliers')) {
+    $('.page-head h1', el).insertAdjacentHTML('afterend', `<button class="btn" id="xl-import">⤒ ${esc(t('upload_excel'))}</button>`);
+    $('#xl-import', el).onclick = async () => { if (await importSuppliers()) route(); };
+  }
 }
 
 async function pageItems(el) {
@@ -855,6 +859,74 @@ function importItems() {
             await q(sb.from('items').upsert(payload.slice(i, i + 500), { onConflict: 'sku' }));
           }
           return payload.length;
+        },
+      };
+    },
+  });
+}
+
+// ---------- Suppliers ----------
+const SUPPLIER_FIELDS = {
+  name: [...both('name'), ...both('supplier'), 'اسم المورد', 'المورد', 'الشركة', 'اسم الشركة', 'supplier name', 'company', 'company name', 'vendor', 'vendor name'],
+  contact_person: [...both('contact_person'), 'المسؤول', 'الشخص المسؤول', 'جهة الاتصال', 'اسم المسؤول', 'contact', 'contact name'],
+  phone: [...both('phone'), 'رقم الهاتف', 'الجوال', 'رقم الجوال', 'الموبايل', 'التلفون', 'هاتف', 'mobile', 'tel', 'telephone', 'phone number'],
+  email: [...both('email'), 'الايميل', 'البريد', 'البريد الالكتروني', 'e-mail', 'mail'],
+  address: [...both('address'), 'العنوان', 'المنطقة', 'address'],
+  tax_number: [...both('tax_number'), 'الرقم الضريبي', 'رقم ضريبي', 'tax', 'vat', 'tax id', 'vat number', 'trn'],
+};
+const phoneStr = (v) => (typeof v === 'number' ? String(Math.round(v)) : str(v));
+
+function importSuppliers() {
+  return importDialog({
+    title: `${t('upload_excel')} — ${t('suppliers')}`,
+    columns: [t('name'), t('contact_person'), t('phone'), t('email'), t('tax_number')],
+    template: {
+      name: 'suppliers_template',
+      headers: [t('name'), t('contact_person'), t('phone'), t('email'), t('address'), t('tax_number')],
+      rows: [['شركة الخليج لمواد البناء', 'أبو أحمد', '99887766', 'sales@gulf-build.com', 'الشويخ الصناعية', ''],
+        ['مؤسسة النور للحديد', 'م. خالد', '66554433', '', 'الري', '']],
+    },
+    analyze: async (rows) => {
+      const h = findHeader(rows, SUPPLIER_FIELDS, ['name']);
+      const all = await q(sb.from('suppliers').select('*'));
+      const byName = new Map(all.map((x) => [normalizeHeader(x.name), x]));
+      const byTax = new Map(all.filter((x) => x.tax_number).map((x) => [str(x.tax_number).toLowerCase(), x]));
+      const seen = new Map();
+      const lines = h.data.map(({ r, line }) => {
+        const d = {
+          name: str(h.get(r, 'name')), contact_person: str(h.get(r, 'contact_person')), phone: phoneStr(h.get(r, 'phone')),
+          email: str(h.get(r, 'email')), address: str(h.get(r, 'address')), tax_number: phoneStr(h.get(r, 'tax_number')),
+        };
+        const L = { line, d, cells: [d.name, d.contact_person, d.phone, d.email, d.tax_number] };
+        if (!d.name) return { ...L, status: 'error', msg: t('imp_no_supplier_name') };
+        if (d.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(d.email)) return { ...L, status: 'error', msg: t('imp_bad_email') };
+        const ex = (d.tax_number && byTax.get(d.tax_number.toLowerCase())) || byName.get(normalizeHeader(d.name));
+        L.existing = ex;
+        L.status = ex ? 'update' : 'new';
+        const key = ex ? `id:${ex.id}` : `n:${normalizeHeader(d.name)}`;
+        if (seen.has(key)) {
+          // same supplier twice: keep the later row, fill its blanks from the earlier one
+          const prev = seen.get(key);
+          Object.keys(d).forEach((k) => { if (!d[k] && prev.d[k]) d[k] = prev.d[k]; });
+          L.cells = [d.name, d.contact_person, d.phone, d.email, d.tax_number];
+          prev.status = 'skip'; prev.msg = `${t('imp_merged')} ${line}`;
+        }
+        seen.set(key, L);
+        return L;
+      });
+      return {
+        lines,
+        commit: async () => {
+          const good = lines.filter((l) => l.status === 'new' || l.status === 'update');
+          // only overwrite fields that have a value in the file
+          const merge = (ex, d) => Object.fromEntries(['name', 'contact_person', 'phone', 'email', 'address', 'tax_number']
+            .map((k) => [k, d[k] || ex?.[k] || null]));
+          const fresh = good.filter((l) => !l.existing).map((l) => ({ ...merge(null, l.d), active: true }));
+          for (let i = 0; i < fresh.length; i += 500) await q(sb.from('suppliers').insert(fresh.slice(i, i + 500)));
+          for (const l of good.filter((x) => x.existing)) {
+            await q(sb.from('suppliers').update(merge(l.existing, l.d)).eq('id', l.existing.id));
+          }
+          return good.length;
         },
       };
     },
