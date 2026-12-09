@@ -85,10 +85,10 @@ function badge(status) {
 }
 
 // Export a table to a real Excel (.xlsx) file
-function downloadExcel(filename, headers, rows, title = '') {
+function downloadExcel(filename, headers, rows, title = '', lists = {}) {
   const clean = rows.map((r) => r.map((v) => (typeof v === 'boolean' ? (v ? t('yes') : t('no')) : v)));
   const fullTitle = `${COMPANY_NAME[state.lang]}${title ? ` — ${title}` : ''} — ${today()}`;
-  const blob = buildXlsx(headers, clean, { rtl: state.lang === 'ar', sheetName: title || filename, title: fullTitle });
+  const blob = buildXlsx(headers, clean, { rtl: state.lang === 'ar', sheetName: title || filename, title: fullTitle, lists });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
   a.download = `${filename}_${today()}.xlsx`;
@@ -585,6 +585,8 @@ async function pageBuildings(el, id) {
   const sumOf = (b) => summary.find((x) => x.building_id === b.id) || { stock_value: 0, item_count: 0 };
   el.innerHTML = `
     <div class="page-head"><h1>${esc(t('buildings'))}</h1>
+      ${canWrite ? `<button class="btn" id="xl-template">⤓ ${esc(t('excel_template'))}</button>
+        <button class="btn" id="xl-import">⤒ ${esc(t('upload_excel'))}</button>` : ''}
       <button class="btn" id="csv">${'⤓ ' + esc(t('export_excel'))}</button>
       ${canWrite ? `<button class="btn primary" id="add">+ ${esc(t('add_building'))}</button>` : ''}</div>
     <div class="card">
@@ -615,6 +617,8 @@ async function pageBuildings(el, id) {
     [t('plot_code'), t('building'), t('area'), t('block'), t('plot_no'), t('client_name'), t('engineer'), t('guard_phone'), t('status'), t('site_value')],
     list.map((b) => [b.code, nm(b), b.area, b.block, b.plot_no, b.client_name, b.engineer, b.guard_phone, t(`bst_${b.status}`), sumOf(b).stock_value]), t('buildings'));
   $('#add', el)?.addEventListener('click', async () => { const nid = await buildingForm(); if (nid) location.hash = `#/buildings/${nid}`; });
+  $('#xl-template', el)?.addEventListener('click', () => { const tp = buildingTemplate(); downloadExcel(tp.name, tp.headers, tp.rows, t('buildings'), tp.lists); });
+  $('#xl-import', el)?.addEventListener('click', async () => { if (await importBuildings()) route(); });
 }
 
 async function pageBuildingDetail(el, id) {
@@ -762,7 +766,7 @@ function importDialog({ title, template, optionsHtml = '', analyze, columns }) {
     onOpen: (form) => {
       const submit = $('button[type=submit]', form);
       submit.disabled = true;
-      $('#imp-template', form).onclick = () => downloadExcel(template.name, template.headers, template.rows, title);
+      $('#imp-template', form).onclick = () => downloadExcel(template.name, template.headers, template.rows, title, template.lists || {});
       const render = async () => {
         if (!rows) return;
         const box = $('#imp-result', form);
@@ -824,7 +828,8 @@ function importItems() {
       name: 'items_template',
       headers: [t('sku'), t('name_ar'), t('name_en'), t('category'), t('unit'), t('reorder_level'), t('unit_cost')],
       rows: [['C-001', 'إسمنت بورتلاندي', 'Portland cement', 'مواد بناء', 'كيس', 50, 1.25],
-        ['R-012', 'حديد تسليح 12 مم', 'Rebar 12mm', 'حديد', 'طن', 2, 285]],
+        ['R-012', 'حديد تسليح 12 مم', 'Rebar 12mm', 'حديد', 'ربطة', 2, 285]],
+      lists: { 4: UNITS.map(([ar]) => ar) },
     },
     analyze: async (rows) => {
       const h = findHeader(rows, ITEM_FIELDS, ['sku']);
@@ -943,6 +948,85 @@ function importSuppliers() {
           for (let i = 0; i < fresh.length; i += 500) await q(sb.from('suppliers').insert(fresh.slice(i, i + 500)));
           for (const l of good.filter((x) => x.existing)) {
             await q(sb.from('suppliers').update(merge(l.existing, l.d)).eq('id', l.existing.id));
+          }
+          return good.length;
+        },
+      };
+    },
+  });
+}
+
+// ---------- Buildings / plots ----------
+const BUILDING_IMPORT_FIELDS = {
+  code: [...both('plot_code'), 'رمز البناية', 'كود القسيمة', 'plot', 'code', 'plot code', 'building code'],
+  name_ar: [...both('building'), ...both('name_ar'), 'اسم القسيمة', 'اسم البناية', 'البناية', 'الاسم', 'name', 'building name'],
+  name_en: [...both('name_en'), 'الاسم بالانجليزي', 'english name'],
+  area: [...both('area'), 'المنطقه', 'منطقة', 'area'],
+  block: [...both('block'), 'قطعة', 'block'],
+  plot_no: [...both('plot_no'), 'رقم القسيمه', 'plot no', 'plot number'],
+  client_name: [...both('client_name'), 'المالك', 'العميل', 'اسم المالك', 'owner', 'client'],
+  engineer: [...both('engineer'), 'الحارس', 'اسم الحارس', 'حارس البناية', 'guard', 'watchman'],
+  guard_phone: [...both('guard_phone'), 'هاتف الحارس', 'جوال الحارس', 'رقم الحارس', 'guard phone'],
+  status: [...both('status'), 'status'],
+  notes: [...both('notes'), 'ملاحظة', 'note', 'notes'],
+};
+function buildingTemplate() {
+  return {
+    name: 'plots_template',
+    headers: [t('plot_code'), t('building'), t('area'), t('block'), t('plot_no'), t('client_name'), t('engineer'), t('guard_phone'), t('status'), t('notes')],
+    rows: [['Q-125', 'فيلا الخيران', 'الخيران', '3', '125', 'أبو محمد', 'أبو سعد', '99123456', t('bst_active'), ''],
+      ['Q-88', 'عمارة السالمية', 'السالمية', '10', '88', 'شركة الريان', 'راجو', '66554433', t('bst_planned'), '']],
+    lists: { 8: B_STATUSES.map((st) => t(`bst_${st}`)) },
+  };
+}
+function parseBuildingStatus(v) {
+  const n = normalizeHeader(v);
+  if (!n) return null;
+  return B_STATUSES.find((st) => st === n || normalizeHeader(dict.ar[`bst_${st}`]) === n || normalizeHeader(dict.en[`bst_${st}`]) === n) || undefined;
+}
+function importBuildings() {
+  return importDialog({
+    title: `${t('upload_excel')} — ${t('buildings')}`,
+    columns: [t('plot_code'), t('building'), t('area'), t('engineer'), t('guard_phone'), t('status')],
+    template: buildingTemplate(),
+    analyze: async (rows) => {
+      const h = findHeader(rows, BUILDING_IMPORT_FIELDS, ['code']);
+      await loadRefs();
+      const existing = new Map(state.refs.buildings.map((b) => [b.code.toLowerCase(), b]));
+      const KEYS = ['name_ar', 'name_en', 'area', 'block', 'plot_no', 'client_name', 'engineer', 'guard_phone', 'notes'];
+      const seen = new Map();
+      const lines = h.data.map(({ r, line }) => {
+        const code = str(h.get(r, 'code'));
+        const d = Object.fromEntries(KEYS.map((k) => [k, k === 'guard_phone' || k === 'block' || k === 'plot_no' ? phoneStr(h.get(r, k)) : str(h.get(r, k))]));
+        const stRaw = str(h.get(r, 'status'));
+        d.status = parseBuildingStatus(stRaw);
+        const L = { line, code, d, cells: [code, d.name_ar, d.area, d.engineer, d.guard_phone, stRaw] };
+        if (!code) return { ...L, status: 'error', msg: t('imp_no_plot_code') };
+        if (d.status === undefined) return { ...L, status: 'error', msg: `${t('status')}: ${stRaw}` };
+        const ex = existing.get(code.toLowerCase());
+        if (!ex && !d.name_ar) return { ...L, status: 'error', msg: t('imp_no_name') };
+        L.existing = ex;
+        L.status = ex ? 'update' : 'new';
+        if (seen.has(code.toLowerCase())) {
+          const prev = seen.get(code.toLowerCase());
+          Object.keys(d).forEach((k) => { if (!d[k] && prev.d[k]) d[k] = prev.d[k]; });
+          prev.status = 'skip'; prev.msg = `${t('imp_merged')} ${line}`;
+        }
+        seen.set(code.toLowerCase(), L);
+        return L;
+      });
+      return {
+        lines,
+        commit: async () => {
+          const good = lines.filter((l) => l.status === 'new' || l.status === 'update');
+          const fresh = good.filter((l) => !l.existing).map((l) => ({
+            code: l.code, ...Object.fromEntries(KEYS.map((k) => [k, l.d[k] || null])), status: l.d.status || 'active', active: true,
+          }));
+          for (let i = 0; i < fresh.length; i += 200) await q(sb.from('buildings').insert(fresh.slice(i, i + 200)));
+          for (const l of good.filter((x) => x.existing)) {
+            const upd = Object.fromEntries(KEYS.filter((k) => l.d[k]).map((k) => [k, l.d[k]]));
+            if (l.d.status) upd.status = l.d.status;
+            if (Object.keys(upd).length) await q(sb.from('buildings').update(upd).eq('id', l.existing.id));
           }
           return good.length;
         },

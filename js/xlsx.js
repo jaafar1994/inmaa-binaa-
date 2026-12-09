@@ -64,7 +64,7 @@ const colName = (i) => { let s = ''; let n = i + 1; while (n > 0) { const m = (n
  * @param {Array<Array<string|number|null>>} rows
  * @param {{ rtl?: boolean, sheetName?: string, title?: string }} opts
  */
-export function buildXlsx(headers, rows, { rtl = true, sheetName = 'Sheet1', title = '' } = {}) {
+export function buildXlsx(headers, rows, { rtl = true, sheetName = 'Sheet1', title = '', lists = {} } = {}) {
   const hasTitle = !!title;
   const first = hasTitle ? 3 : 1; // header row number
   const lastCol = colName(Math.max(headers.length - 1, 0));
@@ -96,6 +96,10 @@ export function buildXlsx(headers, rows, { rtl = true, sheetName = 'Sheet1', tit
 <sheetData>${sheetRows}</sheetData>
 ${rows.length ? `<autoFilter ref="A${first}:${lastCol}${lastRow}"/>` : ''}
 ${hasTitle && headers.length > 1 ? `<mergeCells count="1"><mergeCell ref="A1:${lastCol}1"/></mergeCells>` : ''}
+${Object.keys(lists).length ? `<dataValidations count="${Object.keys(lists).length}">${Object.entries(lists).map(([ci, vals]) => {
+    const col = colName(Number(ci));
+    return `<dataValidation type="list" allowBlank="1" showInputMessage="1" showErrorMessage="1" sqref="${col}${first + 1}:${col}2000"><formula1>"${xml(vals.join(','))}"</formula1></dataValidation>`;
+  }).join('')}</dataValidations>` : ''}
 <pageSetup orientation="landscape" fitToWidth="1" fitToHeight="0"/>
 </worksheet>`;
 
