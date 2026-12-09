@@ -585,9 +585,7 @@ async function pageBuildings(el, id) {
   const sumOf = (b) => summary.find((x) => x.building_id === b.id) || { stock_value: 0, item_count: 0 };
   el.innerHTML = `
     <div class="page-head"><h1>${esc(t('buildings'))}</h1>
-      ${canWrite ? `<button class="btn" id="xl-template">⤓ ${esc(t('excel_template'))}</button>
-        <button class="btn" id="xl-import">⤒ ${esc(t('upload_excel'))}</button>` : ''}
-      <button class="btn" id="csv">${'⤓ ' + esc(t('export_excel'))}</button>
+      ${canWrite ? `<button class="btn" id="xl-import">⤒ ${esc(t('upload_excel'))}</button>` : ''}
       ${canWrite ? `<button class="btn primary" id="add">+ ${esc(t('add_building'))}</button>` : ''}</div>
     <div class="card">
       <div class="toolbar"><input id="search" placeholder="${esc(t('search'))}">
@@ -613,11 +611,10 @@ async function pageBuildings(el, id) {
   draw();
   $('#search', el).oninput = draw; $('#f-st', el).onchange = draw;
   $('#tbody', el).onclick = (e) => { const tr = e.target.closest('tr[data-id]'); if (tr) location.hash = `#/buildings/${tr.dataset.id}`; };
-  $('#csv', el).onclick = () => downloadExcel('buildings',
+  if ($('#csv', el)) $('#csv', el).onclick = () => downloadExcel('buildings',
     [t('plot_code'), t('building'), t('area'), t('block'), t('plot_no'), t('client_name'), t('engineer'), t('guard_phone'), t('status'), t('site_value')],
     list.map((b) => [b.code, nm(b), b.area, b.block, b.plot_no, b.client_name, b.engineer, b.guard_phone, t(`bst_${b.status}`), sumOf(b).stock_value]), t('buildings'));
   $('#add', el)?.addEventListener('click', async () => { const nid = await buildingForm(); if (nid) location.hash = `#/buildings/${nid}`; });
-  $('#xl-template', el)?.addEventListener('click', () => { const tp = buildingTemplate(); downloadExcel(tp.name, tp.headers, tp.rows, t('buildings'), tp.lists); });
   $('#xl-import', el)?.addEventListener('click', async () => { if (await importBuildings()) route(); });
 }
 
