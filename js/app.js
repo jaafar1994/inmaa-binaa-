@@ -586,6 +586,7 @@ async function pageBuildings(el, id) {
   el.innerHTML = `
     <div class="page-head"><h1>${esc(t('buildings'))}</h1>
       ${canWrite ? `<button class="btn" id="xl-import">⤒ ${esc(t('upload_excel'))}</button>` : ''}
+      <button class="btn" id="csv">${'⤓ ' + esc(t('export_excel'))}</button>
       ${canWrite ? `<button class="btn primary" id="add">+ ${esc(t('add_building'))}</button>` : ''}</div>
     <div class="card">
       <div class="toolbar"><input id="search" placeholder="${esc(t('search'))}">
