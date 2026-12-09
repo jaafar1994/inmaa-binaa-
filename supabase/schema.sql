@@ -21,6 +21,10 @@ create table if not exists public.profiles (
   active      boolean not null default true,
   created_at  timestamptz not null default now()
 );
+-- e-signature (PNG image as data URL)
+alter table public.profiles add column if not exists signature text;
+alter table public.profiles drop constraint if exists profiles_signature_size;
+alter table public.profiles add constraint profiles_signature_size check (signature is null or (signature like 'data:image/png;base64,%' and length(signature) < 400000));
 
 -- First user to sign up becomes admin, everyone else starts as viewer
 create or replace function public.handle_new_user()

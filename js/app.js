@@ -300,6 +300,7 @@ function renderLayout() {
           </div>
           <button class="btn sm install-btn" id="install-btn" hidden>⤓ ${esc(t('install_app'))}</button>
           <button class="btn sm" id="lang-btn">${esc(t('lang_switch'))}</button>
+          <button class="btn sm sig-btn" id="my-sig-btn" title="${esc(t('my_signature'))}">✍️<span>${esc(t('my_signature'))}</span></button>
           <div class="user-chip"><strong>${esc(p.full_name || p.email)}</strong><small>${esc(t(`role_${p.role}`))}</small></div>
           <button class="btn sm" id="logout-btn">${esc(t('logout'))}</button>
         </header>
@@ -309,6 +310,7 @@ function renderLayout() {
     </div>`;
   $('#lang-btn').onclick = toggleLang;
   $('#logout-btn').onclick = () => sb.auth.signOut();
+  $('#my-sig-btn').onclick = () => signatureDialog(state.profile);
   $('#menu-btn').onclick = () => document.body.classList.toggle('nav-open');
   $('#nav-backdrop').onclick = () => document.body.classList.remove('nav-open');
   setupInstallButton();
@@ -1638,12 +1640,17 @@ async function pageRequestDetail(el, id) {
 
 // Approval signatures block (printed on purchase orders created from a request)
 async function approvalSignatures(requestId) {
-  const ev = await q(sb.from('purchase_request_events').select('action, created_at, profiles(full_name)').eq('request_id', requestId).order('id'));
+  const ev = await q(sb.from('purchase_request_events').select('action, created_at, profiles(full_name, signature)').eq('request_id', requestId).order('id'));
   const last = (a) => [...ev].reverse().find((e) => e.action === a);
   const boxes = [['sig_requester', last('submit')], ['sig_purchasing', last('price')], ['sig_gm', last('gm_approve')], ['sig_final', last('final_approve')]];
-  return `<div class="sig-grid">${boxes.map(([k, e]) => `<div class="sig">
-    <small>${esc(t(k))}</small><strong>${esc(e?.profiles?.full_name ?? '—')}</strong>
-    <span>${esc(e ? dt(e.created_at, true) : '')}</span><div class="sig-line">${esc(t('signature'))}</div></div>`).join('')}</div>`;
+  return sigGrid(boxes.map(([k, e]) => ({ label: t(k), name: e?.profiles?.full_name, sig: e?.profiles?.signature, at: e?.created_at })));
+}
+function sigGrid(boxes) {
+  return `<div class="sig-grid" style="grid-template-columns:repeat(${boxes.length},1fr)">${boxes.map((b) => `<div class="sig">
+    <small>${esc(b.label)}</small><strong>${esc(b.name ?? '—')}</strong>
+    <span>${esc(b.at ? dt(b.at, true) : '')}</span>
+    <div class="sig-img">${b.sig ? `<img src="${esc(b.sig)}" alt="">` : ''}</div>
+    <div class="sig-line">${esc(t('signature'))}</div></div>`).join('')}</div>`;
 }
 
 // =====================================================================
@@ -1727,7 +1734,7 @@ function orderForm(po = null, preset = {}) {
 
 async function pageOrderDetail(el, id) {
   const po = await q(sb.from('purchase_orders')
-    .select('*, suppliers(*), warehouses(code,name_ar,name_en), purchase_requests(number), creator:profiles!purchase_orders_created_by_fkey(full_name), approver:profiles!purchase_orders_approved_by_fkey(full_name), purchase_order_lines(*, items(sku,name_ar,name_en,unit))')
+    .select('*, suppliers(*), warehouses(code,name_ar,name_en), purchase_requests(number), creator:profiles!purchase_orders_created_by_fkey(full_name, signature), approver:profiles!purchase_orders_approved_by_fkey(full_name, signature), purchase_order_lines(*, items(sku,name_ar,name_en,unit))')
     .eq('id', id).single());
   po.purchase_order_lines.sort((a, b) => a.id - b.id);
   const receivable = ['approved', 'sent', 'partially_received'].includes(po.status) && can('receive');
@@ -1765,7 +1772,9 @@ async function pageOrderDetail(el, id) {
         ${receivable ? `<td class="no-print">${rem > 0 ? `<button class="btn sm" data-recv="${l.id}">${esc(t('receive'))}</button>` : '✓'}</td>` : ''}</tr>`; }).join('')}
     </tbody><tfoot><tr><td colspan="4">${esc(t('total'))}</td><td class="num">${esc(money(poTotal(po.purchase_order_lines)))}</td><td colspan="3" class="no-print"></td></tr></tfoot>
     </table></div></div>
-    ${po.request_id ? `<div class="card card-pad" style="margin-top:16px"><h3>${esc(t('approvals'))}</h3>${await approvalSignatures(po.request_id)}</div>` : ''}`;
+    <div class="card card-pad" style="margin-top:16px"><h3>${esc(t('approvals'))}</h3>${po.request_id ? await approvalSignatures(po.request_id)
+      : sigGrid([{ label: t('sig_created'), name: po.creator?.full_name, sig: po.creator?.signature, at: po.created_at },
+        { label: t('sig_gm'), name: po.approver?.full_name, sig: po.approver?.signature }])}</div>`;
 
   const refresh = () => pageOrderDetail(el, id);
   $$('[data-recv]', el).forEach((b) => { b.onclick = async () => {
@@ -1914,14 +1923,20 @@ async function pageUsers(el) {
   el.innerHTML = `
     <div class="page-head"><h1>${esc(t('users'))}</h1></div>
     <div class="card"><div class="table-wrap"><table><thead><tr>
-      <th>${esc(t('full_name'))}</th><th>${esc(t('email'))}</th><th>${esc(t('role'))}</th><th>${esc(t('active'))}</th><th>${esc(t('date'))}</th><th></th>
+      <th>${esc(t('full_name'))}</th><th>${esc(t('email'))}</th><th>${esc(t('role'))}</th><th>${esc(t('active'))}</th><th>${esc(t('signature'))}</th><th>${esc(t('date'))}</th><th></th>
     </tr></thead><tbody>
       ${rows.map((u) => `<tr data-id="${u.id}">
         <td><input name="full_name" value="${esc(u.full_name)}"></td><td>${esc(u.email)}</td>
         <td><select name="role">${ROLES.map((r) => `<option value="${r}" ${u.role === r ? 'selected' : ''}>${esc(t(`role_${r}`))}</option>`).join('')}</select></td>
-        <td><input type="checkbox" name="active" ${u.active ? 'checked' : ''} style="width:auto"></td><td>${esc(dt(u.created_at))}</td>
+        <td><input type="checkbox" name="active" ${u.active ? 'checked' : ''} style="width:auto"></td>
+        <td><button type="button" class="sig-thumb" data-sig="${u.id}" title="${esc(t('e_signature'))}">${u.signature ? `<img src="${esc(u.signature)}" alt="">` : `<span>✍️ ${esc(t('add_signature'))}</span>`}</button></td>
+        <td>${esc(dt(u.created_at))}</td>
         <td><button class="btn sm primary" data-save>${esc(t('save'))}</button></td></tr>`).join('')}
     </tbody></table></div></div>`;
+  $$('[data-sig]', el).forEach((b) => { b.onclick = async () => {
+    const u = rows.find((x) => x.id === b.dataset.sig);
+    if (await signatureDialog(u)) route();
+  }; });
   $$('[data-save]', el).forEach((b) => { b.onclick = async () => {
     const tr = b.closest('tr');
     try {
@@ -1931,6 +1946,134 @@ async function pageUsers(el) {
       toast(t('saved'));
     } catch (e) { toast(errMsg(e), true); }
   }; });
+}
+
+// =====================================================================
+//  E-signature (التوقيع الإلكتروني): draw or upload, stored on the profile
+// =====================================================================
+// Crop to the drawn/visible pixels and export a transparent PNG
+function trimCanvas(src) {
+  const ctx = src.getContext('2d');
+  const { width: w, height: h } = src;
+  const d = ctx.getImageData(0, 0, w, h).data;
+  let x1 = w; let y1 = h; let x2 = -1; let y2 = -1;
+  for (let y = 0; y < h; y += 1) {
+    for (let x = 0; x < w; x += 1) {
+      if (d[(y * w + x) * 4 + 3] > 10) { if (x < x1) x1 = x; if (x > x2) x2 = x; if (y < y1) y1 = y; if (y > y2) y2 = y; }
+    }
+  }
+  if (x2 < 0) return null;
+  const pad = 8;
+  x1 = Math.max(0, x1 - pad); y1 = Math.max(0, y1 - pad); x2 = Math.min(w - 1, x2 + pad); y2 = Math.min(h - 1, y2 + pad);
+  const out = document.createElement('canvas');
+  const scale = Math.min(1, 600 / (x2 - x1 + 1), 220 / (y2 - y1 + 1));
+  out.width = Math.round((x2 - x1 + 1) * scale); out.height = Math.round((y2 - y1 + 1) * scale);
+  out.getContext('2d').drawImage(src, x1, y1, x2 - x1 + 1, y2 - y1 + 1, 0, 0, out.width, out.height);
+  return out.toDataURL('image/png');
+}
+
+// Load an uploaded photo/scan, remove the white paper, return a canvas
+async function imageToSignatureCanvas(file) {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = url; });
+    const scale = Math.min(1, 1200 / img.width, 500 / img.height);
+    const c = document.createElement('canvas');
+    c.width = Math.max(1, Math.round(img.width * scale)); c.height = Math.max(1, Math.round(img.height * scale));
+    const ctx = c.getContext('2d');
+    ctx.drawImage(img, 0, 0, c.width, c.height);
+    const data = ctx.getImageData(0, 0, c.width, c.height);
+    const px = data.data;
+    for (let i = 0; i < px.length; i += 4) {
+      const lum = 0.299 * px[i] + 0.587 * px[i + 1] + 0.114 * px[i + 2];
+      if (px[i + 3] < 10 || lum > 200) px[i + 3] = 0;                       // paper → transparent
+      else { px[i + 3] = Math.min(255, Math.round((200 - lum) * 2.2)); }    // ink keeps its strength
+    }
+    ctx.putImageData(data, 0, 0);
+    return c;
+  } finally { URL.revokeObjectURL(url); }
+}
+
+function signatureDialog(profile) {
+  let mode = 'draw';
+  let drawn = false;
+  let uploaded = null;
+  return openModal({
+    title: `${t('e_signature')} — ${profile.full_name || profile.email}`,
+    body: `
+      ${profile.signature ? `<div class="sig-current"><small>${esc(t('current_signature'))}</small><img src="${esc(profile.signature)}" alt=""></div>` : ''}
+      <div class="tabs" style="margin-bottom:12px">
+        <button type="button" class="active" data-mode="draw">✍️ ${esc(t('draw_signature'))}</button>
+        <button type="button" data-mode="upload">⤒ ${esc(t('upload_signature'))}</button>
+      </div>
+      <div data-pane="draw">
+        <p class="hint" style="margin:0 0 8px">${esc(t('sig_hint_draw'))}</p>
+        <div class="sig-pad"><canvas id="sig-canvas"></canvas><span class="sig-baseline"></span></div>
+        <button type="button" class="btn sm" id="sig-clear" style="margin-top:8px">${esc(t('clear'))}</button>
+      </div>
+      <div data-pane="upload" hidden>
+        <p class="hint" style="margin:0 0 8px">${esc(t('sig_hint_upload'))}</p>
+        <label class="imp-drop"><input type="file" id="sig-file" accept="image/png,image/jpeg,image/webp">
+          <span class="imp-drop-ico">⤒</span><strong id="sig-file-name">${esc(t('choose_image'))}</strong></label>
+        <div class="sig-preview" id="sig-preview" hidden></div>
+      </div>
+      ${profile.signature ? `<label class="check" style="margin-top:12px"><input type="checkbox" id="sig-remove"> ${esc(t('remove_signature'))}</label>` : ''}`,
+    onOpen: (form) => {
+      // drawing pad
+      const canvas = $('#sig-canvas', form);
+      const ratio = Math.max(1, window.devicePixelRatio || 1);
+      const fit = () => {
+        const w = canvas.parentElement.clientWidth || 520;
+        canvas.width = Math.round(w * ratio); canvas.height = Math.round(200 * ratio);
+        canvas.style.width = `${w}px`; canvas.style.height = '200px';
+        const ctx = canvas.getContext('2d');
+        ctx.scale(ratio, ratio); ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.strokeStyle = '#0b2a55'; ctx.lineWidth = 2.6;
+        drawn = false;
+      };
+      requestAnimationFrame(fit);
+      let last = null;
+      const pos = (e) => { const r = canvas.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
+      canvas.addEventListener('pointerdown', (e) => { canvas.setPointerCapture(e.pointerId); last = pos(e); const ctx = canvas.getContext('2d'); ctx.beginPath(); ctx.arc(last.x, last.y, 1.2, 0, Math.PI * 2); ctx.fillStyle = '#0b2a55'; ctx.fill(); drawn = true; });
+      canvas.addEventListener('pointermove', (e) => {
+        if (!last) return;
+        const p = pos(e); const ctx = canvas.getContext('2d');
+        ctx.beginPath(); ctx.moveTo(last.x, last.y); ctx.lineTo(p.x, p.y); ctx.stroke(); last = p; drawn = true;
+      });
+      const end = () => { last = null; };
+      canvas.addEventListener('pointerup', end); canvas.addEventListener('pointercancel', end); canvas.addEventListener('pointerleave', end);
+      $('#sig-clear', form).onclick = fit;
+      // tabs
+      $$('[data-mode]', form).forEach((b) => { b.onclick = () => {
+        mode = b.dataset.mode;
+        $$('[data-mode]', form).forEach((x) => x.classList.toggle('active', x === b));
+        $$('[data-pane]', form).forEach((p) => { p.hidden = p.dataset.pane !== mode; });
+        if (mode === 'draw') requestAnimationFrame(fit);
+      }; });
+      // upload
+      $('#sig-file', form).onchange = async (e) => {
+        const file = e.target.files[0];
+        if (!file) return;
+        $('#sig-file-name', form).textContent = file.name;
+        try {
+          uploaded = trimCanvas(await imageToSignatureCanvas(file));
+          const pv = $('#sig-preview', form);
+          pv.hidden = false;
+          pv.innerHTML = uploaded ? `<img src="${uploaded}" alt="">` : `<div class="notice danger">${esc(t('sig_empty'))}</div>`;
+        } catch { uploaded = null; toast(t('err_NOT_IMAGE'), true); }
+      };
+    },
+    onSubmit: async (form) => {
+      let value;
+      if ($('#sig-remove', form)?.checked) value = null;
+      else if (mode === 'draw') value = drawn ? trimCanvas($('#sig-canvas', form)) : undefined;
+      else value = uploaded || undefined;
+      if (value === undefined) { toast(t('sig_empty'), true); return false; }
+      await q(sb.from('profiles').update({ signature: value }).eq('id', profile.id));
+      if (state.profile.id === profile.id) state.profile.signature = value;
+      toast(t('saved'));
+      return true;
+    },
+  });
 }
 
 // =====================================================================
