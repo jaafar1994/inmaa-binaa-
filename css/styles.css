@@ -442,8 +442,8 @@ tr.imp-skip td { color: var(--muted); }
 }
 .tel { direction: ltr; unicode-bidi: embed; white-space: nowrap; }
 
-.lines-table td.lunit { font-weight: 600; color: var(--primary); white-space: nowrap; }
+.lines-table td.lunit select { min-width: 92px; }
 @media (max-width: 760px) {
   .lines-table tbody tr { grid-template-columns: 1fr auto 1fr auto; }
-  .lines-table tbody td.lunit { align-self: center; padding: 0 4px; }
+  .lines-table tbody td.lunit select { min-width: 84px; }
 }

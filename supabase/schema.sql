@@ -296,6 +296,7 @@ create table if not exists public.purchase_request_lines (
 );
 
 alter table public.purchase_request_lines add column if not exists unit_price numeric(14,3) check (unit_price >= 0);
+alter table public.purchase_request_lines add column if not exists unit text;   -- الوحدة لكل بند
 
 create table if not exists public.purchase_request_events (
   id           bigint generated always as identity primary key,
@@ -337,6 +338,7 @@ create table if not exists public.purchase_order_lines (
   unit_price    numeric(14,3) not null default 0 check (unit_price >= 0),
   received_qty  numeric(14,3) not null default 0 check (received_qty >= 0)
 );
+alter table public.purchase_order_lines add column if not exists unit text;     -- الوحدة لكل بند
 
 -- Auto document numbers: PR-2026-00001 / PO-2026-00001
 create or replace function public.set_doc_number()
@@ -495,8 +497,8 @@ begin
     insert into purchase_orders (supplier_id, warehouse_id, request_id, notes, status, approved_by, created_by)
     values (pr.supplier_id, pr.warehouse_id, pr.id, pr.notes, 'approved', pr.gm_by, auth.uid())
     returning id into po_new;
-    insert into purchase_order_lines (order_id, item_id, quantity, unit_price)
-    select po_new, item_id, quantity, unit_price from purchase_request_lines where request_id = p_id order by id;
+    insert into purchase_order_lines (order_id, item_id, quantity, unit_price, unit)
+    select po_new, item_id, quantity, unit_price, unit from purchase_request_lines where request_id = p_id order by id;
     nxt := 'ordered';
     perform set_config('app.pr_transition', 'on', true);
     update purchase_requests set status = nxt, final_by = auth.uid(), final_at = now(), po_id = po_new where id = p_id;
