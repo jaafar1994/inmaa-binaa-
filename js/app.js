@@ -28,6 +28,15 @@ const dt = (v, withTime = false) => (v ? new Date(v).toLocaleString(locale(), wi
   ? { dateStyle: 'medium', timeStyle: 'short' } : { dateStyle: 'medium' }) : '');
 const nm = (row, base = 'name') => (row ? (state.lang === 'ar' ? row[`${base}_ar`] : row[`${base}_en`] || row[`${base}_ar`]) : '');
 const today = () => new Date().toISOString().slice(0, 10);
+// Gregorian and Hijri (Umm al-Qura) dates with month names
+const gregorianLong = (v = new Date()) => {
+  const txt = new Intl.DateTimeFormat(state.lang === 'ar' ? 'ar-KW-u-nu-latn' : 'en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }).format(new Date(v));
+  return state.lang === 'ar' ? `${txt}م` : txt;
+};
+const hijriLong = (v = new Date()) => new Intl.DateTimeFormat(
+  state.lang === 'ar' ? 'ar-KW-u-ca-islamic-umalqura-nu-latn' : 'en-GB-u-ca-islamic-umalqura',
+  { day: 'numeric', month: 'long', year: 'numeric' },
+).format(new Date(v)).replace(/\s?هـ$/, 'هـ');
 // Plain sortable date-time for Excel: 2026-12-05 14:30
 const xlDate = (v) => { if (!v) return ''; const d = new Date(v); const p = (n) => String(n).padStart(2, '0');
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`; };
@@ -1081,7 +1090,10 @@ async function pageDashboard(el) {
   el.innerHTML = `
     <section class="hero">
       <div class="hero-text">
-        <div class="hero-date">${esc(new Date().toLocaleDateString(locale(), { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }))}</div>
+        <div class="hero-dates">
+          <span class="hero-date"><b>${esc(gregorianLong())}</b></span>
+          <span class="hero-date hijri">☾ <b>${esc(hijriLong())}</b></span>
+        </div>
         <h1>${esc(t('welcome'))}${state.lang === 'ar' ? '،' : ','} ${esc(state.profile.full_name || '')}</h1>
         <p>${esc(t('hero_sub'))}</p>
       </div>
