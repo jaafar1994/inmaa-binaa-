@@ -102,6 +102,14 @@ const options = (list, { value = 'id', label, selected, empty } = {}) =>
   (empty !== undefined ? `<option value="">${esc(empty)}</option>` : '') +
   list.map((r) => `<option value="${esc(r[value])}" ${String(r[value]) === String(selected ?? '') ? 'selected' : ''}>${esc(label(r))}</option>`).join('');
 const itemLabel = (i) => `${i.sku} — ${nm(i)}`;
+// Units of measure (الوحدات) — stored in Arabic
+const UNITS = [['حبة', 'Piece'], ['كيس', 'Bag'], ['متر', 'Meter'], ['كرتون', 'Carton'], ['علبة', 'Box'],
+  ['ربطة', 'Bundle'], ['لفة', 'Roll'], ['برميل', 'Barrel'], ['درام', 'Drum'], ['طبلية', 'Pallet']];
+function unitOptions(current) {
+  const v = current || 'حبة';
+  const list = UNITS.some(([ar]) => ar === v) ? UNITS : [...UNITS, [v, v]]; // keep an older unit when editing
+  return list.map(([ar, en]) => `<option value="${esc(ar)}" ${ar === v ? 'selected' : ''}>${esc(state.lang === 'ar' || ar === en ? ar : `${ar} (${en})`)}</option>`).join('');
+}
 // Purchase price history per item: last / min / max / average
 const pstat = (itemId) => state.refs.priceStats[itemId];
 function priceHistoryHtml(itemId, price = null) {
@@ -528,7 +536,7 @@ async function pageItems(el) {
       { k: 'min_price', num: true, render: (r) => (pstat(r.id) ? num(pstat(r.id).min_price) : '—'), text: (r) => pstat(r.id)?.min_price ?? '' },
       { k: 'avg_price', num: true, render: (r) => (pstat(r.id) ? num(pstat(r.id).avg_price) : '—'), text: (r) => pstat(r.id)?.avg_price ?? '' },
       { k: 'active', render: (r) => yesNo(r.active), text: (r) => (r.active ? t('yes') : t('no')) }],
-    fields: [{ k: 'sku', req: true }, { k: 'unit', req: true, default: state.lang === 'ar' ? 'حبة' : 'pcs' },
+    fields: [{ k: 'sku', req: true }, { k: 'unit', req: true, type: 'select', numeric: false, options: unitOptions },
       { k: 'name_ar', req: true }, { k: 'name_en' },
       { k: 'category_id', label: 'category', type: 'select', options: (v) => options(state.refs.categories, { label: nm, selected: v, empty: '—' }) },
       { k: 'reorder_level', type: 'number', step: 'any', default: 0 },
@@ -808,7 +816,7 @@ function findHeader(rows, fields, required) {
 
 // ---------- Items ----------
 function importItems() {
-  const unitDefault = state.lang === 'ar' ? 'حبة' : 'pcs';
+  const unitDefault = 'حبة';
   return importDialog({
     title: `${t('upload_excel')} — ${t('items')}`,
     columns: [t('sku'), t('name_ar'), t('category'), t('unit'), t('unit_cost')],
@@ -1031,7 +1039,7 @@ function importStock() {
           const toCreate = [...new Map(good.filter((l) => !l.item).map((l) => [l.sku.toLowerCase(), l])).values()];
           if (toCreate.length) {
             const created = await q(sb.from('items').insert(toCreate.map((l) => ({
-              sku: l.sku, name_ar: l.name, unit: state.lang === 'ar' ? 'حبة' : 'pcs', unit_cost: l.cost ?? 0,
+              sku: l.sku, name_ar: l.name, unit: 'حبة', unit_cost: l.cost ?? 0,
             }))).select());
             created.forEach((it) => items.set(it.sku.toLowerCase(), it));
           }
