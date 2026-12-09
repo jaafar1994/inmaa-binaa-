@@ -104,7 +104,7 @@ const options = (list, { value = 'id', label, selected, empty } = {}) =>
 const itemLabel = (i) => `${i.sku} — ${nm(i)}`;
 // Units of measure (الوحدات) — stored in Arabic
 const UNITS = [['حبة', 'Piece'], ['كيس', 'Bag'], ['متر', 'Meter'], ['كرتون', 'Carton'], ['علبة', 'Box'],
-  ['ربطة', 'Bundle'], ['لفة', 'Roll'], ['برميل', 'Barrel'], ['درام', 'Drum'], ['طبلية', 'Pallet']];
+  ['ربطة', 'Bundle'], ['لفة', 'Roll'], ['برميل', 'Barrel'], ['درام', 'Drum'], ['طبلية', 'Pallet'], ['درب', 'Darb']];
 function unitOptions(current) {
   const v = current || 'حبة';
   const list = UNITS.some(([ar]) => ar === v) ? UNITS : [...UNITS, [v, v]]; // keep an older unit when editing
