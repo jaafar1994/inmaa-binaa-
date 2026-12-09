@@ -465,3 +465,14 @@ tr.imp-skip td { color: var(--muted); }
 .sig-btn span { margin-inline-start: 4px; }
 @media (max-width: 760px) { .sig-btn span { display: none; } }
 @media print { #toast-root, #modal-root, .notif-panel { display: none !important; } }
+/* compact top bar on phones */
+@media (max-width: 760px) {
+  .topbar { gap: 6px; padding-inline: 10px; }
+  .topbar .btn.sm { padding: 6px 9px; }
+  .topbar .user-chip { display: none; }
+  .install-btn { max-width: 44px; overflow: hidden; white-space: nowrap; }
+}
+@media (max-width: 380px) { #lang-btn { font-size: 12px; padding: 6px 7px; } }
+.sig-grid { grid-template-columns: repeat(var(--sig-cols, 4), minmax(0, 1fr)); }
+@media (max-width: 760px) { .sig-grid { grid-template-columns: 1fr 1fr; } }
+@media print { .sig-grid { grid-template-columns: repeat(var(--sig-cols, 4), minmax(0, 1fr)) !important; } }

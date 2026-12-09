@@ -1646,7 +1646,7 @@ async function approvalSignatures(requestId) {
   return sigGrid(boxes.map(([k, e]) => ({ label: t(k), name: e?.profiles?.full_name, sig: e?.profiles?.signature, at: e?.created_at })));
 }
 function sigGrid(boxes) {
-  return `<div class="sig-grid" style="grid-template-columns:repeat(${boxes.length},1fr)">${boxes.map((b) => `<div class="sig">
+  return `<div class="sig-grid" style="--sig-cols:${boxes.length}">${boxes.map((b) => `<div class="sig">
     <small>${esc(b.label)}</small><strong>${esc(b.name ?? '—')}</strong>
     <span>${esc(b.at ? dt(b.at, true) : '')}</span>
     <div class="sig-img">${b.sig ? `<img src="${esc(b.sig)}" alt="">` : ''}</div>
