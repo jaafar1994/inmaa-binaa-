@@ -441,3 +441,9 @@ tr.imp-skip td { color: var(--muted); }
   .notif-panel { position: fixed; top: 56px; inset-inline: 8px; width: auto; max-height: calc(100vh - 72px); }
 }
 .tel { direction: ltr; unicode-bidi: embed; white-space: nowrap; }
+
+.lines-table td.lunit { font-weight: 600; color: var(--primary); white-space: nowrap; }
+@media (max-width: 760px) {
+  .lines-table tbody tr { grid-template-columns: 1fr auto 1fr auto; }
+  .lines-table tbody td.lunit { align-self: center; padding: 0 4px; }
+}

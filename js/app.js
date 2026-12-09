@@ -1362,10 +1362,10 @@ function movementForm(kind, preset = {}) {
 function linesEditorHtml(withPrice) {
   return `
     <div class="table-wrap"><table class="lines-table"><thead><tr>
-      <th style="min-width:240px">${esc(t('item'))}</th><th style="width:120px">${esc(t('quantity'))}</th>
+      <th style="min-width:240px">${esc(t('item'))}</th><th style="width:120px">${esc(t('quantity'))}</th><th style="width:90px">${esc(t('unit'))}</th>
       ${withPrice ? `<th style="width:130px">${esc(t('unit_price'))}</th><th>${esc(t('price_history'))}</th><th class="num" style="width:110px">${esc(t('total'))}</th>` : ''}<th></th>
     </tr></thead><tbody id="lines"></tbody>
-    ${withPrice ? `<tfoot><tr><td colspan="4">${esc(t('total'))}</td><td class="num" id="grand"></td><td></td></tr></tfoot>` : ''}
+    ${withPrice ? `<tfoot><tr><td colspan="5">${esc(t('total'))}</td><td class="num" id="grand"></td><td></td></tr></tfoot>` : ''}
     </table></div>
     <button type="button" class="btn sm" id="add-line" style="margin-top:8px">+ ${esc(t('add_line'))}</button>`;
 }
@@ -1392,12 +1392,19 @@ function initLinesEditor(form, withPrice, initial = []) {
     tr.innerHTML = `
       <td><select name="litem">${options(activeI(), { label: itemLabel, selected: l.item_id, empty: '—' })}</select></td>
       <td><input name="lqty" type="number" step="any" min="0" placeholder="${esc(t('quantity'))}" value="${esc(l.quantity ?? '')}"></td>
+      <td class="lunit"></td>
       ${withPrice ? `<td><input name="lprice" type="number" step="0.001" min="0" placeholder="${esc(t('unit_price'))}" value="${esc(l.unit_price ?? '')}"></td><td class="lhist"></td><td class="num ltotal"></td>` : ''}
       <td><button type="button" class="btn sm danger" data-rm>✕</button></td>`;
     body.appendChild(tr);
     $('[data-rm]', tr).onclick = () => { tr.remove(); recalc(); };
+    const showUnit = () => {
+      const it = state.refs.items.find((i) => String(i.id) === $('[name=litem]', tr).value);
+      $('.lunit', tr).textContent = it ? it.unit : '—';
+    };
+    showUnit();
     if (withPrice) $('.lhist', tr).onclick = (e) => { if (e.target.dataset.use) { $('[name=lprice]', tr).value = e.target.dataset.use; recalc(); } };
     $('[name=litem]', tr).onchange = (e) => {
+      showUnit();
       const it = state.refs.items.find((i) => String(i.id) === e.target.value);
       if (withPrice && it && !$('[name=lprice]', tr).value) $('[name=lprice]', tr).value = pstat(it.id)?.last_price ?? it.unit_cost;
       recalc();
