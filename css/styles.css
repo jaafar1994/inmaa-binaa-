@@ -109,10 +109,7 @@ h1, h2, h3, .brand-name, .kpi .value, .modal-head { font-family: var(--head-font
 }
 .hero::after { content: ''; position: absolute; inset: 0; background: var(--lattice); opacity: .9; mix-blend-mode: screen; pointer-events: none; }
 .hero-text { padding: 26px 30px 40px; position: relative; z-index: 1; }
-.hero-dates { display: flex; flex-wrap: wrap; gap: 8px; }
-.hero-date { color: var(--sand); font-size: 13.5px; background: rgba(255,255,255,.08); border: 1px solid rgba(233,220,192,.22); padding: 3px 12px; border-radius: 99px; }
-.hero-date b { font-weight: 700; color: #fff; }
-.hero-date.hijri { color: var(--gold); }
+.hero-date { color: var(--sand); font-size: 13.5px; opacity: .9; }
 .hero h1 { margin: 6px 0 6px; font-size: 26px; }
 .hero p { margin: 0; color: #d3def0; }
 .hero-art { height: 175px; padding: 0 18px 18px; color: var(--sand); opacity: .95; position: relative; z-index: 1; filter: drop-shadow(0 6px 14px rgba(0,0,0,.35)); }
