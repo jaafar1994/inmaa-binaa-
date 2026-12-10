@@ -1702,7 +1702,7 @@ async function pageRequestDetail(el, id) {
       <div class="btn-row">
         ${po ? `<a class="btn primary" href="#/orders/${po.id}">${esc(t('view_po'))} ${esc(po.number)}</a>` : ''}
         ${s === 'submitted' && (mine || can('delete')) ? `<button class="btn danger" data-act="cancel">${esc(t('cancel_request'))}</button>` : ''}
-        ${isAdmin() && PR_DONE.includes(s) ? `<button class="btn" data-act="admin-edit">✎ ${esc(t('admin_edit'))}</button>
+        ${isAdmin() ? `<button class="btn" data-act="admin-edit">✎ ${esc(t('admin_edit'))}</button>
           <button class="btn danger" data-act="admin-del">✕ ${esc(t('admin_delete'))}</button>` : ''}
         <button class="btn" onclick="window.print()">${esc(t('print'))}</button>
       </div></div>
@@ -1810,8 +1810,7 @@ async function pageRequestDetail(el, id) {
   });
 }
 
-// Admin: correct a request after it is completed (ordered / rejected / cancelled)
-const PR_DONE = ['ordered', 'rejected', 'cancelled'];
+// Admin: correct a request at any stage
 const isAdmin = () => state.profile?.role === 'admin';
 function adminPrForm(r) {
   let getLines;
