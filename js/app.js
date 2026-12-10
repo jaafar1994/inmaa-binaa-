@@ -1364,10 +1364,10 @@ function movementForm(kind, preset = {}) {
 function linesEditorHtml(withPrice) {
   return `
     <div class="table-wrap"><table class="lines-table"><thead><tr>
-      <th style="min-width:240px">${esc(t('item'))}</th><th style="width:120px">${esc(t('quantity'))}</th><th style="width:110px">${esc(t('unit'))}</th>
+      <th class="ln-col">${esc(t('line_no'))}</th><th style="min-width:240px">${esc(t('item'))}</th><th style="width:120px">${esc(t('quantity'))}</th><th style="width:110px">${esc(t('unit'))}</th>
       ${withPrice ? `<th style="width:130px">${esc(t('unit_price'))}</th><th>${esc(t('price_history'))}</th><th class="num" style="width:110px">${esc(t('total'))}</th>` : ''}<th></th>
     </tr></thead><tbody id="lines"></tbody>
-    ${withPrice ? `<tfoot><tr><td colspan="5">${esc(t('total'))}</td><td class="num" id="grand"></td><td></td></tr></tfoot>` : ''}
+    ${withPrice ? `<tfoot><tr><td colspan="6">${esc(t('total'))}</td><td class="num" id="grand"></td><td></td></tr></tfoot>` : ''}
     </table></div>
     <button type="button" class="btn sm" id="add-line" style="margin-top:8px">+ ${esc(t('add_line'))}</button>`;
 }
@@ -1375,6 +1375,7 @@ function linesEditorHtml(withPrice) {
 function initLinesEditor(form, withPrice, initial = []) {
   const body = $('#lines', form);
   const recalc = () => {
+    $$('tr', body).forEach((tr, i) => { $('.ln', tr).textContent = i + 1; });   // automatic line numbers
     if (!withPrice) return;
     let g = 0;
     $$('tr', body).forEach((tr) => {
@@ -1392,6 +1393,7 @@ function initLinesEditor(form, withPrice, initial = []) {
   const add = (l = {}) => {
     const tr = document.createElement('tr');
     tr.innerHTML = `
+      <td class="ln"></td>
       <td><select name="litem">${options(activeI(), { label: itemLabel, selected: l.item_id, empty: '—' })}</select></td>
       <td><input name="lqty" type="number" step="any" min="0" placeholder="${esc(t('quantity'))}" value="${esc(l.quantity ?? '')}"></td>
       <td class="lunit"><select name="lunit">${unitOptions(l.unit || state.refs.items.find((i) => i.id === l.item_id)?.unit)}</select></td>
@@ -1530,11 +1532,11 @@ async function pageRequestDetail(el, id) {
   const hasPrices = lines.some((l) => l.unit_price != null);
 
   const readOnlyLines = `<div class="table-wrap"><table><thead><tr>
-      <th>${esc(t('item'))}</th><th class="num">${esc(t('quantity'))}</th><th>${esc(t('unit'))}</th>
+      <th class="ln-col">${esc(t('line_no'))}</th><th>${esc(t('item'))}</th><th class="num">${esc(t('quantity'))}</th><th>${esc(t('unit'))}</th>
       ${hasPrices ? `<th class="num">${esc(t('unit_price'))}</th><th class="no-print">${esc(t('price_history'))}</th><th class="num">${esc(t('total'))}</th>` : ''}</tr></thead><tbody>
-      ${lines.map((l) => `<tr><td>${esc(l.items.sku)} — ${esc(nm(l.items))}</td><td class="num">${num(l.quantity, 3)}</td><td>${esc(l.unit || l.items.unit)}</td>
+      ${lines.map((l, i) => `<tr><td class="ln">${i + 1}</td><td>${esc(l.items.sku)} — ${esc(nm(l.items))}</td><td class="num">${num(l.quantity, 3)}</td><td>${esc(l.unit || l.items.unit)}</td>
         ${hasPrices ? `<td class="num ${pstat(l.item_id) && Number(l.unit_price) > Number(pstat(l.item_id).avg_price) ? 'neg' : ''}">${num(l.unit_price)}</td><td class="no-print">${priceHistoryHtml(l.item_id, Number(l.unit_price))}</td><td class="num">${num(Number(l.quantity) * Number(l.unit_price || 0))}</td>` : ''}</tr>`).join('')}
-    </tbody>${hasPrices ? `<tfoot><tr><td colspan="4">${esc(t('total'))}</td><td class="no-print"></td><td class="num">${esc(money(prTotal(lines)))}</td></tr></tfoot>` : ''}</table></div>`;
+    </tbody>${hasPrices ? `<tfoot><tr><td colspan="5">${esc(t('total'))}</td><td class="no-print"></td><td class="num">${esc(money(prTotal(lines)))}</td></tr></tfoot>` : ''}</table></div>`;
 
   el.innerHTML = `
     <div class="page-head"><a class="btn no-print" href="#/requests">${state.lang === 'ar' ? '→' : '←'} ${esc(t('back'))}</a>
@@ -1762,15 +1764,15 @@ async function pageOrderDetail(el, id) {
       ${po.notes ? `<div><small>${esc(t('notes'))}</small>${esc(po.notes)}</div>` : ''}
     </div></div>
     <div class="card"><div class="table-wrap"><table><thead><tr>
-      <th>${esc(t('item'))}</th><th class="num">${esc(t('quantity'))}</th><th>${esc(t('unit'))}</th><th class="num">${esc(t('unit_price'))}</th>
+      <th class="ln-col">${esc(t('line_no'))}</th><th>${esc(t('item'))}</th><th class="num">${esc(t('quantity'))}</th><th>${esc(t('unit'))}</th><th class="num">${esc(t('unit_price'))}</th>
       <th class="num">${esc(t('total'))}</th><th class="num no-print">${esc(t('received'))}</th><th class="num no-print">${esc(t('remaining'))}</th>${receivable ? '<th class="no-print"></th>' : ''}
     </tr></thead><tbody>
-      ${po.purchase_order_lines.map((l) => { const rem = Number(l.quantity) - Number(l.received_qty); return `<tr>
-        <td>${esc(l.items.sku)} — ${esc(nm(l.items))}</td><td class="num">${num(l.quantity, 3)}</td><td>${esc(l.unit || l.items.unit)}</td>
+      ${po.purchase_order_lines.map((l, i) => { const rem = Number(l.quantity) - Number(l.received_qty); return `<tr>
+        <td class="ln">${i + 1}</td><td>${esc(l.items.sku)} — ${esc(nm(l.items))}</td><td class="num">${num(l.quantity, 3)}</td><td>${esc(l.unit || l.items.unit)}</td>
         <td class="num">${num(l.unit_price)}</td><td class="num">${num(l.quantity * l.unit_price)}</td>
         <td class="num no-print">${num(l.received_qty, 3)}</td><td class="num no-print ${rem > 0 ? 'neg' : 'pos'}">${num(rem, 3)}</td>
         ${receivable ? `<td class="no-print">${rem > 0 ? `<button class="btn sm" data-recv="${l.id}">${esc(t('receive'))}</button>` : '✓'}</td>` : ''}</tr>`; }).join('')}
-    </tbody><tfoot><tr><td colspan="4">${esc(t('total'))}</td><td class="num">${esc(money(poTotal(po.purchase_order_lines)))}</td><td colspan="3" class="no-print"></td></tr></tfoot>
+    </tbody><tfoot><tr><td colspan="5">${esc(t('total'))}</td><td class="num">${esc(money(poTotal(po.purchase_order_lines)))}</td><td colspan="3" class="no-print"></td></tr></tfoot>
     </table></div></div>
     <div class="card card-pad" style="margin-top:16px"><h3>${esc(t('approvals'))}</h3>${po.request_id ? await approvalSignatures(po.request_id)
       : sigGrid([{ label: t('sig_created'), name: po.creator?.full_name, sig: po.creator?.signature, at: po.created_at },
@@ -1794,8 +1796,8 @@ async function pageOrderDetail(el, id) {
     const act = b.dataset.act;
     try {
       if (act === 'excel') {
-        downloadExcel(po.number, [t('sku'), t('item'), t('quantity'), t('unit'), t('unit_price'), t('total'), t('received')],
-          po.purchase_order_lines.map((l) => [l.items.sku, nm(l.items), Number(l.quantity), l.unit || l.items.unit, Number(l.unit_price), Number(l.quantity) * Number(l.unit_price), Number(l.received_qty)]),
+        downloadExcel(po.number, [t('line_no'), t('sku'), t('item'), t('quantity'), t('unit'), t('unit_price'), t('total'), t('received')],
+          po.purchase_order_lines.map((l, i) => [i + 1, l.items.sku, nm(l.items), Number(l.quantity), l.unit || l.items.unit, Number(l.unit_price), Number(l.quantity) * Number(l.unit_price), Number(l.received_qty)]),
           `${t('po_doc')} ${po.number} — ${po.suppliers?.name ?? ''}`);
         return;
       }

@@ -511,3 +511,12 @@ tr.imp-skip td { color: var(--muted); }
   .sig-line { margin-top: 2px !important; font-size: 9.5px; padding-top: 2px; }
   .badge { border: 1px solid #ccc; }
 }
+
+/* line numbers */
+th.ln-col { width: 64px; text-align: center !important; }
+td.ln { text-align: center !important; font-weight: 700; color: var(--primary); font-variant-numeric: tabular-nums; }
+@media screen and (max-width: 760px) {
+  .lines-table tbody td.ln { grid-column: 1 / -1; text-align: start !important; font-size: 12px; }
+  .lines-table tbody td.ln::before { content: '#'; }
+}
+@media screen and (max-width: 760px) { .lines-table tbody td:nth-child(2) { grid-column: 1 / -1; } }
