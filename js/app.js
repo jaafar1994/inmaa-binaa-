@@ -1067,7 +1067,11 @@ async function pageBuildingDetail(el, id) {
         || `<tr><td colspan="99" class="empty">${esc(t('no_data'))}</td></tr>`}
     </tbody></table></div></div>
     <div class="card" id="tab-units" hidden>
-      ${can('buildings') ? `<div class="card-pad no-print" style="padding-bottom:0"><button class="btn primary sm" data-act="unit">+ ${esc(t('add_bunit'))}</button></div>` : ''}
+      <div class="card-pad no-print btn-row" style="padding-bottom:0">
+        ${can('buildings') ? `<button class="btn primary sm" data-act="unit">+ ${esc(t('add_bunit'))}</button>` : ''}
+        <button class="btn sm" data-act="units-tpl">⤓ ${esc(t('dl_template'))}</button>
+        ${can('buildings') ? `<button class="btn sm" data-act="units-imp">⤒ ${esc(t('upload_template'))}</button>` : ''}
+      </div>
       <div class="table-wrap"><table><thead><tr>
       <th class="ln">#</th><th>${esc(t('unit_no'))}</th><th>${esc(t('unit_type'))}</th><th>${esc(t('floor'))}</th><th>${esc(t('warranties'))}</th><th>${esc(t('notes'))}</th><th></th></tr></thead><tbody>
       ${units.map((u, i) => `<tr><td class="ln">${i + 1}</td><td><strong>${esc(u.unit_no)}</strong></td><td>${esc(t(`ut_${u.unit_type}`))}</td>
@@ -1121,6 +1125,8 @@ async function pageBuildingDetail(el, id) {
       }
       if (act === 'po') { const nid = await orderForm(null, { warehouse_id: wh }); if (nid) { toast(t('saved')); location.hash = `#/orders/${nid}`; } }
       if (act === 'unit' && await unitForm(b)) refresh('units');
+      if (act === 'units-tpl') { const tp = unitsTemplate(b); downloadExcel(tp.name, tp.headers, tp.rows, `${t('bunits')} — ${nm(b)}`, tp.lists); return; }
+      if (act === 'units-imp' && await importUnits(b)) refresh('units');
       if (act === 'edit' && await buildingForm(b)) refresh();
       if (act === 'delete' && await confirmBox(t('confirm_delete'))) {
         await q(sb.from('buildings').delete().eq('id', b.id));
@@ -1459,6 +1465,76 @@ const WAREHOUSE_FIELDS = {
   name_en: [...both('name_en'), 'الاسم بالانجليزي', 'english name'],
   location: [...both('location'), 'العنوان', 'المكان', 'المنطقة', 'address', 'location'],
 };
+// ---------- Units of a plot (وحدات القسيمة) ----------
+const UNIT_FIELDS_XL = {
+  unit_no: [...both('unit_no'), 'رقم الوحده', 'الوحدة', 'الوحده', 'رقم', 'unit', 'unit number', 'no'],
+  unit_type: [...both('unit_type'), 'النوع', 'نوع الوحده', 'type'],
+  floor: [...both('floor'), 'الطابق', 'level'],
+  notes: [...both('notes'), 'ملاحظه', 'ملاحظة', 'note'],
+};
+const unitTypeOf = (v) => {
+  const n = normalizeHeader(str(v));
+  if (!n) return '';
+  return UNIT_TYPES.find((x) => [x, dict.ar[`ut_${x}`], dict.en[`ut_${x}`]].some((l) => normalizeHeader(l) === n)) ?? null;
+};
+function unitsTemplate(b) {
+  const units = state.refs.bunits.filter((u) => u.building_id === b.id);
+  return {
+    name: `units_${b.code}`,
+    headers: [t('unit_no'), t('unit_type'), t('floor'), t('notes')],
+    rows: units.length ? units.map((u) => [u.unit_no, t(`ut_${u.unit_type}`), u.floor ?? '', u.notes ?? ''])
+      : [['1', t('ut_apartment'), t('ground_floor'), ''], ['2', t('ut_shop'), t('ground_floor'), ''], ['3', t('ut_office'), '1', '']],
+    lists: { 1: UNIT_TYPES.map((x) => t(`ut_${x}`)) },
+  };
+}
+function importUnits(b) {
+  return importDialog({
+    title: `${t('upload_template')} — ${t('bunits')} · ${nm(b)}`,
+    columns: [t('unit_no'), t('unit_type'), t('floor'), t('notes')],
+    template: unitsTemplate(b),
+    analyze: async (rows) => {
+      const h = findHeader(rows, UNIT_FIELDS_XL, ['unit_no']);
+      await loadRefs();
+      const existing = new Map(state.refs.bunits.filter((u) => u.building_id === b.id).map((u) => [u.unit_no.trim().toLowerCase(), u]));
+      const seen = new Map();
+      const lines = h.data.map(({ r, line }) => {
+        const no = phoneStr(h.get(r, 'unit_no'));
+        const typeRaw = str(h.get(r, 'unit_type'));
+        const type = unitTypeOf(typeRaw);
+        const d = { unit_type: type || '', floor: phoneStr(h.get(r, 'floor')), notes: str(h.get(r, 'notes')) };
+        const L = { line, no, d, cells: [no, type ? t(`ut_${type}`) : typeRaw, d.floor, d.notes] };
+        if (!no) return { ...L, status: 'error', msg: t('imp_no_unit_no') };
+        if (type === null) return { ...L, status: 'error', msg: `${t('imp_bad_unit_type')}: ${UNIT_TYPES.map((x) => t(`ut_${x}`)).join('، ')}` };
+        const key = no.toLowerCase();
+        L.existing = existing.get(key);
+        L.status = L.existing ? 'update' : 'new';
+        if (seen.has(key)) {
+          const prev = seen.get(key);
+          Object.keys(d).forEach((k) => { if (!d[k] && prev.d[k]) d[k] = prev.d[k]; });
+          prev.status = 'skip'; prev.msg = `${t('imp_merged')} ${line}`;
+        }
+        seen.set(key, L);
+        return L;
+      });
+      return {
+        lines,
+        commit: async () => {
+          const good = lines.filter((l) => l.status === 'new' || l.status === 'update');
+          const fresh = good.filter((l) => !l.existing).map((l) => ({
+            building_id: b.id, unit_no: l.no, unit_type: l.d.unit_type || 'apartment', floor: l.d.floor || null, notes: l.d.notes || null,
+          }));
+          if (fresh.length) await q(sb.from('building_units').insert(fresh));
+          for (const l of good.filter((x) => x.existing)) {
+            const upd = Object.fromEntries(Object.entries(l.d).filter(([, v]) => v));
+            if (Object.keys(upd).length) await q(sb.from('building_units').update(upd).eq('id', l.existing.id));
+          }
+          return good.length;
+        },
+      };
+    },
+  });
+}
+
 function importWarehouses() {
   return importDialog({
     title: `${t('upload_excel')} — ${t('warehouses')}`,
