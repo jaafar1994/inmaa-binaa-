@@ -2318,6 +2318,8 @@ async function pageReports(el, tab = 'valuation') {
     <label>${esc(t('date_from'))}</label><input type="date" id="from" value="${tab === 'units' ? '' : first.toISOString().slice(0, 10)}">
     <label>${esc(t('date_to'))}</label><input type="date" id="to" value="${today()}">
     ${tab === 'movements' ? `<select id="wh">${whOptions({ all: true, empty: `${t('warehouse')}: ${t('all')}` })}</select>` : ''}
+    ${['units', 'purchases'].includes(tab) ? `<select id="rtype"><option value="">${esc(t('req_type'))}: ${esc(t('all'))}</option>
+      ${REQ_TYPES.map((x) => `<option value="${x}">${esc(t(`rt_${x}`))}</option>`).join('')}</select>` : ''}
     ${tab === 'consumption' ? `<select id="bld">${options(state.refs.buildings, { label: (b) => `${b.code} — ${nm(b)}`, empty: `${t('building')}: ${t('all')}` })}</select>` : ''}
     <button class="btn primary" id="run">${esc(t('run'))}</button></div>`;
   const run = async () => {
@@ -2376,20 +2378,36 @@ async function pageReports(el, tab = 'valuation') {
         list.map((a) => [a.b.code, nm(a.b), a.b.area ?? '', N(a.sup), N(a.use), N(a.ret)]), [3, 4, 5],
         [t('total'), '', '', sum('sup'), sum('use'), sum('ret')]);
     } else {
-      const rows = await q(sb.from('purchase_orders').select('status, suppliers(name), purchase_order_lines(quantity,unit_price,received_qty)')
-        .gte('order_date', from).lte('order_date', to).not('status', 'in', '(draft,cancelled)'));
+      const rt = $('#rtype', el).value;
+      let qry = sb.from('purchase_orders').select('status, request_type, suppliers(name), purchase_order_lines(quantity,unit_price,received_qty)')
+        .gte('order_date', from).lte('order_date', to).not('status', 'in', '(draft,cancelled)');
+      if (rt) qry = qry.eq('request_type', rt);
+      const rows = (await q(qry)).filter((o) => !rt || o.request_type === rt);
       const agg = {};
       rows.forEach((o) => {
         const k = o.suppliers?.name ?? '-';
-        agg[k] ??= { n: 0, total: 0, recv: 0 };
+        agg[k] ??= { n: 0, total: 0, recv: 0, maintenance: 0, contracting: 0, none: 0 };
+        const v = poTotal(o.purchase_order_lines);
         agg[k].n += 1;
-        agg[k].total += poTotal(o.purchase_order_lines);
+        agg[k].total += v;
+        agg[k][REQ_TYPES.includes(o.request_type) ? o.request_type : 'none'] += v;
         agg[k].recv += o.purchase_order_lines.reduce((s, l) => s + Number(l.received_qty) * Number(l.unit_price), 0);
       });
       const list = Object.entries(agg).sort((a, b) => b[1].total - a[1].total);
-      $('#rep', el).innerHTML = table([t('supplier'), t('po_count'), t('po_total'), t('received')],
-        list.map(([k, v]) => [k, N(v.n, 0), N(v.total), N(v.recv)]), [1, 2, 3],
-        [t('total'), num(list.reduce((s, [, v]) => s + v.n, 0), 0), money(list.reduce((s, [, v]) => s + v.total, 0)), money(list.reduce((s, [, v]) => s + v.recv, 0))]);
+      const tot = (f) => list.reduce((s, [, v]) => s + v[f], 0);
+      if (rt) {
+        csvTitle = `${t('rep_purchases')} — ${t(`rt_${rt}`)}`;
+        $('#rep', el).innerHTML = `<div class="rep-sub">${esc(t('req_type'))}: ${rtBadge(rt)}</div>` + table([t('supplier'), t('po_count'), t('po_total'), t('received')],
+          list.map(([k, v]) => [k, N(v.n, 0), N(v.total), N(v.recv)]), [1, 2, 3],
+          [t('total'), num(tot('n'), 0), money(tot('total')), money(tot('recv'))]);
+      } else {
+        // all types: each type in its own column
+        const none = tot('none') > 0;
+        $('#rep', el).innerHTML = table([t('supplier'), t('po_count'), t('rt_maintenance'), t('rt_contracting'), ...(none ? [t('no_type')] : []), t('po_total'), t('received')],
+          list.map(([k, v]) => [k, N(v.n, 0), N(v.maintenance), N(v.contracting), ...(none ? [N(v.none)] : []), N(v.total), N(v.recv)]),
+          none ? [1, 2, 3, 4, 5, 6] : [1, 2, 3, 4, 5],
+          [t('total'), num(tot('n'), 0), money(tot('maintenance')), money(tot('contracting')), ...(none ? [money(tot('none'))] : []), money(tot('total')), money(tot('recv'))]);
+      }
     }
   };
   // ---- Units report (تقرير الوحدات): per plot, then per unit ----
@@ -2408,19 +2426,23 @@ async function pageReports(el, tab = 'valuation') {
     const [moves0, prs0, pos0] = ids.length ? await Promise.all([
       q(range(sb.from('stock_movements').select('movement_type, unit_id, quantity, unit_cost, created_at, note, item_id, items(sku,name_ar,name_en,unit,unit_cost)')
         .eq('movement_type', 'issue').in('unit_id', ids), 'created_at')),
-      q(range(sb.from('purchase_requests').select('id, number, status, created_at, unit_id, purchase_request_lines(quantity,unit_price)')
+      q(range(sb.from('purchase_requests').select('id, number, status, created_at, unit_id, request_type, purchase_request_lines(quantity,unit_price)')
         .in('unit_id', ids), 'created_at').order('created_at')),
-      q(range(sb.from('purchase_orders').select('id, number, status, order_date, unit_id, suppliers(name), purchase_order_lines(quantity,unit_price)')
+      q(range(sb.from('purchase_orders').select('id, number, status, order_date, unit_id, request_type, suppliers(name), purchase_order_lines(quantity,unit_price)')
         .in('unit_id', ids), 'order_date', true).order('order_date')),
     ]) : [[], [], []];
     const mine = (r) => ids.includes(r.unit_id);
     const moves = moves0.filter((m) => mine(m) && m.movement_type === 'issue');
-    const prs = prs0.filter(mine);
-    const pos = pos0.filter(mine);
+    const rt = $('#rtype', el).value;
+    const ofType = (r) => !rt || r.request_type === rt;
+    const prs = prs0.filter((r) => mine(r) && ofType(r));
+    const pos = pos0.filter((r) => mine(r) && ofType(r));
+    const poSum = (list, type) => list.filter((o) => o.request_type === type).reduce((s2, o) => s2 + poTotal(o.purchase_order_lines), 0);
     const mval = (m) => -Number(m.quantity) * Number(m.unit_cost ?? m.items?.unit_cost ?? 0);
     const livePo = pos.filter((o) => o.status !== 'cancelled');
     const livePr = prs.filter((r) => !['cancelled', 'rejected'].includes(r.status));
-    const period = from || to ? ` · ${esc(from ? dt(from) : '…')} – ${esc(to ? dt(to) : '…')}` : '';
+    const period = (from || to ? ` · ${esc(from ? dt(from) : '…')} – ${esc(to ? dt(to) : '…')}` : '')
+      + (rt ? ` · ${esc(t('req_type'))}: ${rtBadge(rt)}` : '');
 
     if (!uid) {
       // summary: one line per unit
@@ -2430,13 +2452,17 @@ async function pageReports(el, tab = 'valuation') {
         const po = livePo.filter((o) => o.unit_id === u.id);
         return [u.unit_no, t(`ut_${u.unit_type}`), u.floor ?? '', N(mv.reduce((s2, m) => s2 + mval(m), 0)),
           N(pr.length, 0), N(pr.reduce((s2, r) => s2 + prTotal(r.purchase_request_lines), 0)),
-          N(po.length, 0), N(po.reduce((s2, o) => s2 + poTotal(o.purchase_order_lines), 0))];
+          N(po.length, 0), ...(rt ? [] : [N(poSum(po, 'maintenance')), N(poSum(po, 'contracting'))]),
+          N(po.reduce((s2, o) => s2 + poTotal(o.purchase_order_lines), 0))];
       });
       const sum = (i, d = 3) => num(rows.reduce((s2, r) => s2 + r[i].v, 0), d);
+      const split = rt ? [] : [`${t('po_value')} — ${t('rt_maintenance')}`, `${t('po_value')} — ${t('rt_contracting')}`];
+      const last = rt ? 7 : 9;
       csvTitle = `${t('rep_units')} — ${b.code} ${nm(b)}`;
       $('#rep', el).innerHTML = `<div class="rep-sub"><strong>${esc(b.code)} — ${esc(nm(b))}</strong> · ${esc(t('bunits'))}: ${units.length}${period}</div>`
-        + (units.length ? table([t('unit_no'), t('unit_type'), t('floor'), t('consumed_value'), t('pr_count'), t('pr_total'), t('po_count'), t('po_value')],
-          rows, [3, 4, 5, 6, 7], [t('total'), '', '', sum(3), sum(4, 0), sum(5), sum(6, 0), sum(7)])
+        + (units.length ? table([t('unit_no'), t('unit_type'), t('floor'), t('consumed_value'), t('pr_count'), t('pr_total'), t('po_count'), ...split, rt ? t('po_value') : t('po_total')],
+          rows, rt ? [3, 4, 5, 6, 7] : [3, 4, 5, 6, 7, 8, 9],
+          [t('total'), '', '', sum(3), sum(4, 0), sum(5), sum(6, 0), ...(rt ? [] : [sum(7), sum(8)]), sum(last)])
           : `<div class="empty">${esc(t('bunits_empty'))}</div>`);
       $$('#rep tbody tr', el).forEach((tr, i) => {
         tr.style.cursor = 'pointer';
@@ -2456,23 +2482,25 @@ async function pageReports(el, tab = 'valuation') {
     const matTotal = mat.reduce((s2, a) => s2 + a.val, 0);
     const H1 = [t('sku'), t('item'), t('unit'), t('qty_consumed'), t('consumed_value')];
     const R1 = mat.map((a) => [a.it?.sku, nm(a.it), a.it?.unit, N(a.qty, 3), N(a.val)]);
-    const H2 = [t('number'), t('date'), t('status'), t('total')];
-    const R2 = prs.map((r) => [r.number, { v: xlDate(r.created_at), d: dt(r.created_at) }, t(`pst_${r.status}`), N(prTotal(r.purchase_request_lines))]);
-    const H3 = [t('number'), t('order_date'), t('supplier'), t('status'), t('total')];
-    const R3 = pos.map((o) => [o.number, o.order_date, o.suppliers?.name ?? '', t(`st_${o.status}`), N(poTotal(o.purchase_order_lines))]);
+    const rtTxt = (v) => (v ? t(`rt_${v}`) : '—');
+    const H2 = [t('number'), t('req_type'), t('date'), t('status'), t('total')];
+    const R2 = prs.map((r) => [r.number, rtTxt(r.request_type), { v: xlDate(r.created_at), d: dt(r.created_at) }, t(`pst_${r.status}`), N(prTotal(r.purchase_request_lines))]);
+    const H3 = [t('number'), t('req_type'), t('order_date'), t('supplier'), t('status'), t('total')];
+    const R3 = pos.map((o) => [o.number, rtTxt(o.request_type), o.order_date, o.suppliers?.name ?? '', t(`st_${o.status}`), N(poTotal(o.purchase_order_lines))]);
     const kpi = (label, value) => `<div class="card kpi"><div class="label">${esc(label)}</div><div class="value">${esc(value)}</div></div>`;
     const sec = (title, html) => `<h3 class="rep-h">${esc(title)}</h3>${html}`;
     const t1 = table(H1, R1, [3, 4], [t('total'), '', '', '', money(matTotal)]);
-    const t2 = table(H2, R2, [3], [t('total'), '', '', money(livePr.reduce((s2, r) => s2 + prTotal(r.purchase_request_lines), 0))]);
-    const t3 = table(H3, R3, [4], [t('total'), '', '', '', money(livePo.reduce((s2, o) => s2 + poTotal(o.purchase_order_lines), 0))]);
+    const t2 = table(H2, R2, [4], [t('total'), '', '', '', money(livePr.reduce((s2, r) => s2 + prTotal(r.purchase_request_lines), 0))]);
+    const t3 = table(H3, R3, [5], [t('total'), '', '', '', '', money(livePo.reduce((s2, o) => s2 + poTotal(o.purchase_order_lines), 0))]);
     $('#rep', el).innerHTML = `<div class="rep-sub"><strong>${esc(b.code)} — ${esc(nm(b))}</strong> · ${esc(t('bunit'))}: <strong>${esc(unitLabel(u))}</strong>${period}</div>
       <div class="grid kpis rep-kpis">
         ${kpi(t('consumed_value'), money(matTotal))}
         ${kpi(t('pr_count'), num(livePr.length, 0))}
         ${kpi(t('po_count'), num(livePo.length, 0))}
-        ${kpi(t('po_value'), money(livePo.reduce((s2, o) => s2 + poTotal(o.purchase_order_lines), 0)))}
+        ${rt ? kpi(t('po_value'), money(livePo.reduce((s2, o) => s2 + poTotal(o.purchase_order_lines), 0)))
+    : `${kpi(`${t('po_value')} — ${t('rt_maintenance')}`, money(poSum(livePo, 'maintenance')))}${kpi(`${t('po_value')} — ${t('rt_contracting')}`, money(poSum(livePo, 'contracting')))}`}
       </div>
-      ${sec(t('unit_consumed'), t1)}${sec(t('requests'), t2)}${sec(t('orders'), t3)}`;
+      ${sec(rt ? `${t('unit_consumed')} (${t('all_types')})` : t('unit_consumed'), t1)}${sec(t('requests'), t2)}${sec(t('orders'), t3)}`;
     // links to documents
     const links = (sel, list, path) => $$(`${sel} tbody tr`, el).forEach((tr, i) => { tr.style.cursor = 'pointer'; tr.onclick = () => { location.hash = `#/${path}/${list[i].id}`; }; });
     const h3s = $$('#rep h3.rep-h', el);
@@ -2502,6 +2530,7 @@ async function pageReports(el, tab = 'valuation') {
   }
   $('#run', el).onclick = () => run().catch((e) => toast(errMsg(e), true));
   $('#bld', el)?.addEventListener('change', () => run().catch((e) => toast(errMsg(e), true)));
+  $('#rtype', el)?.addEventListener('change', () => run().catch((e) => toast(errMsg(e), true)));
   await run();
 }
 
