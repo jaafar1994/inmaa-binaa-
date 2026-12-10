@@ -231,25 +231,32 @@ const waNumber = (v) => {
 const waLink = (num, text) => `https://wa.me/${waNumber(num)}?text=${encodeURIComponent(text)}`;
 const appLink = (hash) => `${location.origin}${location.pathname}${hash}`;
 // recipients: suggested roles / user ids first, everyone else with a number after; extra = [{ name, sub, phone }]
-async function whatsappDialog({ title, message, roles = [], userIds = [], extra = [] }) {
+async function whatsappDialog({ title, message, roles = [], userIds = [], extra = [], others = true, note = '' }) {
   const people = await q(sb.from('profiles').select('id, full_name, role, whatsapp, active').order('full_name'));
   const act = people.filter((p) => p.active && p.id !== state.session.user.id);
   const isSug = (p) => roles.includes(p.role) || userIds.includes(p.id);
   const sug = act.filter(isSug);
-  const rest = act.filter((p) => !isSug(p) && waNumber(p.whatsapp));
+  const rest = others ? act.filter((p) => !isSug(p) && waNumber(p.whatsapp)) : [];
   const row = (name, sub, phone) => `<div class="wa-row"><div><strong>${esc(name || '—')}</strong> <small class="muted">${esc(sub)}</small></div>
     ${waNumber(phone) ? `<button type="button" class="btn sm wa-btn" data-wa="${esc(waNumber(phone))}">📲 ${esc(phone)}</button>`
     : `<small class="muted">${esc(t('wa_no_number'))}</small>`}</div>`;
   return openModal({
     title: `📲 ${title}`,
-    body: `<label class="field"><span>${esc(t('wa_message'))}</span><textarea name="msg" rows="6">${esc(message)}</textarea></label>
+    body: `${note ? `<div class="notice">${esc(note)}</div>` : ''}
+      <label class="field"><span>${esc(t('wa_message'))}</span><textarea name="msg" rows="7">${esc(message)}</textarea></label>
       ${sug.length || extra.length ? `<h4 class="wa-h">${esc(t('wa_suggested'))}</h4>
         ${extra.map((x) => row(x.name, x.sub, x.phone)).join('')}${sug.map((p) => row(p.full_name, t(`role_${p.role}`), p.whatsapp)).join('')}` : ''}
       ${rest.length ? `<h4 class="wa-h">${esc(t('wa_others'))}</h4>${rest.map((p) => row(p.full_name, t(`role_${p.role}`), p.whatsapp)).join('')}` : ''}
       ${!sug.length && !rest.length && !extra.length ? `<div class="empty">${esc(t('wa_nobody'))}</div>` : ''}
+      <h4 class="wa-h">${esc(t('wa_other_number'))}</h4>
+      <div class="wa-row"><input name="wa_free" type="tel" dir="ltr" placeholder="9xxxxxxx"><button type="button" class="btn sm wa-btn" data-wa-free>📲 ${esc(t('send'))}</button></div>
       ${isAdmin() ? `<p class="hint">${esc(t('wa_hint_admin'))}</p>` : ''}`,
     onOpen: (form) => {
       $$('[data-wa]', form).forEach((b) => { b.onclick = () => window.open(waLink(b.dataset.wa, form.msg.value), '_blank'); });
+      $('[data-wa-free]', form).onclick = () => {
+        if (!waNumber(form.wa_free.value)) { toast(t('wa_bad_number'), true); form.wa_free.focus(); return; }
+        window.open(waLink(form.wa_free.value, form.msg.value), '_blank');
+      };
     },
   });
 }
@@ -2461,6 +2468,44 @@ function orderForm(po = null, preset = {}) {
   });
 }
 
+// ---- WhatsApp messages for a purchase order ----
+function poDeliveryInfo(po) {
+  const b = state.refs.buildings.find((x) => x.warehouse_id === po.warehouse_id);
+  const u = po.unit_id ? unitById(po.unit_id) : null;
+  return [
+    `${t('deliver_to')}: ${nm(po.warehouses)}${u ? ` — ${t('bunit')} ${u.unit_no}` : ''}`,
+    b && bAddress(b) ? `${t('address')}: ${bAddress(b)}` : '',
+    b?.guard_phone ? `${t('engineer')}: ${b.engineer ?? ''} ${b.guard_phone}`.trim() : '',
+    po.expected_date ? `${t('expected_date')}: ${dt(po.expected_date)}` : '',
+  ];
+}
+function poSupplierMessage(po) {
+  const ls = po.purchase_order_lines;
+  return [t('wa_greeting'), `${t('wa_po_to_supplier')} ${COMPANY_NAME[state.lang]}`,
+    `${t('po_doc')}: ${po.number}`, `${t('order_date')}: ${dt(po.order_date)}`, '',
+    ...ls.map((l, i) => `${i + 1}) ${nm(l.items)} — ${num(l.quantity, 3)} ${l.unit || l.items.unit || ''} × ${num(l.unit_price)} = ${num(Number(l.quantity) * Number(l.unit_price))}`),
+    '', `${t('total')}: ${money(poTotal(ls))}`,
+    ...(po.payment_method ? [`${t('pay_method')}: ${t(`pm_${po.payment_method}`)}`] : []),
+    ...poDeliveryInfo(po).filter(Boolean), ...(po.notes ? [`${t('notes')}: ${po.notes}`] : []), '', t('wa_supplier_confirm'),
+  ].join('\n').replace(/\n{3,}/g, '\n\n').trim();
+}
+function poStorekeeperMessage(po) {
+  const ls = po.purchase_order_lines;
+  return [t('wa_greeting'), t('wa_po_to_storekeeper'), `${t('po_doc')}: ${po.number}`,
+    `${t('supplier')}: ${po.suppliers?.name ?? ''}${po.suppliers?.phone ? ` — ${po.suppliers.phone}` : ''}`, ...poDeliveryInfo(po).filter(Boolean), '',
+    ...ls.map((l, i) => `${i + 1}) ${nm(l.items)} — ${num(Number(l.quantity) - Number(l.received_qty || 0), 3)} ${l.unit || l.items.unit || ''}`),
+    '', `${t('wa_confirm_receipt')}: ${appLink(`#/orders/${po.id}`)}`,
+  ].join('\n').replace(/\n{3,}/g, '\n\n').trim();
+}
+const sendPoToSupplier = (po) => whatsappDialog({
+  title: `${t('wa_send_supplier')} — ${po.number}`, message: poSupplierMessage(po), others: false,
+  extra: [{ name: po.suppliers?.name, sub: t('supplier'), phone: po.suppliers?.phone }],
+  note: waNumber(po.suppliers?.phone) ? '' : t('wa_supplier_no_phone'),
+});
+const sendPoToStorekeeper = (po) => whatsappDialog({
+  title: `${t('wa_send_storekeeper')} — ${po.number}`, message: poStorekeeperMessage(po), roles: ['storekeeper'], others: false,
+});
+
 async function pageOrderDetail(el, id) {
   const po = await q(sb.from('purchase_orders')
     .select('*, suppliers(*), warehouses(code,name_ar,name_en), purchase_requests(number), creator:profiles!purchase_orders_created_by_fkey(full_name, signature), approver:profiles!purchase_orders_approved_by_fkey(full_name, signature), purchase_order_lines(*, items(sku,name_ar,name_en,unit))')
@@ -2476,6 +2521,8 @@ async function pageOrderDetail(el, id) {
         ${s === 'draft' && can('approve') ? `<button class="btn primary" data-act="approved">${esc(t('approve'))}</button>` : ''}
         ${s === 'approved' && can('po') ? `<button class="btn primary" data-act="sent">${esc(t('send_supplier'))}</button>` : ''}
         ${receivable ? `<button class="btn primary" data-act="receive_all">${esc(t('receive'))}</button>` : ''}
+        ${['approved', 'sent', 'partially_received'].includes(s) && (can('po') || can('receive')) ? `<button class="btn wa-main" data-act="wa-store">📲 ${esc(t('wa_storekeeper_btn'))}</button>` : ''}
+        ${['sent', 'partially_received'].includes(s) && can('po') ? `<button class="btn wa-main" data-act="wa-supplier">📲 ${esc(t('wa_supplier_btn'))}</button>` : ''}
         ${['draft', 'approved', 'sent'].includes(s) && can('po') ? `<button class="btn danger" data-act="cancelled">${esc(t('cancel_order'))}</button>` : ''}
         ${s === 'draft' && can('po') ? `<button class="btn danger" data-act="delete">${esc(t('delete'))}</button>` : ''}
         <button class="btn wa-main" data-act="wa">📲 ${esc(t('whatsapp'))}</button>
@@ -2582,9 +2629,17 @@ async function pageOrderDetail(el, id) {
         }
         toast(t('saved')); refresh(); return;
       }
+      if (act === 'wa-store') { await sendPoToStorekeeper(po); return; }
+      if (act === 'wa-supplier') { await sendPoToSupplier(po); return; }
       if (act === 'cancelled' && !(await confirmBox(`${t('cancel_order')}?`))) return;
       await q(sb.rpc('set_po_status', { p_id: po.id, p_status: act }));
-      toast(t('saved')); refresh();
+      toast(t('saved')); await refresh();
+      // after "sent to supplier": send the order by WhatsApp, then tell the storekeeper
+      if (act === 'sent') {
+        const fresh = { ...po, status: 'sent' };
+        await sendPoToSupplier(fresh);
+        await sendPoToStorekeeper(fresh);
+      }
     } catch (e) { toast(errMsg(e), true); }
   }; });
 }
