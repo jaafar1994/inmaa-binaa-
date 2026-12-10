@@ -109,6 +109,57 @@ const rtBadge = (v) => (v ? `<span class="badge rt-${v}">${esc(t(`rt_${v}`))}</s
 const reqTypeField = (v, req = true) => `<label class="field ${req ? 'req' : ''}"><span>${esc(t('req_type'))}</span>
   <select name="request_type" ${req ? 'required' : ''}><option value="">—</option>${REQ_TYPES.map((x) => `<option value="${x}" ${x === v ? 'selected' : ''}>${esc(t(`rt_${x}`))}</option>`).join('')}</select></label>`;
 
+// ---- Supplier invoice (فاتورة المورد): number + file in the private "invoices" bucket ----
+const INV_MAX = 10 * 1024 * 1024;
+function invoiceFieldsHtml(rec = {}) {
+  return `<div class="form-grid inv-grid">
+    <label class="field"><span>${esc(t('invoice_no'))}</span><input name="invoice_no" value="${esc(rec.invoice_no ?? '')}"></label>
+    <div class="field"><span>${esc(t('supplier_invoice'))}</span>
+      <div class="inv-file">
+        ${rec.invoice_path ? `<button type="button" class="btn sm" data-inv="${esc(rec.invoice_path)}">📄 ${esc(rec.invoice_name || t('view_invoice'))}</button>` : ''}
+        <label class="btn sm inv-pick">⤒ ${esc(t(rec.invoice_path ? 'replace_invoice' : 'upload_invoice'))}
+          <input type="file" name="invoice_file" accept=".pdf,image/*" hidden></label>
+        <span class="inv-chosen muted"></span>
+      </div>
+      <small class="muted">${esc(t('invoice_hint'))}</small>
+    </div></div>`;
+}
+function bindInvoiceFields(root) {
+  const f = $('[name=invoice_file]', root);
+  if (f) f.onchange = () => {
+    const file = f.files[0];
+    if (file && !/^(application\/pdf|image\/)/.test(file.type)) { toast(t('err_file_type'), true); f.value = ''; }
+    else if (file && file.size > INV_MAX) { toast(t('err_file_big'), true); f.value = ''; }
+    $('.inv-chosen', root).textContent = f.files[0] ? `✓ ${f.files[0].name}` : '';
+  };
+  bindInvoiceLinks(root);
+}
+function bindInvoiceLinks(root) {
+  $$('[data-inv]', root).forEach((b) => { b.onclick = () => openInvoice(b.dataset.inv); });
+}
+async function openInvoice(path) {
+  const w = window.open('', '_blank');
+  const { data, error } = await sb.storage.from('invoices').createSignedUrl(path, 600);
+  if (error || !data?.signedUrl) { w?.close(); toast(errMsg(error || new Error('NOT_FOUND')), true); return; }
+  if (w) w.location = data.signedUrl; else location.href = data.signedUrl;
+}
+// Reads the form; uploads a newly chosen file. Returns { invoice_no, invoice_path?, invoice_name? }
+async function readInvoice(form, kind, id) {
+  const out = { invoice_no: form.invoice_no.value.trim() || null };
+  const file = form.invoice_file?.files[0];
+  if (file) {
+    const ext = (file.name.split('.').pop() || 'pdf').toLowerCase().replace(/[^a-z0-9]/g, '') || 'pdf';
+    const path = `${kind}/${id}/${Date.now()}.${ext}`;
+    const { error } = await sb.storage.from('invoices').upload(path, file, { contentType: file.type, upsert: false });
+    if (error) throw error;
+    Object.assign(out, { invoice_path: path, invoice_name: file.name });
+  }
+  return out;
+}
+const invoiceMeta = (rec) => (rec.invoice_no || rec.invoice_path ? `<div><small>${esc(t('supplier_invoice'))}</small>
+  ${rec.invoice_no ? `${esc(t('invoice_no'))}: <strong>${esc(rec.invoice_no)}</strong>` : ''}
+  ${rec.invoice_path ? `<button type="button" class="btn sm no-print" data-inv="${esc(rec.invoice_path)}">📄 ${esc(t('view_invoice'))}</button>` : ''}</div>` : '');
+
 // ---- Searchable item list (بحث في الأصناف) ----
 // Wraps a <select>: the select stays in the form (value, change events, validation); the user types to filter.
 const normAr = (x) => String(x ?? '').toLowerCase().normalize('NFKD').replace(/[\u064B-\u065F\u0670\u0640]/g, '')
@@ -1927,6 +1978,7 @@ async function pageRequestDetail(el, id) {
       ${r.unit_id ? `<div><small>${esc(t('bunit'))}</small>${esc(unitLabel(unitById(r.unit_id)))}</div>` : ''}
       <div><small>${esc(t('needed_by'))}</small>${esc(dt(r.needed_by) || '—')}</div>
       <div><small>${esc(t('supplier'))}</small>${esc(r.suppliers?.name ?? '—')}</div>
+      ${invoiceMeta(r)}
       ${r.notes ? `<div><small>${esc(t('notes'))}</small>${esc(r.notes)}</div>` : ''}
     </div></div>
 
@@ -1938,6 +1990,7 @@ async function pageRequestDetail(el, id) {
         <label class="field req"><span>${esc(t('supplier'))}</span><select name="supplier_id">${options(activeS(), { label: (x) => x.name, selected: r.supplier_id, empty: '—' })}</select></label>
         <label class="field"><span>${esc(t('notes'))}</span><input name="notes" value="${esc(r.notes ?? '')}"></label>
       </div>
+      ${invoiceFieldsHtml(r)}
       ${linesEditorHtml(true)}
       <label class="field" style="margin-top:14px"><span>${esc(t('comment'))}</span><input name="comment" placeholder="${esc(t('comment_optional'))}"></label>
       <div class="btn-row">
@@ -1970,6 +2023,7 @@ async function pageRequestDetail(el, id) {
         <small>${esc(dt(e.created_at, true))}</small>${e.comment ? `<div class="ev-comment">${esc(e.comment)}</div>` : ''}</li>`).join('')}</ol>
     </div>`;
 
+  bindInvoiceLinks($('.meta', el));
   const refresh = () => pageRequestDetail(el, id);
   const act = async (action, comment = null) => {
     const res = await q(sb.rpc('pr_action', { p_id: r.id, p_action: action, p_comment: comment }));
@@ -1980,6 +2034,7 @@ async function pageRequestDetail(el, id) {
   if (canPrice) {
     const form = $('#price-form', el);
     const getLines = initLinesEditor(form, true, lines);
+    bindInvoiceFields(form);
     const wCheck = r.unit_id ? bindWarrantyWarn(form, () => r.unit_id, () => getLines()) : () => true;
     $$('[data-save]', form).forEach((b) => { b.onclick = async () => {
       if (b.dataset.save === 'send' && !wCheck()) return;
@@ -1987,8 +2042,9 @@ async function pageRequestDetail(el, id) {
       try {
         const newLines = getLines();
         if (!newLines.length) throw new Error('NEED_LINES');
+        const inv = await readInvoice(form, 'pr', r.id);
         await q(sb.from('purchase_requests').update({
-          supplier_id: form.supplier_id.value ? Number(form.supplier_id.value) : null, notes: form.notes.value.trim() || null,
+          supplier_id: form.supplier_id.value ? Number(form.supplier_id.value) : null, notes: form.notes.value.trim() || null, ...inv,
         }).eq('id', r.id));
         await q(sb.from('purchase_request_lines').delete().eq('request_id', r.id));
         await q(sb.from('purchase_request_lines').insert(newLines.map((l) => ({ ...l, unit_price: l.unit_price || null, request_id: r.id }))));
@@ -2038,10 +2094,12 @@ function adminPrForm(r) {
         <label class="field"><span>${esc(t('supplier'))}</span><select name="supplier_id">${options(state.refs.suppliers, { label: (x) => x.name, selected: r.supplier_id, empty: '—' })}</select></label>
         <label class="field"><span>${esc(t('needed_by'))}</span><input type="date" name="needed_by" value="${esc(r.needed_by ?? '')}"></label>
         <label class="field full"><span>${esc(t('notes'))}</span><input name="notes" value="${esc(r.notes ?? '')}"></label></div>
+      ${invoiceFieldsHtml(r)}
       <h3>${esc(t('lines'))}</h3>${linesEditorHtml(true)}
       <label class="field" style="margin-top:14px"><span>${esc(t('edit_reason'))}</span><input name="comment" placeholder="${esc(t('comment_optional'))}"></label>`,
     onOpen: (form) => {
       getLines = initLinesEditor(form, true, r.purchase_request_lines); bindUnitField(form, 'warehouse_id', r.unit_id);
+      bindInvoiceFields(form);
       bindWarrantyWarn(form, () => form.unit_id.value, () => getLines());
     },
     onSubmit: async (form) => {
@@ -2053,6 +2111,11 @@ function adminPrForm(r) {
           needed_by: form.needed_by.value, notes: form.notes.value, comment: form.comment.value },
         p_lines: lines,
       }));
+      const inv = await readInvoice(form, 'pr', r.id);
+      if (inv.invoice_path || inv.invoice_no !== (r.invoice_no ?? null)) {
+        await q(sb.rpc('admin_set_invoice', { p_kind: 'pr', p_id: r.id, p_no: inv.invoice_no ?? '',
+          p_path: inv.invoice_path ?? r.invoice_path ?? '', p_name: inv.invoice_name ?? r.invoice_name ?? '' }));
+      }
       if ((form.request_type.value || null) !== (r.request_type ?? null)) {
         await q(sb.rpc('admin_set_request_type', { p_kind: 'pr', p_id: r.id, p_type: form.request_type.value }));
       }
@@ -2136,15 +2199,25 @@ function orderForm(po = null, preset = {}) {
         <label class="field req"><span>${esc(t('order_date'))}</span><input type="date" name="order_date" value="${esc(po?.order_date ?? today())}" required></label>
         <label class="field"><span>${esc(t('expected_date'))}</span><input type="date" name="expected_date" value="${esc(po?.expected_date ?? '')}"></label>
         <label class="field full"><span>${esc(t('notes'))}</span><input name="notes" value="${esc(po?.notes ?? '')}"></label></div>
+      ${invoiceFieldsHtml(po ?? {})}
       <h3>${esc(t('lines'))}</h3>${linesEditorHtml(true)}`,
     onOpen: (form) => {
       getLines = initLinesEditor(form, true, po?.purchase_order_lines ?? [], { keepIds: admin }); bindUnitField(form, 'warehouse_id', po?.unit_id ?? preset.unit_id);
       wCheck = bindWarrantyWarn(form, () => form.unit_id.value, () => getLines());
+      bindInvoiceFields(form);
     },
     onSubmit: async (form) => {
       const lines = getLines();
       if (!lines.length) { toast(t('err_required'), true); return false; }
       if (!admin && !wCheck()) return false;
+      const saveInvoice = async (id) => {
+        const inv = await readInvoice(form, 'po', id);
+        if (!inv.invoice_path && inv.invoice_no === (po?.invoice_no ?? null)) return;
+        if (admin) {
+          await q(sb.rpc('admin_set_invoice', { p_kind: 'po', p_id: id, p_no: inv.invoice_no ?? '',
+            p_path: inv.invoice_path ?? po.invoice_path ?? '', p_name: inv.invoice_name ?? po.invoice_name ?? '' }));
+        } else await q(sb.from('purchase_orders').update(inv).eq('id', id));
+      };
       const head = {
         supplier_id: Number(form.supplier_id.value), warehouse_id: Number(form.warehouse_id.value),
         unit_id: form.unit_id.value ? Number(form.unit_id.value) : null,
@@ -2154,18 +2227,21 @@ function orderForm(po = null, preset = {}) {
       if (admin) {
         await q(sb.rpc('admin_update_po', { p_id: po.id, p_head: head, p_lines: lines }));
         if (head.request_type !== (po.request_type ?? null)) await q(sb.rpc('admin_set_request_type', { p_kind: 'po', p_id: po.id, p_type: head.request_type ?? '' }));
+        await saveInvoice(po.id);
         return po.id;
       }
       if (po) {
         await q(sb.from('purchase_orders').update(head).eq('id', po.id));
         await q(sb.from('purchase_order_lines').delete().eq('order_id', po.id));
         await q(sb.from('purchase_order_lines').insert(lines.map((l) => ({ ...l, order_id: po.id }))));
+        await saveInvoice(po.id);
         return po.id;
       }
       const row = await q(sb.from('purchase_orders').insert(head).select().single());
       try {
         await q(sb.from('purchase_order_lines').insert(lines.map((l) => ({ ...l, order_id: row.id }))));
       } catch (e) { await sb.from('purchase_orders').delete().eq('id', row.id); throw e; }
+      try { await saveInvoice(row.id); } catch (e) { toast(errMsg(e), true); }
       return row.id;
     },
   });
@@ -2200,6 +2276,7 @@ async function pageOrderDetail(el, id) {
       <div><small>${esc(t('req_type'))}</small>${rtBadge(po.request_type) || '—'}</div>
       <div><small>${esc(t('order_date'))}</small>${esc(dt(po.order_date))}</div>
       <div><small>${esc(t('expected_date'))}</small>${esc(dt(po.expected_date))}</div>
+      ${invoiceMeta(po)}
       ${po.purchase_requests ? `<div><small>${esc(t('request_doc'))}</small><a href="#/requests/${po.request_id}">${esc(po.purchase_requests.number)}</a></div>` : ''}
       <div><small>${esc(t('user'))}</small>${esc(po.creator?.full_name)}${po.approver ? ` / ${esc(t('st_approved'))}: ${esc(po.approver.full_name)}` : ''}</div>
       ${po.notes ? `<div><small>${esc(t('notes'))}</small>${esc(po.notes)}</div>` : ''}
@@ -2219,6 +2296,7 @@ async function pageOrderDetail(el, id) {
       : sigGrid([{ label: t('sig_created'), name: po.creator?.full_name, sig: po.creator?.signature, at: po.created_at },
         { label: t('sig_gm'), name: po.approver?.full_name, sig: po.approver?.signature }])}</div>`;
 
+  bindInvoiceLinks($('.meta', el));
   const refresh = () => pageOrderDetail(el, id);
   $$('[data-recv]', el).forEach((b) => { b.onclick = async () => {
     const l = po.purchase_order_lines.find((x) => String(x.id) === b.dataset.recv);

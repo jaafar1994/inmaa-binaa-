@@ -542,3 +542,7 @@ td.ln { text-align: center !important; font-weight: 700; color: var(--primary); 
 .ss-empty, .ss-more { padding: 8px 10px; color: var(--muted); font-size: 13px; }
 .badge.rt-maintenance { background: #fff1dc; color: #8a4b00; }
 .badge.rt-contracting { background: #e3ecfa; color: #0b3a75; }
+.inv-grid { margin: 6px 0 12px; }
+.inv-file { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-height: 40px; }
+.inv-pick { cursor: pointer; }
+.inv-chosen { font-size: 13px; }
