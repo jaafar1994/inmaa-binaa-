@@ -496,12 +496,16 @@ async function crudPage(el, cfg) {
 
 const yesNo = (v) => (v ? `<span class="badge ok">${esc(t('yes'))}</span>` : `<span class="badge">${esc(t('no'))}</span>`);
 
-function pageWarehouses(el) {
-  return crudPage(el, {
+async function pageWarehouses(el) {
+  await crudPage(el, {
     table: 'warehouses', title: 'warehouses', perm: 'warehouses', order: 'code', filter: (qb) => qb.eq('kind', 'main'),
     columns: [{ k: 'code' }, { k: 'name_ar' }, { k: 'name_en' }, { k: 'location' }, { k: 'active', render: (r) => yesNo(r.active), text: (r) => (r.active ? t('yes') : t('no')) }],
     fields: [{ k: 'code', req: true }, { k: 'location' }, { k: 'name_ar', req: true }, { k: 'name_en' }, { k: 'active', type: 'checkbox' }],
   });
+  if (can('warehouses')) {
+    $('.page-head h1', el).insertAdjacentHTML('afterend', `<button class="btn" id="xl-import">⤒ ${esc(t('upload_excel'))}</button>`);
+    $('#xl-import', el).onclick = async () => { if (await importWarehouses()) route(); };
+  }
 }
 
 function pageCategories(el) {
@@ -1027,6 +1031,65 @@ function importBuildings() {
             const upd = Object.fromEntries(KEYS.filter((k) => l.d[k]).map((k) => [k, l.d[k]]));
             if (l.d.status) upd.status = l.d.status;
             if (Object.keys(upd).length) await q(sb.from('buildings').update(upd).eq('id', l.existing.id));
+          }
+          return good.length;
+        },
+      };
+    },
+  });
+}
+
+// ---------- Main warehouses ----------
+const WAREHOUSE_FIELDS = {
+  code: [...both('code'), ...both('wh_code'), 'رمز', 'كود المخزن', 'كود', 'warehouse code', 'code'],
+  name_ar: [...both('name_ar'), ...both('warehouse'), 'اسم المخزن', 'الاسم', 'name', 'warehouse name'],
+  name_en: [...both('name_en'), 'الاسم بالانجليزي', 'english name'],
+  location: [...both('location'), 'العنوان', 'المكان', 'المنطقة', 'address', 'location'],
+};
+function importWarehouses() {
+  return importDialog({
+    title: `${t('upload_excel')} — ${t('warehouses')}`,
+    columns: [t('code'), t('name_ar'), t('name_en'), t('location')],
+    template: {
+      name: 'warehouses_template',
+      headers: [t('code'), t('name_ar'), t('name_en'), t('location')],
+      rows: [['W1', 'المخزن الرئيسي', 'Main warehouse', 'الشويخ الصناعية'], ['W2', 'مخزن الجهراء', 'Jahra store', 'الجهراء']],
+    },
+    analyze: async (rows) => {
+      const h = findHeader(rows, WAREHOUSE_FIELDS, ['code']);
+      await loadRefs();
+      const existing = new Map(state.refs.warehouses.map((w) => [w.code.toLowerCase(), w]));
+      const seen = new Map();
+      const lines = h.data.map(({ r, line }) => {
+        const code = phoneStr(h.get(r, 'code'));
+        const d = { name_ar: str(h.get(r, 'name_ar')), name_en: str(h.get(r, 'name_en')), location: str(h.get(r, 'location')) };
+        const L = { line, code, d, cells: [code, d.name_ar, d.name_en, d.location] };
+        if (!code) return { ...L, status: 'error', msg: t('imp_no_wh_code') };
+        const ex = existing.get(code.toLowerCase());
+        if (ex && ex.kind === 'site') return { ...L, status: 'error', msg: t('imp_site_wh') };
+        if (!ex && !d.name_ar) return { ...L, status: 'error', msg: t('imp_no_name') };
+        L.existing = ex;
+        L.status = ex ? 'update' : 'new';
+        const key = code.toLowerCase();
+        if (seen.has(key)) {
+          const prev = seen.get(key);
+          Object.keys(d).forEach((k) => { if (!d[k] && prev.d[k]) d[k] = prev.d[k]; });
+          prev.status = 'skip'; prev.msg = `${t('imp_merged')} ${line}`;
+        }
+        seen.set(key, L);
+        return L;
+      });
+      return {
+        lines,
+        commit: async () => {
+          const good = lines.filter((l) => l.status === 'new' || l.status === 'update');
+          const fresh = good.filter((l) => !l.existing).map((l) => ({
+            code: l.code, name_ar: l.d.name_ar, name_en: l.d.name_en || null, location: l.d.location || null, kind: 'main', active: true,
+          }));
+          if (fresh.length) await q(sb.from('warehouses').insert(fresh));
+          for (const l of good.filter((x) => x.existing)) {
+            const upd = Object.fromEntries(Object.entries(l.d).filter(([, v]) => v));
+            if (Object.keys(upd).length) await q(sb.from('warehouses').update(upd).eq('id', l.existing.id));
           }
           return good.length;
         },
