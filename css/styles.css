@@ -547,3 +547,5 @@ td.ln { text-align: center !important; font-weight: 700; color: var(--primary); 
 .inv-pick { cursor: pointer; }
 .inv-chosen { font-size: 13px; }
 .pay-grid { margin: 0 0 12px; }
+.inv-pick.busy { opacity: .5; pointer-events: none; }
+.w-acts { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; min-width: 190px; max-width: 260px; margin-inline-start: auto; }

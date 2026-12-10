@@ -881,18 +881,37 @@ async function warrantyList(b, u) {
           ${ws.map((w) => `<tr><td>${esc(itemById(w.item_id) ? `${itemById(w.item_id).sku} — ${nm(itemById(w.item_id))}` : '')}</td>
             <td>${esc(state.refs.suppliers.find((x) => x.id === w.supplier_id)?.name ?? '—')}</td>
             <td>${esc(dt(w.start_date))}</td><td>${esc(dt(w.end_date))}</td><td>${wBadge(w)}</td><td>${esc(w.notes ?? '')}</td>
-            <td class="actions">${canW ? `<button type="button" class="btn sm" data-wedit="${w.id}">${esc(t('edit'))}</button>
-              <button type="button" class="btn sm danger" data-wdel="${w.id}">${esc(t('delete'))}</button>` : ''}</td></tr>`).join('')
+            <td class="actions"><div class="w-acts">${w.doc_path ? `<button type="button" class="btn sm" data-inv="${esc(w.doc_path)}">🖼 ${esc(t('view_wdoc'))}</button>` : ''}
+              ${canW ? `<label class="btn sm inv-pick">📷 ${esc(t(w.doc_path ? 'replace_wdoc' : 'upload_wdoc'))}<input type="file" data-wdoc="${w.id}" accept=".pdf,image/*" hidden></label>
+              <button type="button" class="btn sm" data-wedit="${w.id}">${esc(t('edit'))}</button>
+              <button type="button" class="btn sm danger" data-wdel="${w.id}">${esc(t('delete'))}</button>` : ''}</div></td></tr>`).join('')
             || `<tr><td colspan="99" class="empty">${esc(t('w_empty'))}</td></tr>`}
         </tbody></table></div>`,
       onOpen: (form, close) => {
         $('#w-add', form)?.addEventListener('click', () => { pick = { act: 'add' }; close(null); });
         $$('[data-wedit]', form).forEach((x) => { x.onclick = () => { pick = { act: 'edit', w: ws.find((w) => w.id === Number(x.dataset.wedit)) }; close(null); }; });
         $$('[data-wdel]', form).forEach((x) => { x.onclick = () => { pick = { act: 'del', id: Number(x.dataset.wdel) }; close(null); }; });
+        bindInvoiceLinks(form);
+        // warranty picture / file: upload right away, then reopen the list
+        $$('[data-wdoc]', form).forEach((inp) => { inp.onchange = async () => {
+          const file = inp.files[0];
+          if (!file) return;
+          if (!/^(application\/pdf|image\/)/.test(file.type)) { toast(t('err_file_type'), true); inp.value = ''; return; }
+          if (file.size > INV_MAX) { toast(t('err_file_big'), true); inp.value = ''; return; }
+          inp.closest('label').classList.add('busy');
+          try {
+            const id = Number(inp.dataset.wdoc);
+            const doc = await uploadDoc(inp, `warranty/${id}`);
+            await q(sb.from('unit_warranties').update({ doc_path: doc.path, doc_name: doc.name }).eq('id', id));
+            await loadRefs(); toast(t('saved'));
+            pick = { act: 'reload' }; close(null);
+          } catch (e) { toast(errMsg(e), true); inp.closest('label').classList.remove('busy'); }
+        }; });
       },
     });
     if (!pick) return;
     try {
+      if (pick.act === 'reload') continue;
       if (pick.act === 'del') {
         if (await confirmBox(t('confirm_delete'))) { await q(sb.from('unit_warranties').delete().eq('id', pick.id)); await loadRefs(); toast(t('deleted')); }
       } else await warrantyForm(u, pick.w);
