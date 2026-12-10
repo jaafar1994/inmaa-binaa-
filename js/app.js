@@ -161,7 +161,7 @@ const invoiceMeta = (rec) => (rec.invoice_no || rec.invoice_path ? `<div><small>
   ${rec.invoice_path ? `<button type="button" class="btn sm no-print" data-inv="${esc(rec.invoice_path)}">📄 ${esc(t('view_invoice'))}</button>` : ''}</div>` : '');
 
 // ---- Payment (الدفع): method, cheque number, paid / not paid ----
-const PAY_METHODS = ['cash', 'knet', 'cheque', 'transfer'];
+const PAY_METHODS = ['cash', 'knet', 'cheque', 'transfer', 'link'];
 const paidBadge = (rec) => `<span class="badge ${rec.paid ? 'ok' : 'danger'}">${esc(t(rec.paid ? 'paid_yes' : 'paid_no'))}</span>`;
 function paymentFieldsHtml(rec = {}) {
   return `<div class="form-grid pay-grid">
