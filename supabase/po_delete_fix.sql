@@ -1,18 +1,18 @@
 -- =====================================================================
---  حذف أمر الشراء يحذف أيضاً أسطر المخزون الصفرية التي لم تعد لها حركات
+--  إصلاح: حذف أمر الشراء بدون جدول مؤقت (Supabase يرفض DELETE بدون WHERE)
 -- =====================================================================
 create or replace function public.admin_delete_po(p_id bigint)
 returns void language plpgsql security definer set search_path = public as $$
-declare po record; r record; cur numeric;
+declare po record; r record; cur numeric; keys jsonb;
 begin
   if not has_role(array['admin']::text[]) then raise exception 'NOT_ALLOWED'; end if;
   select * into po from purchase_orders where id = p_id for update;
   if not found then raise exception 'PO not found'; end if;
 
-  create temp table if not exists _po_del_keys (item_id bigint, warehouse_id bigint) on commit drop;
-  delete from _po_del_keys;
-  insert into _po_del_keys select distinct item_id, warehouse_id from stock_movements where ref_type in ('po', 'po_delete') and ref_id = p_id;
-  insert into _po_del_keys select item_id, po.warehouse_id from purchase_order_lines where order_id = p_id;
+  -- item/warehouse pairs touched by this order
+  select coalesce(jsonb_agg(distinct jsonb_build_array(x.item_id, x.warehouse_id)), '[]'::jsonb) into keys
+    from (select item_id, warehouse_id from stock_movements where ref_type in ('po', 'po_delete') and ref_id = p_id
+          union select item_id, po.warehouse_id from purchase_order_lines where order_id = p_id) x;
 
   for r in select item_id, warehouse_id, sum(quantity) q from stock_movements
             where ref_type = 'po' and ref_id = p_id group by item_id, warehouse_id loop
@@ -23,8 +23,9 @@ begin
   delete from stock_movements where ref_type in ('po', 'po_delete') and ref_id = p_id;
 
   -- stock lines left at zero with no other movements disappear from the stock page
-  delete from stock s using _po_del_keys k
-   where s.item_id = k.item_id and s.warehouse_id = k.warehouse_id and s.quantity = 0
+  delete from stock s
+   where s.quantity = 0
+     and keys @> jsonb_build_array(jsonb_build_array(s.item_id, s.warehouse_id))
      and not exists (select 1 from stock_movements m where m.item_id = s.item_id and m.warehouse_id = s.warehouse_id);
 
   if po.request_id is not null then
