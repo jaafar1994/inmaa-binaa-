@@ -2468,6 +2468,244 @@ function orderForm(po = null, preset = {}) {
   });
 }
 
+// =====================================================================
+//  Purchase order as PDF (drawn on canvas → JPEG pages → minimal PDF)
+//  Canvas does the Arabic shaping and RTL, so no PDF font is needed.
+// =====================================================================
+const PDF_W = 1240; const PDF_H = 1754;                 // A4 at 150 dpi
+function pdfFromJpegs(jpegs) {                          // [{ bytes, w, h }] → Uint8Array
+  const enc = new TextEncoder();
+  const parts = []; const offs = []; let len = 0;
+  const push = (x) => { const b = typeof x === 'string' ? enc.encode(x) : x; parts.push(b); len += b.length; };
+  const obj = (n, body) => { offs[n] = len; push(`${n} 0 obj\n`); body(); push('\nendobj\n'); };
+  const n = jpegs.length;
+  push('%PDF-1.4\n%\xE2\xE3\xCF\xD3\n');
+  obj(1, () => push('<< /Type /Catalog /Pages 2 0 R >>'));
+  obj(2, () => push(`<< /Type /Pages /Count ${n} /Kids [${jpegs.map((_, i) => `${3 + i * 3} 0 R`).join(' ')}] >>`));
+  jpegs.forEach((j, i) => {
+    const p = 3 + i * 3;
+    const draw = 'q 595.28 0 0 841.89 0 0 cm /Im0 Do Q';
+    obj(p, () => push(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595.28 841.89] /Resources << /XObject << /Im0 ${p + 1} 0 R >> >> /Contents ${p + 2} 0 R >>`));
+    obj(p + 1, () => { push(`<< /Type /XObject /Subtype /Image /Width ${j.w} /Height ${j.h} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${j.bytes.length} >>\nstream\n`); push(j.bytes); push('\nendstream'); });
+    obj(p + 2, () => push(`<< /Length ${draw.length} >>\nstream\n${draw}\nendstream`));
+  });
+  const xref = len; const total = 3 + n * 3;
+  push(`xref\n0 ${total}\n0000000000 65535 f \n`);
+  for (let i = 1; i < total; i += 1) push(`${String(offs[i]).padStart(10, '0')} 00000 n \n`);
+  push(`trailer\n<< /Size ${total} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF`);
+  const out = new Uint8Array(len); let o = 0;
+  parts.forEach((b) => { out.set(b, o); o += b.length; });
+  return out;
+}
+const loadImg = (src) => new Promise((res) => { if (!src) { res(null); return; } const i = new Image(); i.onload = () => res(i); i.onerror = () => res(null); i.src = src; });
+
+async function buildPoPdf(po) {
+  const rtl = state.lang === 'ar';
+  const F = rtl ? '"Tajawal", "Noto Kufi Arabic", "Segoe UI", Tahoma, sans-serif' : '"Tajawal", "Segoe UI", Arial, sans-serif';
+  const FB = rtl ? '"Noto Kufi Arabic", "Tajawal", "Segoe UI", Tahoma, sans-serif' : F;
+  try { await Promise.all(['500 20px "Tajawal"', '700 20px "Tajawal"', '700 20px "Noto Kufi Arabic"'].map((f) => document.fonts.load(f))); } catch { /* fonts optional */ }
+  const NAVY = '#0b3a75'; const INK = '#1d2433'; const MUTED = '#6b7280'; const LINE = '#d9cdb4'; const SAND = '#f4ede0';
+  const M = 70; const CW = PDF_W - M * 2;
+  // signatures (approval chain for orders from a request)
+  let sigs;
+  if (po.request_id) {
+    const ev = await q(sb.from('purchase_request_events').select('action, created_at, profiles(full_name, signature)').eq('request_id', po.request_id).order('id'));
+    const last = (a) => [...ev].reverse().find((e) => e.action === a);
+    sigs = [['sig_requester', last('submit')], ['sig_purchasing', last('price')], ['sig_gm', last('gm_approve')], ['sig_final', last('final_approve')]]
+      .map(([k, e]) => ({ label: t(k), name: e?.profiles?.full_name, sig: e?.profiles?.signature, at: e?.created_at }));
+  } else {
+    sigs = [{ label: t('sig_created'), name: po.creator?.full_name, sig: po.creator?.signature, at: po.created_at },
+      { label: t('sig_gm'), name: po.approver?.full_name, sig: po.approver?.signature }];
+  }
+  const [logo, ...sigImgs] = await Promise.all([loadImg(LOGO.dark), ...sigs.map((x) => loadImg(x.sig))]);
+  const b = state.refs.buildings.find((x) => x.warehouse_id === po.warehouse_id);
+  const u = po.unit_id ? unitById(po.unit_id) : null;
+
+  const pages = [];
+  let c; let ctx; let y;
+  const X = (x) => (rtl ? PDF_W - x : x);                // x measured from the reading start
+  const text = (s, x, yy, { size = 22, weight = 500, color = INK, align = 'start', font = F, max, dir } = {}) => {
+    ctx.font = `${weight} ${size}px ${font}`; ctx.fillStyle = color;
+    ctx.direction = dir || (rtl ? 'rtl' : 'ltr'); ctx.textAlign = dir && align !== 'start' && align !== 'end' ? align : (dir ? ({ start: rtl ? 'right' : 'left', end: rtl ? 'left' : 'right' })[align] : align); ctx.textBaseline = 'alphabetic';
+    let str = String(s ?? '');
+    if (max && ctx.measureText(str).width > max) { while (str.length > 1 && ctx.measureText(`${str}…`).width > max) str = str.slice(0, -1); str += '…'; }
+    ctx.fillText(str, X(x), yy);
+  };
+  const hline = (yy, color = LINE, w = 1.5) => { ctx.strokeStyle = color; ctx.lineWidth = w; ctx.beginPath(); ctx.moveTo(M, yy); ctx.lineTo(PDF_W - M, yy); ctx.stroke(); };
+  const newPage = () => {
+    c = document.createElement('canvas'); c.width = PDF_W; c.height = PDF_H; ctx = c.getContext('2d');
+    ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, PDF_W, PDF_H);
+    // Kuwait flag stripe
+    ['#007a3d', '#ffffff', '#ce1126', '#000000'].forEach((col, i) => { ctx.fillStyle = col; ctx.fillRect(0, i * 4, PDF_W, 4); });
+    if (logo) { const h = 70; const w = h * (logo.width / logo.height || 3.86); ctx.drawImage(logo, rtl ? M : PDF_W - M - w, 40, w, h); }
+    text(COMPANY_NAME[state.lang], 0 + M, 80, { size: 30, weight: 800, color: NAVY, font: FB });
+    text(SYSTEM_NAME[state.lang], M, 112, { size: 19, color: MUTED });
+    hline(135, NAVY, 3);
+    y = 135;
+    pages.push(c);
+  };
+  const footer = () => pages.forEach((pc, i) => {
+    c = pc; ctx = pc.getContext('2d');
+    hline(PDF_H - 70, LINE, 1);
+    text(`${po.number} — ${today()}`, M, PDF_H - 40, { size: 17, color: MUTED, dir: 'ltr' });
+    text(`${i + 1} / ${pages.length}`, PDF_W - M, PDF_H - 40, { size: 17, color: MUTED, align: 'end', dir: 'ltr' });
+  });
+  const LIMIT = PDF_H - 100;
+
+  newPage();
+  // title
+  y += 60;
+  text(`${t('po_doc')}  ${po.number}`, M, y, { size: 38, weight: 800, color: NAVY, font: FB });
+  text(t(`st_${po.status}`), PDF_W - M, y, { size: 22, weight: 700, color: MUTED, align: 'end' });
+  y += 30;
+  // meta grid (2 columns)
+  const meta = [
+    [t('supplier'), `${po.suppliers?.name ?? ''}${po.suppliers?.phone ? `  ${po.suppliers.phone}` : ''}`],
+    [t('order_date'), dt(po.order_date)],
+    [t('deliver_to'), `${nm(po.warehouses)}${u ? ` — ${t('bunit')} ${u.unit_no}` : ''}`],
+    [t('expected_date'), po.expected_date ? dt(po.expected_date) : '—'],
+    ...(b && bAddress(b) ? [[t('address'), bAddress(b)]] : []),
+    ...(b?.guard_phone ? [[t('engineer'), `${b.engineer ?? ''} ${b.guard_phone}`.trim()]] : []),
+    ...(po.request_type ? [[t('req_type'), t(`rt_${po.request_type}`)]] : []),
+    ...(po.purchase_requests?.number ? [[t('request_doc'), po.purchase_requests.number]] : []),
+    ...(po.payment_method ? [[t('pay_method'), `${t(`pm_${po.payment_method}`)}${po.cheque_no ? ` — ${po.cheque_no}` : ''}`]] : []),
+    ...(po.invoice_no ? [[t('invoice_no'), po.invoice_no]] : []),
+  ];
+  const colW = CW / 2;
+  meta.forEach(([k, v], i) => {
+    const cx = M + (i % 2) * colW; const cy = y + 20 + Math.floor(i / 2) * 62;
+    text(k, cx, cy + 14, { size: 17, color: MUTED });
+    text(v, cx, cy + 44, { size: 22, weight: 700, max: colW - 20 });
+  });
+  y += 20 + Math.ceil(meta.length / 2) * 62 + 24;
+
+  // lines table
+  const cols = [ // [key, width fraction, align]
+    ['#', 0.06, 'start'], [t('item'), 0.42, 'start'], [t('quantity'), 0.12, 'end'], [t('unit'), 0.1, 'start'],
+    [t('unit_price'), 0.14, 'end'], [t('total'), 0.16, 'end']];
+  const colX = []; let acc = M;
+  cols.forEach(([, f]) => { colX.push(acc); acc += f * CW; });
+  const cellX = (i) => (cols[i][2] === 'end' ? colX[i] + cols[i][1] * CW - 10 : colX[i] + 10);
+  const head = () => {
+    ctx.fillStyle = SAND; ctx.fillRect(M, y, CW, 50);
+    cols.forEach(([h], i) => text(h, cellX(i), y + 33, { size: 18, weight: 700, color: '#5b4a2a', align: cols[i][2] }));
+    y += 50;
+  };
+  head();
+  const ls = po.purchase_order_lines;
+  ls.forEach((l, i) => {
+    if (y + 48 > LIMIT - 60) { newPage(); y += 30; head(); }
+    const vals = [i + 1, `${l.items?.sku ?? ''} — ${nm(l.items)}`, num(l.quantity, 3), l.unit || l.items?.unit || '', num(l.unit_price), num(Number(l.quantity) * Number(l.unit_price))];
+    vals.forEach((v, k) => text(v, cellX(k), y + 32, { size: 20, weight: k === 0 ? 700 : 500, color: k === 0 ? NAVY : INK, align: cols[k][2], max: cols[k][1] * CW - 20 }));
+    y += 48; hline(y, '#ece3d2', 1);
+  });
+  // total
+  if (y + 60 > LIMIT) { newPage(); y += 30; }
+  hline(y, NAVY, 3);
+  text(t('total'), M + 10, y + 40, { size: 24, weight: 800, font: FB });
+  text(money(poTotal(ls)), PDF_W - M - 10, y + 40, { size: 26, weight: 800, color: NAVY, align: 'end', font: FB });
+  y += 70;
+  if (po.notes) { text(`${t('notes')}: ${po.notes}`, M, y + 10, { size: 19, color: MUTED, max: CW }); y += 40; }
+
+  // signatures
+  const SH = 230;
+  if (y + SH + 40 > LIMIT) { newPage(); y += 30; }
+  y += 20;
+  text(t('approvals'), M, y + 10, { size: 22, weight: 800, color: NAVY, font: FB });
+  y += 30;
+  const gap = 16; const bw = (CW - gap * (sigs.length - 1)) / sigs.length;
+  sigs.forEach((sg, i) => {
+    const bx = rtl ? PDF_W - M - (i + 1) * bw - i * gap : M + i * (bw + gap);
+    ctx.strokeStyle = LINE; ctx.lineWidth = 1.5; ctx.strokeRect(bx, y, bw, SH);
+    const sx = rtl ? PDF_W - (bx + bw - 14) : bx + 14;      // reading-start x inside the box
+    text(sg.label, sx, y + 30, { size: 16, color: MUTED, max: bw - 28 });
+    text(sg.name ?? '—', sx, y + 60, { size: 20, weight: 700, max: bw - 28 });
+    if (sg.at) text(dt(sg.at, true), sx, y + 86, { size: 15, color: MUTED, max: bw - 28 });
+    const img = sigImgs[i];
+    if (img) { const mh = 90; const mw = bw - 40; const r = Math.min(mw / img.width, mh / img.height); ctx.drawImage(img, bx + (bw - img.width * r) / 2, y + 100 + (mh - img.height * r) / 2, img.width * r, img.height * r); }
+    ctx.setLineDash([4, 4]); ctx.strokeStyle = '#b9a77f'; ctx.beginPath(); ctx.moveTo(bx + 14, y + SH - 30); ctx.lineTo(bx + bw - 14, y + SH - 30); ctx.stroke(); ctx.setLineDash([]);
+    text(t('signature'), sx, y + SH - 10, { size: 14, color: MUTED });
+  });
+  footer();
+
+  const jpegs = await Promise.all(pages.map(async (pc) => {
+    const blob = await new Promise((res) => pc.toBlob(res, 'image/jpeg', 0.9));
+    return { bytes: new Uint8Array(await blob.arrayBuffer()), w: PDF_W, h: PDF_H };
+  }));
+  return new File([pdfFromJpegs(jpegs)], `${po.number}.pdf`, { type: 'application/pdf' });
+}
+
+// Send the PO as a PDF file: share sheet (phone) / download / link by WhatsApp
+async function sendPoPdf(po, target) {
+  const isSupplier = target === 'supplier';
+  const caption = isSupplier
+    ? `${t('wa_greeting')}\n${t('wa_po_to_supplier')} ${COMPANY_NAME[state.lang]}\n${t('po_doc')}: ${po.number}\n${t('total')}: ${money(poTotal(po.purchase_order_lines))}\n${t('wa_supplier_confirm')}`
+    : `${t('wa_greeting')}\n${t('wa_po_to_storekeeper')}\n${t('po_doc')}: ${po.number} — ${po.suppliers?.name ?? ''}\n${t('wa_confirm_receipt')}: ${appLink(`#/orders/${po.id}`)}`;
+  let recips = [];
+  if (isSupplier) recips = [{ name: po.suppliers?.name, sub: t('supplier'), phone: po.suppliers?.phone }];
+  else {
+    const people = await q(sb.from('profiles').select('id, full_name, role, whatsapp, active').eq('role', 'storekeeper'));
+    recips = people.filter((p) => p.active && p.role === 'storekeeper').map((p) => ({ name: p.full_name, sub: t('role_storekeeper'), phone: p.whatsapp }));
+  }
+  let file = null; let link = null;
+  const getLink = async () => {
+    if (link) return link;
+    const path = `po_pdf/${po.id}/${Date.now()}.pdf`;
+    const { error } = await sb.storage.from('invoices').upload(path, file, { contentType: 'application/pdf', upsert: false });
+    if (error) throw error;
+    const { data, error: e2 } = await sb.storage.from('invoices').createSignedUrl(path, 60 * 60 * 24 * 7);
+    if (e2) throw e2;
+    link = data.signedUrl;
+    return link;
+  };
+  const canShareFiles = () => !!(navigator.canShare && file && navigator.canShare({ files: [file] }));
+  return openModal({
+    title: `📄 ${t(isSupplier ? 'wa_send_supplier' : 'wa_send_storekeeper')} — ${po.number}`,
+    body: `<div id="pdf-state" class="pdf-state">⏳ ${esc(t('pdf_making'))}</div>
+      <div id="pdf-actions" hidden>
+        <div class="btn-row pdf-main">
+          <button type="button" class="btn primary" id="pdf-share">📤 ${esc(t('pdf_share'))}</button>
+          <button type="button" class="btn" id="pdf-dl">⤓ ${esc(t('pdf_download'))}</button>
+          <button type="button" class="btn" id="pdf-view">👁 ${esc(t('pdf_view'))}</button>
+        </div>
+        <p class="hint" id="pdf-hint"></p>
+        <label class="field"><span>${esc(t('pdf_caption'))}</span><textarea name="msg" rows="4">${esc(caption)}</textarea></label>
+        <h4 class="wa-h">${esc(t('pdf_send_link'))}</h4>
+        ${recips.map((r) => `<div class="wa-row"><div><strong>${esc(r.name || '—')}</strong> <small class="muted">${esc(r.sub)}</small></div>
+          ${waNumber(r.phone) ? `<button type="button" class="btn sm wa-btn" data-wa="${esc(waNumber(r.phone))}">📲 ${esc(r.phone)}</button>` : `<small class="muted">${esc(t('wa_no_number'))}</small>`}</div>`).join('')
+          || `<div class="empty">${esc(t('wa_nobody'))}</div>`}
+        <div class="wa-row"><input name="wa_free" type="tel" dir="ltr" placeholder="9xxxxxxx"><button type="button" class="btn sm wa-btn" data-wa-free>📲 ${esc(t('send'))}</button></div>
+      </div>`,
+    onOpen: async (form) => {
+      try { file = await buildPoPdf(po); } catch (e) { $('#pdf-state', form).textContent = errMsg(e); return; }
+      $('#pdf-state', form).textContent = `✓ ${file.name} — ${(file.size / 1024).toFixed(0)} KB`;
+      $('#pdf-actions', form).hidden = false;
+      const share = $('#pdf-share', form);
+      if (canShareFiles()) $('#pdf-hint', form).textContent = t('pdf_hint_share');
+      else { share.hidden = true; $('#pdf-hint', form).textContent = t('pdf_hint_desktop'); }
+      share.onclick = async () => {
+        try { await navigator.share({ files: [file], title: po.number, text: form.msg.value }); } catch (e) { if (e?.name !== 'AbortError') toast(errMsg(e), true); }
+      };
+      const url = URL.createObjectURL(file);
+      $('#pdf-dl', form).onclick = () => { const a = document.createElement('a'); a.href = url; a.download = file.name; document.body.appendChild(a); a.click(); a.remove(); };
+      $('#pdf-view', form).onclick = () => window.open(url, '_blank');
+      const sendLink = async (num) => {
+        const w = window.open('', '_blank');
+        try {
+          const l = await getLink();
+          const msg = `${form.msg.value}\n\n📄 ${t('pdf_link_label')}: ${l}`;
+          if (w) w.location = waLink(num, msg); else location.href = waLink(num, msg);
+        } catch (e) { w?.close(); toast(errMsg(e), true); }
+      };
+      $$('[data-wa]', form).forEach((x) => { x.onclick = () => sendLink(x.dataset.wa); });
+      $('[data-wa-free]', form).onclick = () => {
+        if (!waNumber(form.wa_free.value)) { toast(t('wa_bad_number'), true); return; }
+        sendLink(form.wa_free.value);
+      };
+    },
+  });
+}
+
 // ---- WhatsApp messages for a purchase order ----
 function poDeliveryInfo(po) {
   const b = state.refs.buildings.find((x) => x.warehouse_id === po.warehouse_id);
@@ -2629,16 +2867,17 @@ async function pageOrderDetail(el, id) {
         }
         toast(t('saved')); refresh(); return;
       }
-      if (act === 'wa-store') { await sendPoToStorekeeper(po); return; }
-      if (act === 'wa-supplier') { await sendPoToSupplier(po); return; }
+      if (act === 'wa-store') { await sendPoPdf(po, 'storekeeper'); return; }
+      if (act === 'wa-supplier') { await sendPoPdf(po, 'supplier'); return; }
+      if (act === 'pdf') { await sendPoPdf(po, 'supplier'); return; }
       if (act === 'cancelled' && !(await confirmBox(`${t('cancel_order')}?`))) return;
       await q(sb.rpc('set_po_status', { p_id: po.id, p_status: act }));
       toast(t('saved')); await refresh();
       // after "sent to supplier": send the order by WhatsApp, then tell the storekeeper
       if (act === 'sent') {
         const fresh = { ...po, status: 'sent' };
-        await sendPoToSupplier(fresh);
-        await sendPoToStorekeeper(fresh);
+        await sendPoPdf(fresh, 'supplier');
+        await sendPoPdf(fresh, 'storekeeper');
       }
     } catch (e) { toast(errMsg(e), true); }
   }; });

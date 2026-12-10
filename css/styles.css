@@ -553,3 +553,5 @@ td.ln { text-align: center !important; font-weight: 700; color: var(--primary); 
 .wa-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 0; border-bottom: 1px dashed var(--border); }
 .wa-btn, .btn.wa-main { color: #128c4a; border-color: #9fd8b5; }
 .wa-btn { direction: ltr; }
+.pdf-state { padding: 10px 12px; background: #f4efe4; border-radius: 10px; margin-bottom: 12px; font-weight: 700; }
+.pdf-main { margin-bottom: 6px; }
