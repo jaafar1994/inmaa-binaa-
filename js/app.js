@@ -14,7 +14,7 @@ const state = {
   lang: localStorage.getItem('lang') || 'ar',
   session: null,
   profile: null,
-  refs: { warehouses: [], categories: [], items: [], suppliers: [], buildings: [], priceStats: {}, bunits: [] },
+  refs: { warehouses: [], categories: [], items: [], suppliers: [], buildings: [], priceStats: {}, bunits: [], warranties: [] },
 };
 
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -222,7 +222,7 @@ function readFields(form, fields) {
 //  Reference data (cached lookups)
 // =====================================================================
 async function loadRefs() {
-  const [warehouses, categories, items, suppliers, buildings, priceRows, bunits] = await Promise.all([
+  const [warehouses, categories, items, suppliers, buildings, priceRows, bunits, warranties] = await Promise.all([
     q(sb.from('warehouses').select('*').order('code')),
     q(sb.from('categories').select('*').order('name_ar')),
     q(sb.from('items').select('*').order('sku')),
@@ -230,9 +230,55 @@ async function loadRefs() {
     q(sb.from('buildings').select('*').order('code')),
     q(sb.from('v_item_price_stats').select('*')),
     q(sb.from('building_units').select('*').order('id')),
+    q(sb.from('unit_warranties').select('*').order('end_date')),
   ]);
   const priceStats = Object.fromEntries(priceRows.map((r) => [r.item_id, r]));
-  Object.assign(state.refs, { warehouses, categories, items, suppliers, buildings, priceStats, bunits });
+  Object.assign(state.refs, { warehouses, categories, items, suppliers, buildings, priceStats, bunits, warranties });
+}
+// ---- Warranties (الكفالات) ----
+const wState = (w, d = today()) => (d < w.start_date ? 'upcoming' : d > w.end_date ? 'expired' : 'active');
+const wBadge = (w) => `<span class="badge ${{ active: 'ok', upcoming: 'info', expired: 'danger' }[wState(w)]}">${esc(t(`w_${wState(w)}`))}</span>`;
+const unitWarranties = (unitId) => state.refs.warranties.filter((w) => w.unit_id === Number(unitId));
+const activeWarranty = (unitId, itemId) => (unitId && itemId
+  ? state.refs.warranties.find((w) => w.unit_id === Number(unitId) && w.item_id === Number(itemId) && wState(w) === 'active') : null);
+const itemById = (id) => state.refs.items.find((i) => i.id === Number(id));
+function warrantyHits(unitId, itemIds) {
+  return [...new Set(itemIds.map(Number))].map((id) => activeWarranty(unitId, id)).filter(Boolean);
+}
+function warrantyNoticeHtml(hits, unitId, withAck = false) {
+  if (!hits.length) return '';
+  const u = unitById(unitId);
+  return `<div class="notice danger warranty-warn"><strong>⚠ ${esc(t('w_warn_title'))}</strong>
+    <ul>${hits.map((w) => `<li><b>${esc(nm(itemById(w.item_id)))}</b> — ${esc(t('bunit'))} ${esc(u?.unit_no ?? '')}:
+      ${esc(t('w_until'))} ${esc(dt(w.end_date))}${w.supplier_id ? ` (${esc(state.refs.suppliers.find((x) => x.id === w.supplier_id)?.name ?? '')})` : ''}</li>`).join('')}</ul>
+    <div>${esc(t('w_warn_text'))}</div>
+    ${withAck ? `<label class="check w-ack"><input type="checkbox" name="w_ack"> ${esc(t('w_ack'))}</label>` : ''}</div>`;
+}
+// Live warning inside a form; returns check() → false when a warned item was not acknowledged
+function bindWarrantyWarn(form, getUnit) {
+  const box = document.createElement('div');
+  box.className = 'w-box';
+  ($('.lines-table', form)?.closest('.table-wrap') || form).before(box);
+  let key = '';
+  const draw = () => {
+    const unitId = getUnit();
+    // every chosen item counts, even before a quantity is typed
+    const hits = warrantyHits(unitId, $$('[name=litem]', form).map((x) => x.value).filter(Boolean));
+    const k = `${unitId}|${hits.map((w) => w.id).join(',')}`;
+    if (k === key) return;
+    key = k;
+    box.innerHTML = warrantyNoticeHtml(hits, unitId, true);
+  };
+  ['change', 'input'].forEach((ev) => form.addEventListener(ev, (e) => { if (e.target.name !== 'w_ack') draw(); }));
+  form.addEventListener('click', () => setTimeout(draw, 0));
+  draw();
+  return () => {
+    if (!$('.warranty-warn', box)) return true;
+    if ($('[name=w_ack]', box)?.checked) return true;
+    toast(t('w_need_ack'), true);
+    box.scrollIntoView({ block: 'center' });
+    return false;
+  };
 }
 // Units (وحدات) of the plot that owns a warehouse
 const unitsOfWh = (whId) => {
@@ -619,6 +665,62 @@ async function unitForm(b, u = null) {
   return done;
 }
 
+// List of a unit's warranties (one dialog at a time: the add/edit form replaces it, then it reopens)
+async function warrantyList(b, u) {
+  for (;;) {
+    const ws = unitWarranties(u.id);
+    const canW = can('buildings');
+    let pick = null;
+    await openModal({
+      title: `${t('warranties')} — ${nm(b)} · ${t('bunit')} ${unitLabel(u)}`, wide: true, footer: true,
+      body: `${canW ? `<button type="button" class="btn primary sm" id="w-add">+ ${esc(t('add_warranty'))}</button>` : ''}
+        <div class="table-wrap" style="margin-top:10px"><table><thead><tr>
+          <th>${esc(t('item'))}</th><th>${esc(t('supplier'))}</th><th>${esc(t('start_date'))}</th><th>${esc(t('end_date'))}</th><th>${esc(t('status'))}</th><th>${esc(t('notes'))}</th><th></th></tr></thead><tbody>
+          ${ws.map((w) => `<tr><td>${esc(itemById(w.item_id) ? `${itemById(w.item_id).sku} — ${nm(itemById(w.item_id))}` : '')}</td>
+            <td>${esc(state.refs.suppliers.find((x) => x.id === w.supplier_id)?.name ?? '—')}</td>
+            <td>${esc(dt(w.start_date))}</td><td>${esc(dt(w.end_date))}</td><td>${wBadge(w)}</td><td>${esc(w.notes ?? '')}</td>
+            <td class="actions">${canW ? `<button type="button" class="btn sm" data-wedit="${w.id}">${esc(t('edit'))}</button>
+              <button type="button" class="btn sm danger" data-wdel="${w.id}">${esc(t('delete'))}</button>` : ''}</td></tr>`).join('')
+            || `<tr><td colspan="99" class="empty">${esc(t('w_empty'))}</td></tr>`}
+        </tbody></table></div>`,
+      onOpen: (form, close) => {
+        $('#w-add', form)?.addEventListener('click', () => { pick = { act: 'add' }; close(null); });
+        $$('[data-wedit]', form).forEach((x) => { x.onclick = () => { pick = { act: 'edit', w: ws.find((w) => w.id === Number(x.dataset.wedit)) }; close(null); }; });
+        $$('[data-wdel]', form).forEach((x) => { x.onclick = () => { pick = { act: 'del', id: Number(x.dataset.wdel) }; close(null); }; });
+      },
+    });
+    if (!pick) return;
+    try {
+      if (pick.act === 'del') {
+        if (await confirmBox(t('confirm_delete'))) { await q(sb.from('unit_warranties').delete().eq('id', pick.id)); await loadRefs(); toast(t('deleted')); }
+      } else await warrantyForm(u, pick.w);
+    } catch (e) { toast(errMsg(e), true); }
+  }
+}
+function warrantyForm(u, w = null) {
+  return openModal({
+    title: `${t(w ? 'edit' : 'add_warranty')} — ${t('bunit')} ${unitLabel(u)}`,
+    body: `<label class="field req"><span>${esc(t('item'))}</span><select name="item_id" required>${options(state.refs.items, { label: itemLabel, selected: w?.item_id, empty: '—' })}</select></label>
+      <div class="form-grid">
+        <label class="field req"><span>${esc(t('start_date'))}</span><input type="date" name="start_date" value="${esc(w?.start_date ?? today())}" required></label>
+        <label class="field req"><span>${esc(t('end_date'))}</span><input type="date" name="end_date" value="${esc(w?.end_date ?? '')}" required></label>
+        <label class="field"><span>${esc(t('supplier'))}</span><select name="supplier_id">${options(state.refs.suppliers, { label: (x) => x.name, selected: w?.supplier_id, empty: '—' })}</select></label>
+        <label class="field"><span>${esc(t('notes'))}</span><input name="notes" value="${esc(w?.notes ?? '')}"></label>
+      </div>`,
+    onSubmit: async (form) => {
+      if (form.end_date.value < form.start_date.value) { toast(t('w_bad_dates'), true); return false; }
+      const data = {
+        item_id: Number(form.item_id.value), start_date: form.start_date.value, end_date: form.end_date.value,
+        supplier_id: form.supplier_id.value ? Number(form.supplier_id.value) : null, notes: form.notes.value.trim() || null,
+      };
+      if (w) await q(sb.from('unit_warranties').update(data).eq('id', w.id));
+      else await q(sb.from('unit_warranties').insert({ ...data, unit_id: u.id }));
+      await loadRefs(); toast(t('saved'));
+      return true;
+    },
+  });
+}
+
 async function buildingForm(b = null) {
   const done = await openModal({
     title: `${t(b ? 'edit' : 'add')} — ${t('building')}`, wide: true,
@@ -745,10 +847,14 @@ async function pageBuildingDetail(el, id) {
     <div class="card" id="tab-units" hidden>
       ${can('buildings') ? `<div class="card-pad no-print" style="padding-bottom:0"><button class="btn primary sm" data-act="unit">+ ${esc(t('add_bunit'))}</button></div>` : ''}
       <div class="table-wrap"><table><thead><tr>
-      <th class="ln">#</th><th>${esc(t('unit_no'))}</th><th>${esc(t('unit_type'))}</th><th>${esc(t('floor'))}</th><th>${esc(t('notes'))}</th><th></th></tr></thead><tbody>
+      <th class="ln">#</th><th>${esc(t('unit_no'))}</th><th>${esc(t('unit_type'))}</th><th>${esc(t('floor'))}</th><th>${esc(t('warranties'))}</th><th>${esc(t('notes'))}</th><th></th></tr></thead><tbody>
       ${units.map((u, i) => `<tr><td class="ln">${i + 1}</td><td><strong>${esc(u.unit_no)}</strong></td><td>${esc(t(`ut_${u.unit_type}`))}</td>
-        <td>${esc(u.floor || '')}</td><td>${esc(u.notes || '')}</td>
-        <td class="actions no-print"><button class="btn sm primary" data-urep="${u.id}">▤ ${esc(t('unit_report'))}</button>
+        <td>${esc(u.floor || '')}</td>
+        <td>${(() => { const ws = unitWarranties(u.id); const a = ws.filter((w) => wState(w) === 'active').length;
+          return ws.length ? `<span class="badge ${a ? 'ok' : ''}">${a} ${esc(t('w_active'))}</span> <small class="muted">/ ${ws.length}</small>` : '<span class="muted">—</span>'; })()}</td>
+        <td>${esc(u.notes || '')}</td>
+        <td class="actions no-print"><button class="btn sm" data-uwar="${u.id}">🛡 ${esc(t('warranties'))}</button>
+          <button class="btn sm primary" data-urep="${u.id}">▤ ${esc(t('unit_report'))}</button>
           ${can('buildings') ? `<button class="btn sm" data-uedit="${u.id}">${esc(t('edit'))}</button>
           <button class="btn sm danger" data-udel="${u.id}">${esc(t('delete'))}</button>` : ''}</td></tr>`).join('')
         || `<tr><td colspan="99" class="empty">${esc(t('bunits_empty'))}</td></tr>`}
@@ -762,6 +868,10 @@ async function pageBuildingDetail(el, id) {
     await pageBuildingDetail(el, id);
     if (tab) $(`[data-tab="${tab}"]`, el)?.click();
   };
+  $$('[data-uwar]', el).forEach((btn) => { btn.onclick = async () => {
+    await warrantyList(b, units.find((x) => x.id === Number(btn.dataset.uwar)));
+    refresh('units');
+  }; });
   $$('[data-urep]', el).forEach((btn) => { btn.onclick = () => {
     state.repPreset = { b: b.id, u: Number(btn.dataset.urep) };
     location.hash = '#/reports/units';
@@ -1635,6 +1745,7 @@ async function pageRequests(el, id) {
 
   $('#add', el)?.addEventListener('click', async () => {
     let getLines;
+    let wCheck = () => true;
     const newId = await openModal({
       title: t('new_request'), wide: true,
       body: `<div class="form-grid">
@@ -1644,10 +1755,14 @@ async function pageRequests(el, id) {
           <label class="field full"><span>${esc(t('notes'))}</span><input name="notes"></label></div>
         <h3>${esc(t('lines'))}</h3>${linesEditorHtml(false)}`,
       submitLabel: t('submit_request'),
-      onOpen: (form) => { getLines = initLinesEditor(form, false); bindUnitField(form, 'warehouse_id'); },
+      onOpen: (form) => {
+        getLines = initLinesEditor(form, false); bindUnitField(form, 'warehouse_id');
+        wCheck = bindWarrantyWarn(form, () => form.unit_id.value, () => getLines());
+      },
       onSubmit: async (form) => {
         const lines = getLines();
         if (!lines.length) { toast(t('err_NEED_LINES'), true); return false; }
+        if (!wCheck()) return false;
         const pr = await q(sb.from('purchase_requests').insert({
           warehouse_id: Number(form.warehouse_id.value), unit_id: form.unit_id.value ? Number(form.unit_id.value) : null, needed_by: form.needed_by.value || null,
           notes: form.notes.value.trim() || null, requested_by: state.session.user.id,
@@ -1707,6 +1822,7 @@ async function pageRequestDetail(el, id) {
         <button class="btn" onclick="window.print()">${esc(t('print'))}</button>
       </div></div>
     ${prStepper(r)}
+    ${PR_OPEN.includes(s) && r.unit_id ? warrantyNoticeHtml(warrantyHits(r.unit_id, lines.map((l) => l.item_id)), r.unit_id) : ''}
     ${r.last_comment && ['returned', 'rejected'].includes(s) ? `<div class="notice ${s === 'rejected' ? 'danger' : ''}"><strong>${esc(t('gm_comment'))}:</strong> ${esc(r.last_comment)}</div>` : ''}
     <div class="card card-pad" style="margin-bottom:16px"><div class="meta">
       <div><small>${esc(t('requested_by'))}</small>${esc(r.requester?.full_name)}</div>
@@ -1768,7 +1884,9 @@ async function pageRequestDetail(el, id) {
   if (canPrice) {
     const form = $('#price-form', el);
     const getLines = initLinesEditor(form, true, lines);
+    const wCheck = r.unit_id ? bindWarrantyWarn(form, () => r.unit_id, () => getLines()) : () => true;
     $$('[data-save]', form).forEach((b) => { b.onclick = async () => {
+      if (b.dataset.save === 'send' && !wCheck()) return;
       b.disabled = true;
       try {
         const newLines = getLines();
@@ -1825,7 +1943,10 @@ function adminPrForm(r) {
         <label class="field full"><span>${esc(t('notes'))}</span><input name="notes" value="${esc(r.notes ?? '')}"></label></div>
       <h3>${esc(t('lines'))}</h3>${linesEditorHtml(true)}
       <label class="field" style="margin-top:14px"><span>${esc(t('edit_reason'))}</span><input name="comment" placeholder="${esc(t('comment_optional'))}"></label>`,
-    onOpen: (form) => { getLines = initLinesEditor(form, true, r.purchase_request_lines); bindUnitField(form, 'warehouse_id', r.unit_id); },
+    onOpen: (form) => {
+      getLines = initLinesEditor(form, true, r.purchase_request_lines); bindUnitField(form, 'warehouse_id', r.unit_id);
+      bindWarrantyWarn(form, () => form.unit_id.value, () => getLines());
+    },
     onSubmit: async (form) => {
       const lines = getLines();
       if (!lines.length) { toast(t('err_NEED_LINES'), true); return false; }
@@ -1902,6 +2023,7 @@ async function pageOrders(el, id) {
 
 function orderForm(po = null, preset = {}) {
   let getLines;
+  let wCheck = () => true;
   const admin = !!(po && po.status !== 'draft');   // completed PO corrected by the system admin
   const recvd = admin && po.purchase_order_lines.some((l) => Number(l.received_qty) > 0);
   return openModal({
@@ -1914,10 +2036,14 @@ function orderForm(po = null, preset = {}) {
         <label class="field"><span>${esc(t('expected_date'))}</span><input type="date" name="expected_date" value="${esc(po?.expected_date ?? '')}"></label>
         <label class="field full"><span>${esc(t('notes'))}</span><input name="notes" value="${esc(po?.notes ?? '')}"></label></div>
       <h3>${esc(t('lines'))}</h3>${linesEditorHtml(true)}`,
-    onOpen: (form) => { getLines = initLinesEditor(form, true, po?.purchase_order_lines ?? [], { keepIds: admin }); bindUnitField(form, 'warehouse_id', po?.unit_id ?? preset.unit_id); },
+    onOpen: (form) => {
+      getLines = initLinesEditor(form, true, po?.purchase_order_lines ?? [], { keepIds: admin }); bindUnitField(form, 'warehouse_id', po?.unit_id ?? preset.unit_id);
+      wCheck = bindWarrantyWarn(form, () => form.unit_id.value, () => getLines());
+    },
     onSubmit: async (form) => {
       const lines = getLines();
       if (!lines.length) { toast(t('err_required'), true); return false; }
+      if (!admin && !wCheck()) return false;
       const head = {
         supplier_id: Number(form.supplier_id.value), warehouse_id: Number(form.warehouse_id.value),
         unit_id: form.unit_id.value ? Number(form.unit_id.value) : null,

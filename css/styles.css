@@ -525,3 +525,7 @@ td.ln { text-align: center !important; font-weight: 700; color: var(--primary); 
 .rep-h { margin: 18px 14px 8px; font-size: 15px; color: var(--primary); }
 .rep-kpis { padding: 14px 14px 0; margin: 0; }
 .lines-table .recv-note { display: block; font-size: 11px; margin-top: 2px; white-space: nowrap; }
+.warranty-warn ul { margin: 6px 0; padding-inline-start: 20px; }
+.warranty-warn .w-ack { margin-top: 8px; font-weight: 700; }
+.w-box:empty { display: none; }
+.w-box { margin: 8px 0; }
