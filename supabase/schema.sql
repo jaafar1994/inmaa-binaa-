@@ -66,6 +66,38 @@ returns boolean language sql stable security definer set search_path = public as
   select coalesce((select role::text = any(roles) from public.profiles where id = auth.uid() and active), false)
 $$;
 
+-- ---------- Per-account permissions (صلاحيات كل حساب) ----------
+-- profiles.perms holds only the admin's overrides, e.g. {"move": true, "view_reports": false};
+-- anything not listed follows the account's role. System admins always have every permission.
+alter table public.profiles add column if not exists perms jsonb not null default '{}'::jsonb;
+
+create or replace function public.role_perm_default(p_role text, p_key text)
+returns boolean language sql immutable as $$
+  select case
+    when p_role = 'admin' then true
+    when p_key like 'view\_%' then true
+    when p_key = 'see_all_pr' then p_role <> 'requester'
+    when p_key = 'warehouses' then p_role in ('storekeeper')
+    when p_key in ('buildings', 'items', 'categories') then p_role in ('storekeeper', 'purchasing')
+    when p_key in ('suppliers', 'price', 'po') then p_role in ('purchasing')
+    when p_key = 'move' then p_role in ('storekeeper')
+    when p_key = 'pr' then p_role in ('purchasing', 'storekeeper', 'requester')
+    when p_key in ('gm', 'approve') then p_role in ('general_manager')
+    when p_key = 'receive' then p_role in ('storekeeper')
+    else false
+  end
+$$;
+
+create or replace function public.has_perm(p_key text)
+returns boolean language sql stable security definer set search_path = public as $$
+  select coalesce((
+    select case when p.role::text = 'admin' then true
+                else coalesce((p.perms ->> p_key)::boolean, public.role_perm_default(p.role::text, p_key)) end
+      from public.profiles p where p.id = auth.uid() and p.active), false)
+$$;
+revoke execute on function public.has_perm(text) from anon, public;
+grant execute on function public.has_perm(text) to authenticated;
+
 -- ---------- Master data ----------
 create table if not exists public.warehouses (
   id          bigint generated always as identity primary key,
@@ -368,7 +400,7 @@ create or replace function public.receive_po_line(p_line_id bigint, p_qty numeri
 returns void language plpgsql security definer set search_path = public as $$
 declare l record; po record; remaining numeric;
 begin
-  if not has_role(array['admin','storekeeper']::text[]) then
+  if not has_perm('receive') then
     raise exception 'NOT_ALLOWED';
   end if;
   if p_qty is null or p_qty <= 0 then raise exception 'Quantity must be positive'; end if;
@@ -400,7 +432,7 @@ create or replace function public.transfer_stock(p_item bigint, p_from bigint, p
 returns void language plpgsql security definer set search_path = public as $$
 declare t_id bigint;
 begin
-  if not has_role(array['admin','storekeeper']::text[]) then raise exception 'NOT_ALLOWED'; end if;
+  if not has_perm('move') then raise exception 'NOT_ALLOWED'; end if;
   if p_from = p_to then raise exception 'SAME_WAREHOUSE'; end if;
   if p_qty is null or p_qty <= 0 then raise exception 'Quantity must be positive'; end if;
 
@@ -420,15 +452,15 @@ begin
   if not found then raise exception 'PO not found'; end if;
 
   if p_status = 'approved' then
-    if not has_role(array['admin','general_manager']::text[]) then raise exception 'NOT_ALLOWED'; end if;
+    if not has_perm('approve') then raise exception 'NOT_ALLOWED'; end if;
     if cur <> 'draft' then raise exception 'INVALID_STATUS'; end if;
     update purchase_orders set status = 'approved', approved_by = auth.uid() where id = p_id;
   elsif p_status = 'sent' then
-    if not has_role(array['admin','purchasing']::text[]) then raise exception 'NOT_ALLOWED'; end if;
+    if not has_perm('po') then raise exception 'NOT_ALLOWED'; end if;
     if cur <> 'approved' then raise exception 'INVALID_STATUS'; end if;
     update purchase_orders set status = 'sent' where id = p_id;
   elsif p_status = 'cancelled' then
-    if not has_role(array['admin','purchasing']::text[]) then raise exception 'NOT_ALLOWED'; end if;
+    if not has_perm('po') then raise exception 'NOT_ALLOWED'; end if;
     if cur not in ('draft', 'approved', 'sent') then raise exception 'INVALID_STATUS'; end if;
     update purchase_orders set status = 'cancelled' where id = p_id;
   else
@@ -476,7 +508,7 @@ begin
   if not found then raise exception 'PR not found'; end if;
 
   if p_action = 'price' then                       -- مدير المشتريات: إرسال للمدير العام
-    if not has_role(array['admin','purchasing']::text[]) then raise exception 'NOT_ALLOWED'; end if;
+    if not has_perm('price') then raise exception 'NOT_ALLOWED'; end if;
     if pr.status not in ('submitted', 'returned') then raise exception 'INVALID_STATUS'; end if;
     if pr.supplier_id is null then raise exception 'NEED_SUPPLIER'; end if;
     if not exists (select 1 from purchase_request_lines where request_id = p_id) then raise exception 'NEED_LINES'; end if;
@@ -488,7 +520,7 @@ begin
     update purchase_requests set status = nxt, priced_by = auth.uid(), priced_at = now(), last_comment = c where id = p_id;
 
   elsif p_action in ('gm_approve', 'gm_reject', 'gm_return') then   -- المدير العام
-    if not has_role(array['admin','general_manager']::text[]) then raise exception 'NOT_ALLOWED'; end if;
+    if not has_perm('gm') then raise exception 'NOT_ALLOWED'; end if;
     if pr.status <> 'priced' then raise exception 'INVALID_STATUS'; end if;
     if p_action <> 'gm_approve' and c is null then raise exception 'NEED_COMMENT'; end if;
     nxt := case p_action when 'gm_approve' then 'gm_approved' when 'gm_reject' then 'rejected' else 'returned' end;
@@ -496,7 +528,7 @@ begin
     update purchase_requests set status = nxt, gm_by = auth.uid(), gm_at = now(), last_comment = c where id = p_id;
 
   elsif p_action = 'final_approve' then            -- مدير المشتريات: اعتماد نهائي وإصدار أمر الشراء
-    if not has_role(array['admin','purchasing']::text[]) then raise exception 'NOT_ALLOWED'; end if;
+    if not has_perm('price') then raise exception 'NOT_ALLOWED'; end if;
     if pr.status <> 'gm_approved' then raise exception 'INVALID_STATUS'; end if;
     insert into purchase_orders (supplier_id, warehouse_id, request_id, notes, status, approved_by, created_by)
     values (pr.supplier_id, pr.warehouse_id, pr.id, pr.notes, 'approved', pr.gm_by, auth.uid())
@@ -509,7 +541,7 @@ begin
 
   elsif p_action = 'cancel' then                   -- مقدم الطلب قبل التسعير
     if pr.status <> 'submitted' then raise exception 'INVALID_STATUS'; end if;
-    if pr.requested_by <> auth.uid() and not has_role(array['admin']::text[]) then raise exception 'NOT_ALLOWED'; end if;
+    if pr.requested_by <> auth.uid() and not has_perm('delete') then raise exception 'NOT_ALLOWED'; end if;
     nxt := 'cancelled';
     perform set_config('app.pr_transition', 'on', true);
     update purchase_requests set status = nxt, last_comment = c where id = p_id;
@@ -616,7 +648,7 @@ create policy "admin_update_profiles" on public.profiles for update to authentic
 create or replace function public.guard_profile_role()
 returns trigger language plpgsql security definer set search_path = public as $$
 begin
-  if (new.role is distinct from old.role or new.active is distinct from old.active)
+  if (new.role is distinct from old.role or new.active is distinct from old.active or new.perms is distinct from old.perms)
      and not has_role(array['admin']::text[]) then
     raise exception 'NOT_ALLOWED';
   end if;
@@ -635,30 +667,30 @@ do $$
 declare r record;
 begin
   for r in select * from (values
-      ('warehouses', 'admin,storekeeper'),
-      ('buildings',  'admin,storekeeper,purchasing'),
-      ('categories', 'admin,storekeeper,purchasing'),
-      ('items',      'admin,storekeeper,purchasing'),
-      ('suppliers',  'admin,purchasing')
-    ) as v(tbl, roles)
+      ('warehouses', 'warehouses'),
+      ('buildings',  'buildings'),
+      ('categories', 'categories'),
+      ('items',      'items'),
+      ('suppliers',  'suppliers')
+    ) as v(tbl, perm)
   loop
     execute format('drop policy if exists "write_insert" on public.%I', r.tbl);
     execute format('drop policy if exists "write_update" on public.%I', r.tbl);
     execute format('drop policy if exists "write_delete" on public.%I', r.tbl);
     execute format($p$create policy "write_insert" on public.%I for insert to authenticated
-                     with check (public.has_role(string_to_array(%L, ',')::text[]))$p$, r.tbl, r.roles);
+                     with check (public.has_perm(%L))$p$, r.tbl, r.perm);
     execute format($p$create policy "write_update" on public.%I for update to authenticated
-                     using (public.has_role(string_to_array(%L, ',')::text[]))
-                     with check (public.has_role(string_to_array(%L, ',')::text[]))$p$, r.tbl, r.roles, r.roles);
+                     using (public.has_perm(%L))
+                     with check (public.has_perm(%L))$p$, r.tbl, r.perm, r.perm);
     execute format($p$create policy "write_delete" on public.%I for delete to authenticated
-                     using (public.has_role(array['admin']::text[]))$p$, r.tbl);
+                     using (public.has_perm('delete'))$p$, r.tbl);
   end loop;
 end $$;
 
 -- Stock movements: storekeepers insert manual issue/adjustment/receipt; no edits or deletes (audit trail)
 drop policy if exists "movements_insert" on public.stock_movements;
 create policy "movements_insert" on public.stock_movements for insert to authenticated
-  with check (public.has_role(array['admin','storekeeper']::text[])
+  with check (public.has_perm('move')
               and movement_type in ('receipt','issue','adjustment')
               and created_by = auth.uid());
 
@@ -666,14 +698,14 @@ create policy "movements_insert" on public.stock_movements for insert to authent
 -- Who sees a request: the person who submitted it, plus all staff except "requester" role
 create or replace function public.can_see_pr(p_requested_by uuid)
 returns boolean language sql stable security definer set search_path = public as $$
-  select my_role() is not null and (my_role()::text <> 'requester' or p_requested_by = auth.uid())
+  select my_role() is not null and (has_perm('see_all_pr') or p_requested_by = auth.uid())
 $$;
 -- Who may edit a request's content (lines, supplier, notes) in its current status
 create or replace function public.can_edit_pr(p_id bigint)
 returns boolean language sql stable security definer set search_path = public as $$
   select exists (select 1 from purchase_requests r where r.id = p_id and (
            (r.status::text = 'submitted' and r.requested_by = auth.uid())
-        or (r.status::text in ('submitted', 'returned') and has_role(array['admin','purchasing']::text[]))))
+        or (r.status::text in ('submitted', 'returned') and has_perm('price'))))
 $$;
 
 drop policy if exists "read_all" on public.purchase_requests;
@@ -689,14 +721,14 @@ create policy "pre_read" on public.purchase_request_events for select to authent
 
 drop policy if exists "pr_insert" on public.purchase_requests;
 create policy "pr_insert" on public.purchase_requests for insert to authenticated
-  with check (public.has_role(array['admin','purchasing','storekeeper','requester']::text[])
+  with check (public.has_perm('pr')
               and status = 'submitted' and requested_by = auth.uid());
 drop policy if exists "pr_update" on public.purchase_requests;
 create policy "pr_update" on public.purchase_requests for update to authenticated
   using (public.can_edit_pr(id)) with check (true);
 drop policy if exists "pr_delete" on public.purchase_requests;
 create policy "pr_delete" on public.purchase_requests for delete to authenticated
-  using (status = 'submitted' and (requested_by = auth.uid() or public.has_role(array['admin']::text[])));
+  using (status = 'submitted' and (requested_by = auth.uid() or public.has_perm('delete')));
 
 drop policy if exists "prl_write" on public.purchase_request_lines;
 create policy "prl_write" on public.purchase_request_lines for all to authenticated
@@ -705,20 +737,20 @@ create policy "prl_write" on public.purchase_request_lines for all to authentica
 -- Purchase orders: purchasing/admin create & edit while draft
 drop policy if exists "po_insert" on public.purchase_orders;
 create policy "po_insert" on public.purchase_orders for insert to authenticated
-  with check (public.has_role(array['admin','purchasing']::text[]) and status = 'draft');
+  with check (public.has_perm('po') and status = 'draft');
 drop policy if exists "po_update" on public.purchase_orders;
 create policy "po_update" on public.purchase_orders for update to authenticated
-  using (status = 'draft' and public.has_role(array['admin','purchasing']::text[]))
+  using (status = 'draft' and public.has_perm('po'))
   with check (status = 'draft');
 drop policy if exists "po_delete" on public.purchase_orders;
 create policy "po_delete" on public.purchase_orders for delete to authenticated
-  using (status = 'draft' and public.has_role(array['admin','purchasing']::text[]));
+  using (status = 'draft' and public.has_perm('po'));
 
 drop policy if exists "pol_write" on public.purchase_order_lines;
 create policy "pol_write" on public.purchase_order_lines for all to authenticated
-  using (public.has_role(array['admin','purchasing']::text[])
+  using (public.has_perm('po')
          and exists (select 1 from public.purchase_orders o where o.id = order_id and o.status = 'draft'))
-  with check (public.has_role(array['admin','purchasing']::text[])
+  with check (public.has_perm('po')
          and exists (select 1 from public.purchase_orders o where o.id = order_id and o.status = 'draft'));
 
 -- ---------- Grants ----------
@@ -938,14 +970,14 @@ drop policy if exists "bu_read" on public.building_units;
 create policy "bu_read" on public.building_units for select to authenticated using (public.my_role() is not null);
 drop policy if exists "bu_insert" on public.building_units;
 create policy "bu_insert" on public.building_units for insert to authenticated
-  with check (public.has_role(array['admin','storekeeper','purchasing']::text[]));
+  with check (public.has_perm('buildings'));
 drop policy if exists "bu_update" on public.building_units;
 create policy "bu_update" on public.building_units for update to authenticated
-  using (public.has_role(array['admin','storekeeper','purchasing']::text[]))
-  with check (public.has_role(array['admin','storekeeper','purchasing']::text[]));
+  using (public.has_perm('buildings'))
+  with check (public.has_perm('buildings'));
 drop policy if exists "bu_delete" on public.building_units;
 create policy "bu_delete" on public.building_units for delete to authenticated
-  using (public.has_role(array['admin','storekeeper','purchasing']::text[]));
+  using (public.has_perm('buildings'));
 
 revoke all on public.building_units from anon, public;
 grant select, insert, update, delete on public.building_units to authenticated;
@@ -1151,14 +1183,14 @@ drop policy if exists "uw_read" on public.unit_warranties;
 create policy "uw_read" on public.unit_warranties for select to authenticated using (public.my_role() is not null);
 drop policy if exists "uw_insert" on public.unit_warranties;
 create policy "uw_insert" on public.unit_warranties for insert to authenticated
-  with check (public.has_role(array['admin','storekeeper','purchasing']::text[]));
+  with check (public.has_perm('buildings'));
 drop policy if exists "uw_update" on public.unit_warranties;
 create policy "uw_update" on public.unit_warranties for update to authenticated
-  using (public.has_role(array['admin','storekeeper','purchasing']::text[]))
-  with check (public.has_role(array['admin','storekeeper','purchasing']::text[]));
+  using (public.has_perm('buildings'))
+  with check (public.has_perm('buildings'));
 drop policy if exists "uw_delete" on public.unit_warranties;
 create policy "uw_delete" on public.unit_warranties for delete to authenticated
-  using (public.has_role(array['admin','storekeeper','purchasing']::text[]));
+  using (public.has_perm('buildings'));
 revoke all on public.unit_warranties from anon, public;
 grant select, insert, update, delete on public.unit_warranties to authenticated;
 -- =====================================================================
@@ -1337,9 +1369,9 @@ alter table public.purchase_orders   add column if not exists cheque_no      tex
 alter table public.purchase_orders   add column if not exists paid           boolean not null default false;
 alter table public.purchase_orders   add column if not exists paid_at        timestamptz;
 alter table public.purchase_requests drop constraint if exists purchase_requests_payment_method_check;
-alter table public.purchase_requests add constraint purchase_requests_payment_method_check check (payment_method in ('cash', 'knet', 'cheque', 'transfer'));
+alter table public.purchase_requests add constraint purchase_requests_payment_method_check check (payment_method in ('cash', 'knet', 'cheque', 'transfer', 'link'));
 alter table public.purchase_orders drop constraint if exists purchase_orders_payment_method_check;
-alter table public.purchase_orders add constraint purchase_orders_payment_method_check check (payment_method in ('cash', 'knet', 'cheque', 'transfer'));
+alter table public.purchase_orders add constraint purchase_orders_payment_method_check check (payment_method in ('cash', 'knet', 'cheque', 'transfer', 'link'));
 
 -- POs issued from a request inherit unit, type, invoice and payment
 create or replace function public.po_inherit_unit()
@@ -1365,7 +1397,7 @@ create or replace function public.set_payment(p_kind text, p_id bigint, p_method
 returns void language plpgsql security definer set search_path = public as $$
 declare m text := nullif(p_method, ''); c text; pr_id bigint; po_id bigint;
 begin
-  if not has_role(array['admin','purchasing']::text[]) then raise exception 'NOT_ALLOWED'; end if;
+  if not (has_perm('price') or has_perm('po')) then raise exception 'NOT_ALLOWED'; end if;
   c := case when m = 'cheque' then nullif(trim(p_cheque), '') end;
   if m = 'cheque' and c is null then raise exception 'NEED_CHEQUE'; end if;
   if p_kind = 'pr' then
@@ -1428,7 +1460,7 @@ create or replace function public.set_payment_proof(p_kind text, p_id bigint, p_
 returns void language plpgsql security definer set search_path = public as $$
 declare pr_id bigint; po_id bigint;
 begin
-  if not has_role(array['admin','purchasing']::text[]) then raise exception 'NOT_ALLOWED'; end if;
+  if not (has_perm('price') or has_perm('po')) then raise exception 'NOT_ALLOWED'; end if;
   if p_kind = 'pr' then pr_id := p_id; select r.po_id into po_id from purchase_requests r where r.id = p_id;
   else po_id := p_id; select o.request_id into pr_id from purchase_orders o where o.id = p_id; end if;
   if pr_id is not null then update purchase_requests set proof_path = nullif(p_path, ''), proof_name = nullif(p_name, '') where id = pr_id; end if;
@@ -1455,3 +1487,16 @@ drop policy if exists "invoices_insert" on storage.objects;
 create policy "invoices_insert" on storage.objects for insert to authenticated
   with check (bucket_id = 'invoices' and (public.has_role(array['admin','purchasing']::text[])
               or (public.has_role(array['storekeeper']::text[]) and (name like 'warranty/%' or name like 'po_pdf/%'))));
+
+-- Storage (invoices bucket) by permission
+drop policy if exists "invoices_insert" on storage.objects;
+create policy "invoices_insert" on storage.objects for insert to authenticated
+  with check (bucket_id = 'invoices' and (public.has_perm('price') or public.has_perm('po')
+              or (name like 'warranty/%' and public.has_perm('buildings'))
+              or (name like 'po_pdf/%' and (public.has_perm('receive') or public.has_perm('move')))));
+drop policy if exists "invoices_update" on storage.objects;
+create policy "invoices_update" on storage.objects for update to authenticated
+  using (bucket_id = 'invoices' and (public.has_perm('price') or public.has_perm('po')));
+drop policy if exists "invoices_delete" on storage.objects;
+create policy "invoices_delete" on storage.objects for delete to authenticated
+  using (bucket_id = 'invoices' and (public.has_perm('price') or public.has_perm('po')));

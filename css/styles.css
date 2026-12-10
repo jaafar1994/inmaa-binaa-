@@ -555,3 +555,12 @@ td.ln { text-align: center !important; font-weight: 700; color: var(--primary); 
 .wa-btn { direction: ltr; }
 .pdf-state { padding: 10px 12px; background: #f4efe4; border-radius: 10px; margin-bottom: 12px; font-weight: 700; }
 .pdf-main { margin-bottom: 6px; }
+/* permissions dialog */
+.perm-h { margin: 16px 0 8px; color: var(--primary); font-size: 15px; }
+.perm-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 8px; }
+.perm-item { display: flex; align-items: center; gap: 8px; padding: 9px 12px; border: 1px solid var(--border); border-radius: 10px; background: #fff; cursor: pointer; }
+.perm-item input { width: auto; }
+.perm-item span { flex: 1; }
+.perm-item .perm-src { color: var(--muted); font-size: 11px; white-space: nowrap; }
+.perm-item.custom { border-color: #e0a63a; background: #fff8e8; }
+.perm-item.custom .perm-src { color: #8a5a00; font-weight: 700; }

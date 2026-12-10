@@ -49,7 +49,22 @@ const PERMS = {
   users: ['admin'],
   delete: ['admin'],
 };
-const can = (p) => !!state.profile && state.profile.active && PERMS[p].includes(state.profile.role);
+// Default permission of a role (same rules as public.role_perm_default in the database)
+function permDefault(role, key) {
+  if (role === 'admin') return true;
+  if (key.startsWith('view_')) return true;
+  if (key === 'see_all_pr') return role !== 'requester';
+  return (PERMS[key] ?? []).includes(role);
+}
+// Effective permission: the admin's per-account override, otherwise the role default
+const can = (p) => {
+  const pr = state.profile;
+  if (!pr || !pr.active) return false;
+  if (pr.role === 'admin') return true;
+  const o = pr.perms?.[p];
+  return typeof o === 'boolean' ? o : permDefault(pr.role, p);
+};
+const canView = (page) => page === 'dashboard' || (page === 'users' ? can('users') : can(`view_${page}`));
 
 function toast(msg, isError = false) {
   const el = document.createElement('div');
@@ -593,7 +608,7 @@ function renderLayout() {
           <div class="brand-sub">${esc(SYSTEM_NAME[state.lang])}</div></div>
         ${SADU}
         <nav class="nav">
-          ${NAV.filter((n) => !n.perm || can(n.perm)).map((n) => n.sec
+          ${NAV.filter((n) => n.sec || canView(n.k)).filter((n, i, a) => !n.sec || (a[i + 1] && !a[i + 1].sec)).map((n) => n.sec
             ? `<div class="nav-section">${esc(t(n.sec))}</div>`
             : `<a href="#/${n.k}" data-nav="${n.k}"><span class="ico">${n.ico}</span>${esc(t(n.k))}</a>`).join('')}
         </nav>
@@ -643,7 +658,7 @@ async function route() {
   closeNotifPanel();
   $('#modal-root [data-close]')?.click(); // close any open dialog when the page changes (phone back button)
   const [name = 'dashboard', id] = location.hash.replace(/^#\/?/, '').split('/');
-  const page = ROUTES[name] ? name : 'dashboard';
+  const page = ROUTES[name] && canView(name) ? name : 'dashboard';
   $$('[data-nav]').forEach((a) => a.classList.toggle('active', a.dataset.nav === page));
   const el = $('#content');
   if (!el) return;
@@ -2043,11 +2058,7 @@ const prBadge = (s) => `<span class="badge ${{ submitted: 'warn', priced: 'info'
 const prTotal = (lines) => lines.reduce((s2, l) => s2 + Number(l.quantity) * Number(l.unit_price || 0), 0);
 // Statuses waiting for the current user's action
 function myInbox() {
-  const r = state.profile?.role;
-  if (r === 'admin') return PR_OPEN;
-  if (r === 'purchasing') return ['submitted', 'returned', 'gm_approved'];
-  if (r === 'general_manager') return ['priced'];
-  return [];
+  return [...(can('price') ? ['submitted', 'returned'] : []), ...(can('gm') ? ['priced'] : []), ...(can('price') ? ['gm_approved'] : [])];
 }
 const PR_SELECT = '*, warehouses(code,name_ar,name_en,kind), suppliers(name), requester:profiles!purchase_requests_requested_by_fkey(full_name)';
 
@@ -3150,23 +3161,79 @@ async function pageReports(el, tab = 'valuation') {
 // =====================================================================
 //  Users (admin)
 // =====================================================================
+// ---- Per-account permissions (ضبط الصلاحيات) ----
+const PERM_GROUPS = [
+  { title: 'perm_pages', keys: ['view_stock', 'view_movements', 'view_buildings', 'view_items', 'view_categories', 'view_warehouses', 'view_requests', 'view_orders', 'view_suppliers', 'view_reports'] },
+  { title: 'perm_purchasing', keys: ['pr', 'see_all_pr', 'price', 'gm', 'po', 'approve'] },
+  { title: 'perm_inventory', keys: ['receive', 'move', 'warehouses', 'buildings', 'items', 'categories', 'suppliers'] },
+  { title: 'perm_other', keys: ['delete'] },
+];
+const permLabel = (k) => (k.startsWith('view_') ? t(k.slice(5)) : t(`perm_${k}`));
+function permissionsDialog(u, role) {
+  const isAdm = role === 'admin';
+  const ov = { ...(u.perms || {}) };
+  const eff = (k) => (typeof ov[k] === 'boolean' ? ov[k] : permDefault(role, k));
+  return openModal({
+    title: `🔐 ${t('permissions')} — ${u.full_name || u.email}`, wide: true,
+    submitLabel: t('save'),
+    body: `<div class="notice">${esc(isAdm ? t('perm_admin_all') : t('perm_help').replace('{role}', t(`role_${role}`)))}</div>
+      ${PERM_GROUPS.map((g) => `<h4 class="perm-h">${esc(t(g.title))}</h4><div class="perm-grid">
+        ${g.keys.map((k) => `<label class="perm-item ${typeof ov[k] === 'boolean' && !isAdm ? 'custom' : ''}" data-k="${k}">
+          <input type="checkbox" name="${k}" ${eff(k) || isAdm ? 'checked' : ''} ${isAdm ? 'disabled' : ''}>
+          <span>${esc(permLabel(k))}</span>
+          <small class="perm-src">${esc(isAdm ? '' : t(typeof ov[k] === 'boolean' ? 'perm_custom' : 'perm_default'))}</small></label>`).join('')}
+      </div>`).join('')}
+      ${isAdm ? '' : `<button type="button" class="btn sm" id="perm-reset" style="margin-top:12px">↺ ${esc(t('perm_reset'))}</button>`}`,
+    onOpen: (form) => {
+      const mark = (lab) => {
+        const k = lab.dataset.k;
+        const custom = form.elements[k].checked !== permDefault(role, k);
+        lab.classList.toggle('custom', custom);
+        $('.perm-src', lab).textContent = t(custom ? 'perm_custom' : 'perm_default');
+      };
+      $$('.perm-item', form).forEach((lab) => { $('input', lab).onchange = () => mark(lab); });
+      $('#perm-reset', form)?.addEventListener('click', () => {
+        $$('.perm-item', form).forEach((lab) => { form.elements[lab.dataset.k].checked = permDefault(role, lab.dataset.k); mark(lab); });
+      });
+    },
+    onSubmit: async (form) => {
+      if (isAdm) return true;
+      // store only what differs from the role's defaults
+      const perms = {};
+      PERM_GROUPS.flatMap((g) => g.keys).forEach((k) => {
+        const v = form.elements[k].checked;
+        if (v !== permDefault(role, k)) perms[k] = v;
+      });
+      await q(sb.from('profiles').update({ perms }).eq('id', u.id));
+      toast(t('saved'));
+      return true;
+    },
+  });
+}
+
 async function pageUsers(el) {
   if (!can('users')) { location.hash = '#/dashboard'; return; }
   const rows = await q(sb.from('profiles').select('*').order('created_at'));
   el.innerHTML = `
     <div class="page-head"><h1>${esc(t('users'))}</h1></div>
     <div class="card"><div class="table-wrap"><table><thead><tr>
-      <th>${esc(t('full_name'))}</th><th>${esc(t('email'))}</th><th>${esc(t('whatsapp'))}</th><th>${esc(t('role'))}</th><th>${esc(t('active'))}</th><th>${esc(t('signature'))}</th><th>${esc(t('date'))}</th><th></th>
+      <th>${esc(t('full_name'))}</th><th>${esc(t('email'))}</th><th>${esc(t('whatsapp'))}</th><th>${esc(t('role'))}</th><th>${esc(t('active'))}</th><th>${esc(t('permissions'))}</th><th>${esc(t('signature'))}</th><th>${esc(t('date'))}</th><th></th>
     </tr></thead><tbody>
       ${rows.map((u) => `<tr data-id="${u.id}">
         <td><input name="full_name" value="${esc(u.full_name)}"></td><td>${esc(u.email)}</td>
         <td><input name="whatsapp" type="tel" dir="ltr" placeholder="9xxxxxxx" value="${esc(u.whatsapp ?? '')}" style="min-width:130px"></td>
         <td><select name="role">${ROLES.map((r) => `<option value="${r}" ${u.role === r ? 'selected' : ''}>${esc(t(`role_${r}`))}</option>`).join('')}</select></td>
         <td><input type="checkbox" name="active" ${u.active ? 'checked' : ''} style="width:auto"></td>
+        <td><button type="button" class="btn sm" data-perms="${u.id}">🔐 ${esc(t('permissions'))}${Object.keys(u.perms || {}).length && u.role !== 'admin' ? ` <span class="badge info">${Object.keys(u.perms).length}</span>` : ''}</button></td>
         <td><button type="button" class="sig-thumb" data-sig="${u.id}" title="${esc(t('e_signature'))}">${u.signature ? `<img src="${esc(u.signature)}" alt="">` : `<span>✍️ ${esc(t('add_signature'))}</span>`}</button></td>
         <td>${esc(dt(u.created_at))}</td>
         <td><button class="btn sm primary" data-save>${esc(t('save'))}</button></td></tr>`).join('')}
     </tbody></table></div></div>`;
+  $$('[data-perms]', el).forEach((b) => { b.onclick = async () => {
+    const u = rows.find((x) => x.id === b.dataset.perms);
+    const tr = b.closest('tr');
+    if (await permissionsDialog(u, $('[name=role]', tr).value)) route();
+  }; });
   $$('[data-sig]', el).forEach((b) => { b.onclick = async () => {
     const u = rows.find((x) => x.id === b.dataset.sig);
     if (await signatureDialog(u)) route();
