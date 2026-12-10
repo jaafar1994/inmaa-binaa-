@@ -14,7 +14,7 @@ const state = {
   lang: localStorage.getItem('lang') || 'ar',
   session: null,
   profile: null,
-  refs: { warehouses: [], categories: [], items: [], suppliers: [], buildings: [], priceStats: {} },
+  refs: { warehouses: [], categories: [], items: [], suppliers: [], buildings: [], priceStats: {}, bunits: [] },
 };
 
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -62,7 +62,7 @@ function toast(msg, isError = false) {
 function errMsg(e) {
   const m = e?.message || String(e);
   for (const code of ['INSUFFICIENT_STOCK', 'NOT_ALLOWED', 'OVER_RECEIPT', 'SAME_WAREHOUSE', 'LAST_ADMIN',
-    'PR_NOT_APPROVED', 'INVALID_STATUS', 'PO_NOT_RECEIVABLE', 'NEED_SUPPLIER', 'NEED_PRICES', 'NEED_LINES', 'NEED_COMMENT', 'OLD_XLS', 'NOT_XLSX', 'NO_HEADER']) {
+    'PR_NOT_APPROVED', 'INVALID_STATUS', 'PO_NOT_RECEIVABLE', 'NEED_SUPPLIER', 'NEED_PRICES', 'NEED_LINES', 'NEED_COMMENT', 'UNIT_MISMATCH', 'OLD_XLS', 'NOT_XLSX', 'NO_HEADER']) {
     if (m.includes(code)) return t(`err_${code}`);
   }
   if (e?.code === '23505') return t('err_duplicate');
@@ -222,16 +222,42 @@ function readFields(form, fields) {
 //  Reference data (cached lookups)
 // =====================================================================
 async function loadRefs() {
-  const [warehouses, categories, items, suppliers, buildings, priceRows] = await Promise.all([
+  const [warehouses, categories, items, suppliers, buildings, priceRows, bunits] = await Promise.all([
     q(sb.from('warehouses').select('*').order('code')),
     q(sb.from('categories').select('*').order('name_ar')),
     q(sb.from('items').select('*').order('sku')),
     q(sb.from('suppliers').select('*').order('name')),
     q(sb.from('buildings').select('*').order('code')),
     q(sb.from('v_item_price_stats').select('*')),
+    q(sb.from('building_units').select('*').order('id')),
   ]);
   const priceStats = Object.fromEntries(priceRows.map((r) => [r.item_id, r]));
-  Object.assign(state.refs, { warehouses, categories, items, suppliers, buildings, priceStats });
+  Object.assign(state.refs, { warehouses, categories, items, suppliers, buildings, priceStats, bunits });
+}
+// Units (وحدات) of the plot that owns a warehouse
+const unitsOfWh = (whId) => {
+  const b = state.refs.buildings.find((x) => String(x.warehouse_id) === String(whId));
+  return b ? state.refs.bunits.filter((u) => u.building_id === b.id) : [];
+};
+const unitLabel = (u) => (u ? `${u.unit_no} — ${t(`ut_${u.unit_type}`)}${u.floor ? ` · ${u.floor}` : ''}` : '');
+const unitById = (id) => state.refs.bunits?.find((u) => u.id === Number(id));
+// A <select name="unit_id"> that follows the chosen warehouse; hidden when the warehouse is not a plot with units
+function unitFieldHtml() {
+  return `<label class="field" data-unit-field hidden><span>${esc(t('bunit'))}</span><select name="unit_id"></select></label>`;
+}
+function bindUnitField(form, whName, selected = null) {
+  const box = $('[data-unit-field]', form);
+  const sel = $('select[name=unit_id]', box);
+  const draw = () => {
+    const us = unitsOfWh(form.elements[whName].value);
+    const keep = sel.value || (selected != null ? String(selected) : '');
+    sel.innerHTML = `<option value="">— ${esc(t('no_bunit'))} —</option>${us.map((u) => `<option value="${u.id}" ${String(u.id) === keep ? 'selected' : ''}>${esc(unitLabel(u))}</option>`).join('')}`;
+    box.hidden = !us.length;
+    selected = null;
+  };
+  form.elements[whName].addEventListener('change', () => { sel.value = ''; draw(); });
+  draw();
+  return () => (sel.value ? Number(sel.value) : null);
 }
 const activeW = () => state.refs.warehouses.filter((w) => w.active);
 const activeI = () => state.refs.items.filter((i) => i.active);
@@ -589,7 +615,7 @@ async function unitForm(b, u = null) {
       return true;
     },
   });
-  if (done) toast(t('saved'));
+  if (done) { await loadRefs(); toast(t('saved')); }
   return done;
 }
 
@@ -722,7 +748,8 @@ async function pageBuildingDetail(el, id) {
       <th class="ln">#</th><th>${esc(t('unit_no'))}</th><th>${esc(t('unit_type'))}</th><th>${esc(t('floor'))}</th><th>${esc(t('notes'))}</th><th></th></tr></thead><tbody>
       ${units.map((u, i) => `<tr><td class="ln">${i + 1}</td><td><strong>${esc(u.unit_no)}</strong></td><td>${esc(t(`ut_${u.unit_type}`))}</td>
         <td>${esc(u.floor || '')}</td><td>${esc(u.notes || '')}</td>
-        <td class="actions no-print">${can('buildings') ? `<button class="btn sm" data-uedit="${u.id}">${esc(t('edit'))}</button>
+        <td class="actions no-print"><button class="btn sm primary" data-urep="${u.id}">▤ ${esc(t('unit_report'))}</button>
+          ${can('buildings') ? `<button class="btn sm" data-uedit="${u.id}">${esc(t('edit'))}</button>
           <button class="btn sm danger" data-udel="${u.id}">${esc(t('delete'))}</button>` : ''}</td></tr>`).join('')
         || `<tr><td colspan="99" class="empty">${esc(t('bunits_empty'))}</td></tr>`}
     </tbody></table></div></div>`;
@@ -735,6 +762,10 @@ async function pageBuildingDetail(el, id) {
     await pageBuildingDetail(el, id);
     if (tab) $(`[data-tab="${tab}"]`, el)?.click();
   };
+  $$('[data-urep]', el).forEach((btn) => { btn.onclick = () => {
+    state.repPreset = { b: b.id, u: Number(btn.dataset.urep) };
+    location.hash = '#/reports/units';
+  }; });
   $$('[data-uedit]', el).forEach((btn) => { btn.onclick = async () => {
     const u = units.find((x) => x.id === Number(btn.dataset.uedit));
     if (await unitForm(b, u)) refresh('units');
@@ -1431,6 +1462,7 @@ function movementForm(kind, preset = {}) {
       ${isTransfer ? `<label class="field req"><span>${esc(t('to_wh'))}</span><select name="to" required>${whOptions({ empty: '—', selected: preset.to })}</select></label>` : ''}
       <label class="field req"><span>${esc(t('quantity'))}</span><input name="qty" type="number" step="any" ${kind === 'adjustment' ? '' : 'min="0"'} required></label>
       ${kind === 'receipt' ? `<label class="field"><span>${esc(t('unit_cost'))}</span><input name="cost" type="number" step="0.001" min="0"></label>` : ''}
+      ${kind === 'issue' ? unitFieldHtml() : ''}
     </div>
     ${kind === 'adjustment' ? `<div class="hint">${esc(t('adj_hint'))}</div>` : ''}
     <div class="hint" id="avail"></div>
@@ -1438,6 +1470,7 @@ function movementForm(kind, preset = {}) {
   return openModal({
     title: preset.title || t(titles[kind]), body,
     onOpen: (form) => {
+      if (kind === 'issue') bindUnitField(form, 'wh', preset.unit);
       const upd = async () => {
         const a = await availableQty(form.item.value, form.wh.value).catch(() => null);
         $('#avail', form).textContent = a == null ? '' : `${t('available')}: ${num(a, 3)}`;
@@ -1464,6 +1497,7 @@ function movementForm(kind, preset = {}) {
         await q(sb.from('stock_movements').insert({
           movement_type: kind, item_id: item, warehouse_id: wh, quantity: signed, unit_cost,
           ref_type: 'manual', note, created_by: state.session.user.id,
+          ...(kind === 'issue' && form.unit_id?.value ? { unit_id: Number(form.unit_id.value) } : {}),
         }));
       }
       return true;
@@ -1580,7 +1614,7 @@ async function pageRequests(el, id) {
     const list = rows.filter((r) => tab === 'all' || (tab === 'open' ? PR_OPEN.includes(r.status) : inbox.includes(r.status)));
     $('#tbody', el).innerHTML = list.length ? list.map((r) => `<tr style="cursor:pointer" data-id="${r.id}" class="${inbox.includes(r.status) ? 'row-attn' : ''}">
       <td><strong>${esc(r.number)}</strong></td><td>${esc(dt(r.created_at))}</td><td>${esc(r.requester?.full_name)}</td>
-      <td>${esc(r.warehouses ? whLabel(r.warehouses) : '')}</td><td>${esc(r.suppliers?.name ?? '—')}</td>
+      <td>${esc(r.warehouses ? whLabel(r.warehouses) : '')}${r.unit_id ? `<br><small class="muted">${esc(t('bunit'))}: ${esc(unitLabel(unitById(r.unit_id)))}</small>` : ''}</td><td>${esc(r.suppliers?.name ?? '—')}</td>
       <td class="num">${r.purchase_request_lines.length}</td>
       <td class="num">${prTotal(r.purchase_request_lines) ? num(prTotal(r.purchase_request_lines)) : '—'}</td>
       <td>${prBadge(r.status)}</td></tr>`).join('') : `<tr><td colspan="99" class="empty">${esc(t('no_data'))}</td></tr>`;
@@ -1595,16 +1629,17 @@ async function pageRequests(el, id) {
       title: t('new_request'), wide: true,
       body: `<div class="form-grid">
           <label class="field req"><span>${esc(t('deliver_to'))}</span><select name="warehouse_id" required>${whOptions({ empty: '—' })}</select></label>
+          ${unitFieldHtml()}
           <label class="field"><span>${esc(t('needed_by'))}</span><input type="date" name="needed_by"></label>
           <label class="field full"><span>${esc(t('notes'))}</span><input name="notes"></label></div>
         <h3>${esc(t('lines'))}</h3>${linesEditorHtml(false)}`,
       submitLabel: t('submit_request'),
-      onOpen: (form) => { getLines = initLinesEditor(form, false); },
+      onOpen: (form) => { getLines = initLinesEditor(form, false); bindUnitField(form, 'warehouse_id'); },
       onSubmit: async (form) => {
         const lines = getLines();
         if (!lines.length) { toast(t('err_NEED_LINES'), true); return false; }
         const pr = await q(sb.from('purchase_requests').insert({
-          warehouse_id: Number(form.warehouse_id.value), needed_by: form.needed_by.value || null,
+          warehouse_id: Number(form.warehouse_id.value), unit_id: form.unit_id.value ? Number(form.unit_id.value) : null, needed_by: form.needed_by.value || null,
           notes: form.notes.value.trim() || null, requested_by: state.session.user.id,
         }).select().single());
         try {
@@ -1665,6 +1700,7 @@ async function pageRequestDetail(el, id) {
       <div><small>${esc(t('requested_by'))}</small>${esc(r.requester?.full_name)}</div>
       <div><small>${esc(t('date'))}</small>${esc(dt(r.created_at))}</div>
       <div><small>${esc(t('deliver_to'))}</small>${esc(r.warehouses ? whLabel(r.warehouses) : '—')}</div>
+      ${r.unit_id ? `<div><small>${esc(t('bunit'))}</small>${esc(unitLabel(unitById(r.unit_id)))}</div>` : ''}
       <div><small>${esc(t('needed_by'))}</small>${esc(dt(r.needed_by) || '—')}</div>
       <div><small>${esc(t('supplier'))}</small>${esc(r.suppliers?.name ?? '—')}</div>
       ${r.notes ? `<div><small>${esc(t('notes'))}</small>${esc(r.notes)}</div>` : ''}
@@ -1798,7 +1834,7 @@ async function pageOrders(el, id) {
     list = rows.filter((r) => (!st || r.status === st) && (!term || `${r.number} ${r.suppliers?.name}`.toLowerCase().includes(term)));
     $('#tbody', el).innerHTML = list.length ? list.map((r) => `<tr style="cursor:pointer" data-id="${r.id}">
       <td><strong>${esc(r.number)}</strong></td><td>${esc(dt(r.order_date))}</td><td>${esc(r.suppliers?.name)}</td>
-      <td>${esc(nm(r.warehouses))}</td><td>${esc(dt(r.expected_date))}</td><td class="num">${num(poTotal(r.purchase_order_lines))}</td>
+      <td>${esc(nm(r.warehouses))}${r.unit_id ? `<br><small class="muted">${esc(t('bunit'))}: ${esc(unitLabel(unitById(r.unit_id)))}</small>` : ''}</td><td>${esc(dt(r.expected_date))}</td><td class="num">${num(poTotal(r.purchase_order_lines))}</td>
       <td>${badge(r.status)}</td></tr>`).join('') : `<tr><td colspan="99" class="empty">${esc(t('no_data'))}</td></tr>`;
   };
   draw();
@@ -1820,16 +1856,18 @@ function orderForm(po = null, preset = {}) {
     body: `<div class="form-grid">
         <label class="field req"><span>${esc(t('supplier'))}</span><select name="supplier_id" required>${options(activeS(), { label: (s) => s.name, selected: po?.supplier_id, empty: '—' })}</select></label>
         <label class="field req"><span>${esc(t('warehouse'))}</span><select name="warehouse_id" required>${whOptions({ selected: po?.warehouse_id ?? preset.warehouse_id, empty: '—' })}</select></label>
+        ${unitFieldHtml()}
         <label class="field req"><span>${esc(t('order_date'))}</span><input type="date" name="order_date" value="${esc(po?.order_date ?? today())}" required></label>
         <label class="field"><span>${esc(t('expected_date'))}</span><input type="date" name="expected_date" value="${esc(po?.expected_date ?? '')}"></label>
         <label class="field full"><span>${esc(t('notes'))}</span><input name="notes" value="${esc(po?.notes ?? '')}"></label></div>
       <h3>${esc(t('lines'))}</h3>${linesEditorHtml(true)}`,
-    onOpen: (form) => { getLines = initLinesEditor(form, true, po?.purchase_order_lines ?? []); },
+    onOpen: (form) => { getLines = initLinesEditor(form, true, po?.purchase_order_lines ?? []); bindUnitField(form, 'warehouse_id', po?.unit_id ?? preset.unit_id); },
     onSubmit: async (form) => {
       const lines = getLines();
       if (!lines.length) { toast(t('err_required'), true); return false; }
       const head = {
         supplier_id: Number(form.supplier_id.value), warehouse_id: Number(form.warehouse_id.value),
+        unit_id: form.unit_id.value ? Number(form.unit_id.value) : null,
         order_date: form.order_date.value, expected_date: form.expected_date.value || null, notes: form.notes.value.trim() || null,
       };
       if (po) {
@@ -1870,6 +1908,7 @@ async function pageOrderDetail(el, id) {
     <div class="card card-pad" style="margin-bottom:16px"><div class="meta">
       <div><small>${esc(t('supplier'))}</small><strong>${esc(po.suppliers?.name)}</strong><br>${esc(po.suppliers?.phone ?? '')} ${esc(po.suppliers?.email ?? '')}</div>
       <div><small>${esc(t('warehouse'))}</small>${esc(nm(po.warehouses))}</div>
+      ${po.unit_id ? `<div><small>${esc(t('bunit'))}</small>${esc(unitLabel(unitById(po.unit_id)))}</div>` : ''}
       <div><small>${esc(t('order_date'))}</small>${esc(dt(po.order_date))}</div>
       <div><small>${esc(t('expected_date'))}</small>${esc(dt(po.expected_date))}</div>
       ${po.purchase_requests ? `<div><small>${esc(t('request_doc'))}</small><a href="#/requests/${po.request_id}">${esc(po.purchase_requests.number)}</a></div>` : ''}
@@ -1939,9 +1978,9 @@ async function pageOrderDetail(el, id) {
 //  Reports
 // =====================================================================
 async function pageReports(el, tab = 'valuation') {
-  const tabs = ['valuation', 'low', 'consumption', 'movements', 'purchases'];
+  const tabs = ['valuation', 'low', 'consumption', 'units', 'movements', 'purchases'];
   if (!tabs.includes(tab)) tab = 'valuation';
-  const labels = { valuation: 'rep_valuation', low: 'rep_low', consumption: 'rep_consumption', movements: 'rep_movements', purchases: 'rep_purchases' };
+  const labels = { valuation: 'rep_valuation', low: 'rep_low', consumption: 'rep_consumption', units: 'rep_units', movements: 'rep_movements', purchases: 'rep_purchases' };
   el.innerHTML = `
     <div class="page-head"><h1>${esc(t('reports'))}</h1>
       <button class="btn" id="csv">${'⤓ ' + esc(t('export_excel'))}</button><button class="btn" onclick="window.print()">${esc(t('print'))}</button></div>
@@ -1975,8 +2014,12 @@ async function pageReports(el, tab = 'valuation') {
   }
 
   const first = new Date(); first.setDate(1);
+  const preset = tab === 'units' ? (state.repPreset || {}) : {};
+  state.repPreset = null;
   $('#rep-filters', el).innerHTML = `<div class="toolbar">
-    <label>${esc(t('date_from'))}</label><input type="date" id="from" value="${first.toISOString().slice(0, 10)}">
+    ${tab === 'units' ? `<select id="ubld">${options(state.refs.buildings, { label: (b) => `${b.code} — ${nm(b)}`, selected: preset.b, empty: `— ${t('choose_plot')} —` })}</select>
+      <select id="unit"></select>` : ''}
+    <label>${esc(t('date_from'))}</label><input type="date" id="from" value="${tab === 'units' ? '' : first.toISOString().slice(0, 10)}">
     <label>${esc(t('date_to'))}</label><input type="date" id="to" value="${today()}">
     ${tab === 'movements' ? `<select id="wh">${whOptions({ all: true, empty: `${t('warehouse')}: ${t('all')}` })}</select>` : ''}
     ${tab === 'consumption' ? `<select id="bld">${options(state.refs.buildings, { label: (b) => `${b.code} — ${nm(b)}`, empty: `${t('building')}: ${t('all')}` })}</select>` : ''}
@@ -1985,6 +2028,7 @@ async function pageReports(el, tab = 'valuation') {
     csvTitle = '';
     const from = $('#from', el).value;
     const to = $('#to', el).value;
+    if (tab === 'units') return runUnits(from, to);
     if (tab === 'movements') {
       let qry = sb.from('stock_movements').select('*, items(sku,name_ar,name_en,unit), warehouses(code), profiles(full_name)')
         .gte('created_at', from).lt('created_at', new Date(new Date(to).getTime() + 864e5).toISOString()).order('created_at');
@@ -2052,6 +2096,114 @@ async function pageReports(el, tab = 'valuation') {
         [t('total'), num(list.reduce((s, [, v]) => s + v.n, 0), 0), money(list.reduce((s, [, v]) => s + v.total, 0)), money(list.reduce((s, [, v]) => s + v.recv, 0))]);
     }
   };
+  // ---- Units report (تقرير الوحدات): per plot, then per unit ----
+  async function runUnits(from, to) {
+    const b = state.refs.buildings.find((x) => String(x.id) === $('#ubld', el).value);
+    if (!b) { csv = { headers: [], rows: [] }; $('#rep', el).innerHTML = `<div class="empty">${esc(t('choose_plot_hint'))}</div>`; return; }
+    const units = state.refs.bunits.filter((u) => u.building_id === b.id);
+    const uid = $('#unit', el).value ? Number($('#unit', el).value) : null;
+    const ids = uid ? [uid] : units.map((u) => u.id);
+    const end = to ? new Date(new Date(to).getTime() + 864e5).toISOString() : null;
+    const range = (qry, col, isDate = false) => {
+      if (from) qry = qry.gte(col, from);
+      if (to) qry = isDate ? qry.lte(col, to) : qry.lt(col, end);
+      return qry;
+    };
+    const [moves0, prs0, pos0] = ids.length ? await Promise.all([
+      q(range(sb.from('stock_movements').select('movement_type, unit_id, quantity, unit_cost, created_at, note, item_id, items(sku,name_ar,name_en,unit,unit_cost)')
+        .eq('movement_type', 'issue').in('unit_id', ids), 'created_at')),
+      q(range(sb.from('purchase_requests').select('id, number, status, created_at, unit_id, purchase_request_lines(quantity,unit_price)')
+        .in('unit_id', ids), 'created_at').order('created_at')),
+      q(range(sb.from('purchase_orders').select('id, number, status, order_date, unit_id, suppliers(name), purchase_order_lines(quantity,unit_price)')
+        .in('unit_id', ids), 'order_date', true).order('order_date')),
+    ]) : [[], [], []];
+    const mine = (r) => ids.includes(r.unit_id);
+    const moves = moves0.filter((m) => mine(m) && m.movement_type === 'issue');
+    const prs = prs0.filter(mine);
+    const pos = pos0.filter(mine);
+    const mval = (m) => -Number(m.quantity) * Number(m.unit_cost ?? m.items?.unit_cost ?? 0);
+    const livePo = pos.filter((o) => o.status !== 'cancelled');
+    const livePr = prs.filter((r) => !['cancelled', 'rejected'].includes(r.status));
+    const period = from || to ? ` · ${esc(from ? dt(from) : '…')} – ${esc(to ? dt(to) : '…')}` : '';
+
+    if (!uid) {
+      // summary: one line per unit
+      const rows = units.map((u) => {
+        const mv = moves.filter((m) => m.unit_id === u.id);
+        const pr = livePr.filter((r) => r.unit_id === u.id);
+        const po = livePo.filter((o) => o.unit_id === u.id);
+        return [u.unit_no, t(`ut_${u.unit_type}`), u.floor ?? '', N(mv.reduce((s2, m) => s2 + mval(m), 0)),
+          N(pr.length, 0), N(pr.reduce((s2, r) => s2 + prTotal(r.purchase_request_lines), 0)),
+          N(po.length, 0), N(po.reduce((s2, o) => s2 + poTotal(o.purchase_order_lines), 0))];
+      });
+      const sum = (i, d = 3) => num(rows.reduce((s2, r) => s2 + r[i].v, 0), d);
+      csvTitle = `${t('rep_units')} — ${b.code} ${nm(b)}`;
+      $('#rep', el).innerHTML = `<div class="rep-sub"><strong>${esc(b.code)} — ${esc(nm(b))}</strong> · ${esc(t('bunits'))}: ${units.length}${period}</div>`
+        + (units.length ? table([t('unit_no'), t('unit_type'), t('floor'), t('consumed_value'), t('pr_count'), t('pr_total'), t('po_count'), t('po_value')],
+          rows, [3, 4, 5, 6, 7], [t('total'), '', '', sum(3), sum(4, 0), sum(5), sum(6, 0), sum(7)])
+          : `<div class="empty">${esc(t('bunits_empty'))}</div>`);
+      $$('#rep tbody tr', el).forEach((tr, i) => {
+        tr.style.cursor = 'pointer';
+        tr.onclick = () => { $('#unit', el).value = units[i].id; run().catch((e) => toast(errMsg(e), true)); };
+      });
+      return;
+    }
+
+    // one unit: materials, requests, orders
+    const u = units.find((x) => x.id === uid);
+    const agg = {};
+    moves.forEach((m) => {
+      const a = agg[m.item_id] ??= { it: m.items, qty: 0, val: 0 };
+      a.qty += -Number(m.quantity); a.val += mval(m);
+    });
+    const mat = Object.values(agg).sort((x, y) => y.val - x.val);
+    const matTotal = mat.reduce((s2, a) => s2 + a.val, 0);
+    const H1 = [t('sku'), t('item'), t('unit'), t('qty_consumed'), t('consumed_value')];
+    const R1 = mat.map((a) => [a.it?.sku, nm(a.it), a.it?.unit, N(a.qty, 3), N(a.val)]);
+    const H2 = [t('number'), t('date'), t('status'), t('total')];
+    const R2 = prs.map((r) => [r.number, { v: xlDate(r.created_at), d: dt(r.created_at) }, t(`pst_${r.status}`), N(prTotal(r.purchase_request_lines))]);
+    const H3 = [t('number'), t('order_date'), t('supplier'), t('status'), t('total')];
+    const R3 = pos.map((o) => [o.number, o.order_date, o.suppliers?.name ?? '', t(`st_${o.status}`), N(poTotal(o.purchase_order_lines))]);
+    const kpi = (label, value) => `<div class="card kpi"><div class="label">${esc(label)}</div><div class="value">${esc(value)}</div></div>`;
+    const sec = (title, html) => `<h3 class="rep-h">${esc(title)}</h3>${html}`;
+    const t1 = table(H1, R1, [3, 4], [t('total'), '', '', '', money(matTotal)]);
+    const t2 = table(H2, R2, [3], [t('total'), '', '', money(livePr.reduce((s2, r) => s2 + prTotal(r.purchase_request_lines), 0))]);
+    const t3 = table(H3, R3, [4], [t('total'), '', '', '', money(livePo.reduce((s2, o) => s2 + poTotal(o.purchase_order_lines), 0))]);
+    $('#rep', el).innerHTML = `<div class="rep-sub"><strong>${esc(b.code)} — ${esc(nm(b))}</strong> · ${esc(t('bunit'))}: <strong>${esc(unitLabel(u))}</strong>${period}</div>
+      <div class="grid kpis rep-kpis">
+        ${kpi(t('consumed_value'), money(matTotal))}
+        ${kpi(t('pr_count'), num(livePr.length, 0))}
+        ${kpi(t('po_count'), num(livePo.length, 0))}
+        ${kpi(t('po_value'), money(livePo.reduce((s2, o) => s2 + poTotal(o.purchase_order_lines), 0)))}
+      </div>
+      ${sec(t('unit_consumed'), t1)}${sec(t('requests'), t2)}${sec(t('orders'), t3)}`;
+    // links to documents
+    const links = (sel, list, path) => $$(`${sel} tbody tr`, el).forEach((tr, i) => { tr.style.cursor = 'pointer'; tr.onclick = () => { location.hash = `#/${path}/${list[i].id}`; }; });
+    const h3s = $$('#rep h3.rep-h', el);
+    h3s.forEach((h, i) => { const w = h.nextElementSibling; if (w?.classList.contains('table-wrap')) w.dataset.sec = String(i); });
+    if (R2.length) links('#rep .table-wrap[data-sec="1"]', prs, 'requests');
+    if (R3.length) links('#rep .table-wrap[data-sec="2"]', pos, 'orders');
+    // Excel: the three sections in one sheet
+    const flat = (r) => r.map((c) => (typeof c === 'object' && c ? c.v : c));
+    const blank = [''];
+    csv = { headers: H1, rows: [
+      ...R1.map(flat), [t('total'), '', '', '', matTotal], blank,
+      [`— ${t('requests')} —`], H2, ...R2.map(flat), blank,
+      [`— ${t('orders')} —`], H3, ...R3.map(flat),
+    ] };
+    csvTitle = `${t('rep_units')} — ${b.code} ${nm(b)} — ${t('bunit')} ${u.unit_no}`;
+  }
+  const fillUnits = (sel = null) => {
+    const bid = Number($('#ubld', el).value);
+    const us = state.refs.bunits.filter((u) => u.building_id === bid);
+    $('#unit', el).innerHTML = `<option value="">${esc(t('all_units'))}</option>${us.map((u) => `<option value="${u.id}" ${u.id === sel ? 'selected' : ''}>${esc(unitLabel(u))}</option>`).join('')}`;
+    $('#unit', el).disabled = !bid;
+  };
+  if (tab === 'units') {
+    fillUnits(preset.u);
+    $('#ubld', el).onchange = () => { fillUnits(); run().catch((e) => toast(errMsg(e), true)); };
+    $('#unit', el).onchange = () => run().catch((e) => toast(errMsg(e), true));
+  }
   $('#run', el).onclick = () => run().catch((e) => toast(errMsg(e), true));
   $('#bld', el)?.addEventListener('change', () => run().catch((e) => toast(errMsg(e), true)));
   await run();
