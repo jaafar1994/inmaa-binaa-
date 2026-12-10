@@ -125,14 +125,25 @@ function invoiceFieldsHtml(rec = {}) {
     </div></div>`;
 }
 function bindInvoiceFields(root) {
-  const f = $('[name=invoice_file]', root);
-  if (f) f.onchange = () => {
-    const file = f.files[0];
-    if (file && !/^(application\/pdf|image\/)/.test(file.type)) { toast(t('err_file_type'), true); f.value = ''; }
-    else if (file && file.size > INV_MAX) { toast(t('err_file_big'), true); f.value = ''; }
-    $('.inv-chosen', root).textContent = f.files[0] ? `✓ ${f.files[0].name}` : '';
-  };
+  $$('.inv-file input[type=file]', root).forEach((f) => {
+    f.onchange = () => {
+      const file = f.files[0];
+      if (file && !/^(application\/pdf|image\/)/.test(file.type)) { toast(t('err_file_type'), true); f.value = ''; }
+      else if (file && file.size > INV_MAX) { toast(t('err_file_big'), true); f.value = ''; }
+      $('.inv-chosen', f.closest('.inv-file')).textContent = f.files[0] ? `✓ ${f.files[0].name}` : '';
+    };
+  });
   bindInvoiceLinks(root);
+}
+// upload one chosen file to the private bucket → { path, name } or null
+async function uploadDoc(input, prefix) {
+  const file = input?.files[0];
+  if (!file) return null;
+  const ext = (file.name.split('.').pop() || 'pdf').toLowerCase().replace(/[^a-z0-9]/g, '') || 'pdf';
+  const path = `${prefix}/${Date.now()}.${ext}`;
+  const { error } = await sb.storage.from('invoices').upload(path, file, { contentType: file.type, upsert: false });
+  if (error) throw error;
+  return { path, name: file.name };
 }
 function bindInvoiceLinks(root) {
   $$('[data-inv]', root).forEach((b) => { b.onclick = () => openInvoice(b.dataset.inv); });
@@ -171,11 +182,21 @@ function paymentFieldsHtml(rec = {}) {
     <label class="field"><span>${esc(t('pay_status'))}</span><select name="paid">
       <option value="0" ${rec.paid ? '' : 'selected'}>${esc(t('paid_no'))}</option>
       <option value="1" ${rec.paid ? 'selected' : ''}>${esc(t('paid_yes'))}</option></select></label>
+    <div class="field"><span>${esc(t('pay_proof'))}</span>
+      <div class="inv-file">
+        ${rec.proof_path ? `<button type="button" class="btn sm" data-inv="${esc(rec.proof_path)}">🧾 ${esc(rec.proof_name || t('view_proof'))}</button>` : ''}
+        <label class="btn sm inv-pick">⤒ ${esc(t(rec.proof_path ? 'replace_proof' : 'upload_proof'))}
+          <input type="file" name="proof_file" accept=".pdf,image/*" hidden></label>
+        <span class="inv-chosen muted"></span>
+      </div>
+      <small class="muted">${esc(t('invoice_hint'))}</small>
+    </div>
   </div>`;
 }
 function bindPaymentFields(root) {
   const m = $('[name=payment_method]', root);
   if (!m) return;
+  bindInvoiceFields($('.pay-grid', root) || root);
   const sync = () => { $('[data-cheque]', root).hidden = m.value !== 'cheque'; };
   m.addEventListener('change', sync);
   sync();
@@ -189,13 +210,16 @@ function checkPayment(form) {
 }
 async function savePayment(form, kind, id, rec = {}) {
   if (!form.payment_method) return;
+  const proof = await uploadDoc(form.proof_file, `proof/${kind}/${id}`);
+  if (proof) await q(sb.rpc('set_payment_proof', { p_kind: kind, p_id: id, p_path: proof.path, p_name: proof.name }));
   const v = { m: form.payment_method.value, c: form.cheque_no.value.trim(), p: form.paid.value === '1' };
   if (v.m === (rec.payment_method ?? '') && (v.m !== 'cheque' || v.c === (rec.cheque_no ?? '')) && v.p === !!rec.paid) return;
   await q(sb.rpc('set_payment', { p_kind: kind, p_id: id, p_method: v.m, p_cheque: v.c, p_paid: v.p }));
 }
 const paymentMeta = (rec) => `<div><small>${esc(t('payment'))}</small>
   ${rec.payment_method ? esc(t(`pm_${rec.payment_method}`)) : '—'}${rec.payment_method === 'cheque' && rec.cheque_no ? ` — ${esc(t('cheque_no'))}: <strong>${esc(rec.cheque_no)}</strong>` : ''}
-  ${paidBadge(rec)}${rec.paid && rec.paid_at ? ` <small class="muted">${esc(dt(rec.paid_at))}</small>` : ''}</div>`;
+  ${paidBadge(rec)}${rec.paid && rec.paid_at ? ` <small class="muted">${esc(dt(rec.paid_at))}</small>` : ''}
+  ${rec.proof_path ? `<button type="button" class="btn sm no-print" data-inv="${esc(rec.proof_path)}">🧾 ${esc(t('view_proof'))}</button>` : ''}</div>`;
 
 // ---- Searchable item list (بحث في الأصناف) ----
 // Wraps a <select>: the select stays in the form (value, change events, validation); the user types to filter.
@@ -2016,7 +2040,7 @@ async function pageRequestDetail(el, id) {
       <div><small>${esc(t('needed_by'))}</small>${esc(dt(r.needed_by) || '—')}</div>
       <div><small>${esc(t('supplier'))}</small>${esc(r.suppliers?.name ?? '—')}</div>
       ${invoiceMeta(r)}
-      ${r.payment_method || r.paid ? paymentMeta(r) : ''}
+      ${r.payment_method || r.paid || r.proof_path ? paymentMeta(r) : ''}
       ${r.notes ? `<div><small>${esc(t('notes'))}</small>${esc(r.notes)}</div>` : ''}
     </div></div>
 
