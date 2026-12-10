@@ -102,6 +102,90 @@ const options = (list, { value = 'id', label, selected, empty } = {}) =>
   (empty !== undefined ? `<option value="">${esc(empty)}</option>` : '') +
   list.map((r) => `<option value="${esc(r[value])}" ${String(r[value]) === String(selected ?? '') ? 'selected' : ''}>${esc(label(r))}</option>`).join('');
 const itemLabel = (i) => `${i.sku} — ${nm(i)}`;
+
+// ---- Searchable item list (بحث في الأصناف) ----
+// Wraps a <select>: the select stays in the form (value, change events, validation); the user types to filter.
+const normAr = (x) => String(x ?? '').toLowerCase().normalize('NFKD').replace(/[\u064B-\u065F\u0670\u0640]/g, '')
+  .replace(/[أإآٱ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي').replace(/ؤ/g, 'و').replace(/ئ/g, 'ي')
+  .replace(/[٠-٩]/g, (d) => '٠١٢٣٤٥٦٧٨٩'.indexOf(d)).replace(/\s+/g, ' ').trim();
+function searchableSelect(sel) {
+  if (!sel || sel.dataset.ss) return;
+  sel.dataset.ss = '1';
+  const wrap = document.createElement('div');
+  wrap.className = 'ss';
+  sel.before(wrap);
+  wrap.appendChild(sel);
+  sel.classList.add('ss-native');
+  sel.tabIndex = -1;
+  const inp = document.createElement('input');
+  inp.className = 'ss-input';
+  inp.autocomplete = 'off';
+  inp.placeholder = `🔍 ${t('search_item')}`;
+  inp.disabled = sel.disabled;
+  wrap.appendChild(inp);
+  const list = document.createElement('div');
+  list.className = 'ss-list';
+  list.hidden = true;
+  document.body.appendChild(list);
+  const label = () => (sel.value ? sel.selectedOptions[0]?.textContent ?? '' : '');
+  const hay = (o) => {
+    const it = itemById(o.value);
+    return normAr(`${o.textContent} ${it ? `${it.sku} ${it.name_ar ?? ''} ${it.name_en ?? ''}` : ''}`);
+  };
+  let shown = [];
+  let active = 0;
+  const place = () => {
+    const r = inp.getBoundingClientRect();
+    const below = window.innerHeight - r.bottom;
+    list.style.width = `${Math.max(r.width, 260)}px`;
+    list.style.left = `${Math.min(r.left, window.innerWidth - Math.max(r.width, 260) - 6)}px`;
+    if (below < 220 && r.top > below) { list.style.top = ''; list.style.bottom = `${window.innerHeight - r.top + 4}px`; list.style.maxHeight = `${Math.min(300, r.top - 10)}px`; }
+    else { list.style.bottom = ''; list.style.top = `${r.bottom + 4}px`; list.style.maxHeight = `${Math.min(300, below - 10)}px`; }
+  };
+  const draw = () => {
+    const words = normAr(inp.value === label() ? '' : inp.value).split(' ').filter(Boolean);
+    shown = [...sel.options].filter((o) => o.value && words.every((w) => hay(o).includes(w)));
+    active = Math.max(0, shown.findIndex((o) => o.value === sel.value));
+    list.innerHTML = shown.length
+      ? shown.slice(0, 80).map((o, i) => `<div class="ss-opt ${i === active ? 'on' : ''} ${o.value === sel.value ? 'sel' : ''}" data-v="${esc(o.value)}">${esc(o.textContent)}</div>`).join('')
+        + (shown.length > 80 ? `<div class="ss-more">+${shown.length - 80}</div>` : '')
+      : `<div class="ss-empty">${esc(t('no_results'))}</div>`;
+    place();
+    list.hidden = false;
+    list.querySelector('.on')?.scrollIntoView({ block: 'nearest' });
+  };
+  const close = () => { list.hidden = true; inp.value = label(); };
+  const choose = (v) => {
+    if (sel.value !== v) { sel.value = v; sel.dispatchEvent(new Event('change', { bubbles: true })); }
+    close();
+  };
+  const move = (d) => {
+    if (!shown.length) return;
+    active = (active + d + Math.min(shown.length, 80)) % Math.min(shown.length, 80);
+    $$('.ss-opt', list).forEach((x, i) => x.classList.toggle('on', i === active));
+    list.querySelector('.on')?.scrollIntoView({ block: 'nearest' });
+  };
+  inp.value = label();
+  inp.addEventListener('focus', () => { inp.select(); draw(); });
+  inp.addEventListener('input', draw);
+  inp.addEventListener('blur', () => setTimeout(close, 120));
+  inp.addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowDown') { e.preventDefault(); if (list.hidden) draw(); else move(1); }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); move(-1); }
+    else if (e.key === 'Enter') { e.preventDefault(); if (!list.hidden && shown[active]) choose(shown[active].value); }
+    else if (e.key === 'Escape') { if (!list.hidden) { e.stopPropagation(); close(); } }
+  });
+  list.addEventListener('mousedown', (e) => {
+    e.preventDefault();
+    const o = e.target.closest('.ss-opt');
+    if (o) choose(o.dataset.v);
+  });
+  sel.addEventListener('change', () => { if (list.hidden) inp.value = label(); });
+  window.addEventListener('scroll', () => { if (!list.hidden) place(); }, true);
+  // remove the floating list when the dialog/page holding the field goes away
+  const gone = new MutationObserver(() => { if (!document.body.contains(wrap)) { list.remove(); gone.disconnect(); } });
+  gone.observe(document.body, { childList: true, subtree: true });
+}
 // Units of measure (الوحدات) — stored in Arabic
 const UNITS = [['حبة', 'Piece'], ['كيس', 'Bag'], ['متر', 'Meter'], ['كرتون', 'Carton'], ['علبة', 'Box'],
   ['ربطة', 'Bundle'], ['لفة', 'Roll'], ['برميل', 'Barrel'], ['درام', 'Drum'], ['طبلية', 'Pallet'], ['درب', 'Darb']];
@@ -707,6 +791,7 @@ function warrantyForm(u, w = null) {
         <label class="field"><span>${esc(t('supplier'))}</span><select name="supplier_id">${options(state.refs.suppliers, { label: (x) => x.name, selected: w?.supplier_id, empty: '—' })}</select></label>
         <label class="field"><span>${esc(t('notes'))}</span><input name="notes" value="${esc(w?.notes ?? '')}"></label>
       </div>`,
+    onOpen: (form) => searchableSelect(form.item_id),
     onSubmit: async (form) => {
       if (form.end_date.value < form.start_date.value) { toast(t('w_bad_dates'), true); return false; }
       const data = {
@@ -1581,6 +1666,7 @@ function movementForm(kind, preset = {}) {
     title: preset.title || t(titles[kind]), body,
     onOpen: (form) => {
       if (kind === 'issue') bindUnitField(form, 'wh', preset.unit);
+      searchableSelect(form.item);
       const upd = async () => {
         const a = await availableQty(form.item.value, form.wh.value).catch(() => null);
         $('#avail', form).textContent = a == null ? '' : `${t('available')}: ${num(a, 3)}`;
@@ -1667,6 +1753,7 @@ function initLinesEditor(form, withPrice, initial = [], { keepIds = false } = {}
       $('[name=lqty]', tr).insertAdjacentHTML('afterend', `<small class="muted recv-note">${esc(t('received'))}: ${num(recv, 3)}</small>`);
     }
     $('[data-rm]', tr).onclick = () => { tr.remove(); recalc(); };
+    searchableSelect($('[name=litem]', tr));
     // when the item changes, the unit list jumps to that item's unit (still changeable)
     const showUnit = () => {
       const it = state.refs.items.find((i) => String(i.id) === $('[name=litem]', tr).value);
