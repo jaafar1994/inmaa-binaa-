@@ -221,6 +221,39 @@ const paymentMeta = (rec) => `<div><small>${esc(t('payment'))}</small>
   ${paidBadge(rec)}${rec.paid && rec.paid_at ? ` <small class="muted">${esc(dt(rec.paid_at))}</small>` : ''}
   ${rec.proof_path ? `<button type="button" class="btn sm no-print" data-inv="${esc(rec.proof_path)}">🧾 ${esc(t('view_proof'))}</button>` : ''}</div>`;
 
+// ---- WhatsApp (روابط wa.me): opens WhatsApp with a ready message ----
+const waNumber = (v) => {
+  let d = String(v ?? '').replace(/[٠-٩]/g, (x) => '٠١٢٣٤٥٦٧٨٩'.indexOf(x)).replace(/\D/g, '');
+  if (d.startsWith('00')) d = d.slice(2);
+  if (d.length === 8) d = `965${d}`;          // Kuwaiti local number
+  return d.length >= 10 ? d : '';
+};
+const waLink = (num, text) => `https://wa.me/${waNumber(num)}?text=${encodeURIComponent(text)}`;
+const appLink = (hash) => `${location.origin}${location.pathname}${hash}`;
+// recipients: suggested roles / user ids first, everyone else with a number after; extra = [{ name, sub, phone }]
+async function whatsappDialog({ title, message, roles = [], userIds = [], extra = [] }) {
+  const people = await q(sb.from('profiles').select('id, full_name, role, whatsapp, active').order('full_name'));
+  const act = people.filter((p) => p.active && p.id !== state.session.user.id);
+  const isSug = (p) => roles.includes(p.role) || userIds.includes(p.id);
+  const sug = act.filter(isSug);
+  const rest = act.filter((p) => !isSug(p) && waNumber(p.whatsapp));
+  const row = (name, sub, phone) => `<div class="wa-row"><div><strong>${esc(name || '—')}</strong> <small class="muted">${esc(sub)}</small></div>
+    ${waNumber(phone) ? `<button type="button" class="btn sm wa-btn" data-wa="${esc(waNumber(phone))}">📲 ${esc(phone)}</button>`
+    : `<small class="muted">${esc(t('wa_no_number'))}</small>`}</div>`;
+  return openModal({
+    title: `📲 ${title}`,
+    body: `<label class="field"><span>${esc(t('wa_message'))}</span><textarea name="msg" rows="6">${esc(message)}</textarea></label>
+      ${sug.length || extra.length ? `<h4 class="wa-h">${esc(t('wa_suggested'))}</h4>
+        ${extra.map((x) => row(x.name, x.sub, x.phone)).join('')}${sug.map((p) => row(p.full_name, t(`role_${p.role}`), p.whatsapp)).join('')}` : ''}
+      ${rest.length ? `<h4 class="wa-h">${esc(t('wa_others'))}</h4>${rest.map((p) => row(p.full_name, t(`role_${p.role}`), p.whatsapp)).join('')}` : ''}
+      ${!sug.length && !rest.length && !extra.length ? `<div class="empty">${esc(t('wa_nobody'))}</div>` : ''}
+      ${isAdmin() ? `<p class="hint">${esc(t('wa_hint_admin'))}</p>` : ''}`,
+    onOpen: (form) => {
+      $$('[data-wa]', form).forEach((b) => { b.onclick = () => window.open(waLink(b.dataset.wa, form.msg.value), '_blank'); });
+    },
+  });
+}
+
 // ---- Searchable item list (بحث في الأصناف) ----
 // Wraps a <select>: the select stays in the form (value, change events, validation); the user types to filter.
 const normAr = (x) => String(x ?? '').toLowerCase().normalize('NFKD').replace(/[\u064B-\u065F\u0670\u0640]/g, '')
@@ -2119,6 +2152,7 @@ async function pageRequestDetail(el, id) {
       <div class="btn-row">
         ${po ? `<a class="btn primary" href="#/orders/${po.id}">${esc(t('view_po'))} ${esc(po.number)}</a>` : ''}
         ${s === 'submitted' && (mine || can('delete')) ? `<button class="btn danger" data-act="cancel">${esc(t('cancel_request'))}</button>` : ''}
+        <button class="btn wa-main" data-act="wa">📲 ${esc(t('whatsapp'))}</button>
         ${isAdmin() ? `<button class="btn" data-act="admin-edit">✎ ${esc(t('admin_edit'))}</button>
           <button class="btn danger" data-act="admin-del">✕ ${esc(t('admin_delete'))}</button>` : ''}
         <button class="btn" onclick="window.print()">${esc(t('print'))}</button>
@@ -2232,6 +2266,16 @@ async function pageRequestDetail(el, id) {
   });
   $('[data-act=admin-edit]', el)?.addEventListener('click', async () => {
     if (await adminPrForm(r)) { toast(t('saved')); refresh(); }
+  });
+  $('[data-act=wa]', el)?.addEventListener('click', () => {
+    // who acts next on this request
+    const next = { submitted: ['purchasing'], returned: ['purchasing'], priced: ['general_manager'], gm_approved: ['purchasing'], ordered: ['storekeeper'] }[s] ?? [];
+    const total = prTotal(lines);
+    const msg = [t('wa_greeting'), `${t(`wa_pr_${s}`)}`, `${t('request_doc')}: ${r.number}`,
+      r.request_type ? `${t('req_type')}: ${t(`rt_${r.request_type}`)}` : '',
+      r.warehouses ? `${t('deliver_to')}: ${whLabel(r.warehouses)}${r.unit_id ? ` — ${t('bunit')} ${unitById(r.unit_id)?.unit_no ?? ''}` : ''}` : '',
+      total ? `${t('total')}: ${money(total)}` : '', `${t('wa_link')}: ${appLink(`#/requests/${r.id}`)}`].filter(Boolean).join('\n');
+    whatsappDialog({ title: r.number, message: msg, roles: next, userIds: ['ordered', 'rejected', 'returned', 'cancelled'].includes(s) ? [r.requested_by] : [] });
   });
   $('[data-act=admin-del]', el)?.addEventListener('click', async () => {
     if (po) { toast(t('err_PR_HAS_PO'), true); return; }
@@ -2434,6 +2478,7 @@ async function pageOrderDetail(el, id) {
         ${receivable ? `<button class="btn primary" data-act="receive_all">${esc(t('receive'))}</button>` : ''}
         ${['draft', 'approved', 'sent'].includes(s) && can('po') ? `<button class="btn danger" data-act="cancelled">${esc(t('cancel_order'))}</button>` : ''}
         ${s === 'draft' && can('po') ? `<button class="btn danger" data-act="delete">${esc(t('delete'))}</button>` : ''}
+        <button class="btn wa-main" data-act="wa">📲 ${esc(t('whatsapp'))}</button>
         ${can('po') && s !== 'cancelled' ? `<button class="btn" data-act="payment">💳 ${esc(t('payment'))}</button>` : ''}
         ${s !== 'draft' && isAdmin() ? `<button class="btn" data-act="admin-edit">✎ ${esc(t('admin_edit'))}</button>
           <button class="btn danger" data-act="admin-del">✕ ${esc(t('admin_delete'))}</button>` : ''}
@@ -2493,6 +2538,20 @@ async function pageOrderDetail(el, id) {
         return;
       }
       if (act === 'edit' || act === 'admin-edit') { if (await orderForm(po)) { toast(t('saved')); await loadRefs(); refresh(); } return; }
+      if (act === 'wa') {
+        const ls = po.purchase_order_lines;
+        const head = [t('wa_greeting'), `${t('po_doc')}: ${po.number} — ${t(`st_${s}`)}`, `${t('supplier')}: ${po.suppliers?.name ?? ''}`,
+          `${t('warehouse')}: ${nm(po.warehouses)}${po.unit_id ? ` — ${t('bunit')} ${unitById(po.unit_id)?.unit_no ?? ''}` : ''}`,
+          ...ls.slice(0, 15).map((l, i) => `${i + 1}) ${nm(l.items)} — ${num(l.quantity, 3)} ${l.unit || l.items.unit || ''}`),
+          ls.length > 15 ? `… +${ls.length - 15}` : '', `${t('total')}: ${money(poTotal(ls))}`];
+        const internal = [...head, `${t('wa_link')}: ${appLink(`#/orders/${po.id}`)}`].filter(Boolean).join('\n');
+        await whatsappDialog({
+          title: po.number, message: internal,
+          roles: ['sent', 'approved', 'partially_received'].includes(s) ? ['storekeeper', 'purchasing'] : ['purchasing'],
+          extra: po.suppliers?.phone ? [{ name: po.suppliers.name, sub: t('supplier'), phone: po.suppliers.phone }] : [],
+        });
+        return;
+      }
       if (act === 'payment') {
         const ok = await openModal({
           title: `${t('payment')} — ${po.number}`,
@@ -2803,10 +2862,11 @@ async function pageUsers(el) {
   el.innerHTML = `
     <div class="page-head"><h1>${esc(t('users'))}</h1></div>
     <div class="card"><div class="table-wrap"><table><thead><tr>
-      <th>${esc(t('full_name'))}</th><th>${esc(t('email'))}</th><th>${esc(t('role'))}</th><th>${esc(t('active'))}</th><th>${esc(t('signature'))}</th><th>${esc(t('date'))}</th><th></th>
+      <th>${esc(t('full_name'))}</th><th>${esc(t('email'))}</th><th>${esc(t('whatsapp'))}</th><th>${esc(t('role'))}</th><th>${esc(t('active'))}</th><th>${esc(t('signature'))}</th><th>${esc(t('date'))}</th><th></th>
     </tr></thead><tbody>
       ${rows.map((u) => `<tr data-id="${u.id}">
         <td><input name="full_name" value="${esc(u.full_name)}"></td><td>${esc(u.email)}</td>
+        <td><input name="whatsapp" type="tel" dir="ltr" placeholder="9xxxxxxx" value="${esc(u.whatsapp ?? '')}" style="min-width:130px"></td>
         <td><select name="role">${ROLES.map((r) => `<option value="${r}" ${u.role === r ? 'selected' : ''}>${esc(t(`role_${r}`))}</option>`).join('')}</select></td>
         <td><input type="checkbox" name="active" ${u.active ? 'checked' : ''} style="width:auto"></td>
         <td><button type="button" class="sig-thumb" data-sig="${u.id}" title="${esc(t('e_signature'))}">${u.signature ? `<img src="${esc(u.signature)}" alt="">` : `<span>✍️ ${esc(t('add_signature'))}</span>`}</button></td>
@@ -2822,6 +2882,7 @@ async function pageUsers(el) {
     try {
       await q(sb.from('profiles').update({
         full_name: $('[name=full_name]', tr).value.trim(), role: $('[name=role]', tr).value, active: $('[name=active]', tr).checked,
+        whatsapp: $('[name=whatsapp]', tr).value.trim() || null,
       }).eq('id', tr.dataset.id));
       toast(t('saved'));
     } catch (e) { toast(errMsg(e), true); }

@@ -1447,3 +1447,5 @@ drop policy if exists "invoices_insert" on storage.objects;
 create policy "invoices_insert" on storage.objects for insert to authenticated
   with check (bucket_id = 'invoices' and (public.has_role(array['admin','purchasing']::text[])
               or (public.has_role(array['storekeeper']::text[]) and name like 'warranty/%')));
+-- رقم واتساب لكل مستخدم (لروابط wa.me)
+alter table public.profiles add column if not exists whatsapp text;

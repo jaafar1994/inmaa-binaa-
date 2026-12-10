@@ -549,3 +549,7 @@ td.ln { text-align: center !important; font-weight: 700; color: var(--primary); 
 .pay-grid { margin: 0 0 12px; }
 .inv-pick.busy { opacity: .5; pointer-events: none; }
 .w-acts { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; min-width: 190px; max-width: 260px; margin-inline-start: auto; }
+.wa-h { margin: 14px 0 6px; font-size: 14px; color: var(--primary); }
+.wa-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 0; border-bottom: 1px dashed var(--border); }
+.wa-btn, .btn.wa-main { color: #128c4a; border-color: #9fd8b5; }
+.wa-btn { direction: ltr; }
