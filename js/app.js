@@ -569,6 +569,30 @@ const BUILDING_FIELDS = [
   { k: 'notes', type: 'textarea', full: true },
 ];
 
+const UNIT_TYPES = ['apartment', 'floor', 'shop', 'office', 'basement', 'annex', 'roof', 'other'];
+const UNIT_FIELDS = [
+  { k: 'unit_no', req: true },
+  { k: 'unit_type', type: 'select', numeric: false, options: (v) => UNIT_TYPES.map((x) => `<option value="${x}" ${x === (v || 'apartment') ? 'selected' : ''}>${esc(t(`ut_${x}`))}</option>`).join('') },
+  { k: 'floor' },
+  { k: 'notes', type: 'textarea', full: true },
+];
+async function unitForm(b, u = null) {
+  const done = await openModal({
+    title: `${t(u ? 'edit' : 'add_bunit')} — ${nm(b)}`,
+    body: `<div class="form-grid">${UNIT_FIELDS.map((f) => fieldHtml(f, u?.[f.k])).join('')}</div>`,
+    onSubmit: async (form) => {
+      const data = readFields(form, UNIT_FIELDS);
+      try {
+        if (u) await q(sb.from('building_units').update(data).eq('id', u.id));
+        else await q(sb.from('building_units').insert({ ...data, building_id: b.id }));
+      } catch (e) { if (e?.code === '23505') throw new Error(t('err_dup_unit')); throw e; }
+      return true;
+    },
+  });
+  if (done) toast(t('saved'));
+  return done;
+}
+
 async function buildingForm(b = null) {
   const done = await openModal({
     title: `${t(b ? 'edit' : 'add')} — ${t('building')}`, wide: true,
@@ -630,12 +654,13 @@ async function pageBuildingDetail(el, id) {
   const b = state.refs.buildings.find((x) => x.id === id);
   if (!b) { location.hash = '#/buildings'; return; }
   const wh = b.warehouse_id;
-  const [stock, moves, orders] = await Promise.all([
+  const [stock, moves, orders, units] = await Promise.all([
     q(sb.from('v_stock').select('*').eq('warehouse_id', wh).order('sku')),
     q(sb.from('stock_movements').select('*, items(sku,name_ar,name_en,unit,unit_cost), warehouses(code), profiles(full_name)')
       .eq('warehouse_id', wh).order('created_at', { ascending: false }).limit(300)),
     q(sb.from('purchase_orders').select('id, number, status, order_date, suppliers(name), purchase_order_lines(quantity,unit_price)')
       .eq('warehouse_id', wh).order('created_at', { ascending: false })),
+    q(sb.from('building_units').select('*').eq('building_id', b.id).order('id')),
   ]);
   const val = (m) => Number(m.quantity) * Number(m.unit_cost ?? m.items?.unit_cost ?? 0);
   const supplied = moves.filter((m) => ['transfer_in', 'receipt'].includes(m.movement_type)).reduce((s2, m) => s2 + val(m), 0);
@@ -652,6 +677,7 @@ async function pageBuildingDetail(el, id) {
           <button class="btn" data-act="consume">− ${esc(t('consume_site'))}</button>
           <button class="btn" data-act="return">⇡ ${esc(t('return_site'))}</button>` : ''}
         ${can('po') ? `<button class="btn" data-act="po">+ ${esc(t('po_for_site'))}</button>` : ''}
+        ${can('buildings') ? `<button class="btn" data-act="unit">+ ${esc(t('add_bunit'))}</button>` : ''}
         ${can('buildings') ? `<button class="btn" data-act="edit">${esc(t('edit'))}</button>` : ''}
         ${can('delete') ? `<button class="btn danger" data-act="delete">${esc(t('delete'))}</button>` : ''}
         <button class="btn" data-act="excel">⤓ ${esc(t('export_excel'))}</button>
@@ -674,6 +700,7 @@ async function pageBuildingDetail(el, id) {
       <button class="active" data-tab="stock">${esc(t('site_stock'))}</button>
       <button data-tab="moves">${esc(t('movements'))} (${moves.length})</button>
       <button data-tab="orders">${esc(t('orders'))} (${orders.length})</button>
+      <button data-tab="units">${esc(t('bunits'))} (${units.length})</button>
     </div>
     <div class="card" id="tab-stock"><div class="table-wrap"><table><thead><tr>
         <th>${esc(t('sku'))}</th><th>${esc(t('item'))}</th><th class="num">${esc(t('quantity'))}</th><th>${esc(t('unit'))}</th>
@@ -688,13 +715,35 @@ async function pageBuildingDetail(el, id) {
       ${orders.map((o) => `<tr style="cursor:pointer" onclick="location.hash='#/orders/${o.id}'"><td><strong>${esc(o.number)}</strong></td><td>${esc(dt(o.order_date))}</td>
         <td>${esc(o.suppliers?.name)}</td><td class="num">${num(poTotal(o.purchase_order_lines))}</td><td>${badge(o.status)}</td></tr>`).join('')
         || `<tr><td colspan="99" class="empty">${esc(t('no_data'))}</td></tr>`}
+    </tbody></table></div></div>
+    <div class="card" id="tab-units" hidden>
+      ${can('buildings') ? `<div class="card-pad no-print" style="padding-bottom:0"><button class="btn primary sm" data-act="unit">+ ${esc(t('add_bunit'))}</button></div>` : ''}
+      <div class="table-wrap"><table><thead><tr>
+      <th class="ln">#</th><th>${esc(t('unit_no'))}</th><th>${esc(t('unit_type'))}</th><th>${esc(t('floor'))}</th><th>${esc(t('notes'))}</th><th></th></tr></thead><tbody>
+      ${units.map((u, i) => `<tr><td class="ln">${i + 1}</td><td><strong>${esc(u.unit_no)}</strong></td><td>${esc(t(`ut_${u.unit_type}`))}</td>
+        <td>${esc(u.floor || '')}</td><td>${esc(u.notes || '')}</td>
+        <td class="actions no-print">${can('buildings') ? `<button class="btn sm" data-uedit="${u.id}">${esc(t('edit'))}</button>
+          <button class="btn sm danger" data-udel="${u.id}">${esc(t('delete'))}</button>` : ''}</td></tr>`).join('')
+        || `<tr><td colspan="99" class="empty">${esc(t('bunits_empty'))}</td></tr>`}
     </tbody></table></div></div>`;
 
   $$('[data-tab]', el).forEach((btn) => { btn.onclick = () => {
     $$('[data-tab]', el).forEach((x) => x.classList.toggle('active', x === btn));
-    ['stock', 'moves', 'orders'].forEach((k) => { $(`#tab-${k}`, el).hidden = k !== btn.dataset.tab; });
+    ['stock', 'moves', 'orders', 'units'].forEach((k) => { $(`#tab-${k}`, el).hidden = k !== btn.dataset.tab; });
   }; });
-  const refresh = () => pageBuildingDetail(el, id);
+  const refresh = async (tab) => {
+    await pageBuildingDetail(el, id);
+    if (tab) $(`[data-tab="${tab}"]`, el)?.click();
+  };
+  $$('[data-uedit]', el).forEach((btn) => { btn.onclick = async () => {
+    const u = units.find((x) => x.id === Number(btn.dataset.uedit));
+    if (await unitForm(b, u)) refresh('units');
+  }; });
+  $$('[data-udel]', el).forEach((btn) => { btn.onclick = async () => {
+    if (!await confirmBox(t('confirm_delete'))) return;
+    try { await q(sb.from('building_units').delete().eq('id', Number(btn.dataset.udel))); toast(t('deleted')); refresh('units'); }
+    catch (e) { toast(errMsg(e), true); }
+  }; });
   $$('[data-act]', el).forEach((btn) => { btn.onclick = async () => {
     const act = btn.dataset.act;
     try {
@@ -708,6 +757,7 @@ async function pageBuildingDetail(el, id) {
         return;
       }
       if (act === 'po') { const nid = await orderForm(null, { warehouse_id: wh }); if (nid) { toast(t('saved')); location.hash = `#/orders/${nid}`; } }
+      if (act === 'unit' && await unitForm(b)) refresh('units');
       if (act === 'edit' && await buildingForm(b)) refresh();
       if (act === 'delete' && await confirmBox(t('confirm_delete'))) {
         await q(sb.from('buildings').delete().eq('id', b.id));
