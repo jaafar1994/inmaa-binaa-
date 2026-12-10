@@ -520,3 +520,5 @@ td.ln { text-align: center !important; font-weight: 700; color: var(--primary); 
   .lines-table tbody td.ln::before { content: '#'; }
 }
 @media screen and (max-width: 760px) { .lines-table tbody td:nth-child(2) { grid-column: 1 / -1; } }
+.rep-sub { padding: 10px 14px; border-bottom: 1px solid var(--border); font-size: 13.5px; color: var(--muted); }
+.rep-sub strong { color: var(--text); }

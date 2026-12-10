@@ -1837,7 +1837,8 @@ async function pageReports(el, tab = 'valuation') {
   $$('[data-tab]', el).forEach((b) => { b.onclick = () => { location.hash = `#/reports/${b.dataset.tab}`; }; });
 
   let csv = { headers: [], rows: [] };
-  $('#csv', el).onclick = () => downloadExcel(`report_${tab}`, csv.headers, csv.rows, t(labels[tab]));
+  let csvTitle = '';
+  $('#csv', el).onclick = () => downloadExcel(`report_${tab}`, csv.headers, csv.rows, csvTitle || t(labels[tab]));
   const table = (headers, rows, numCols = [], foot = null) => {
     csv = { headers, rows: rows.map((r) => r.map((c) => (typeof c === 'object' && c ? c.v : c))) };
     if (!rows.length) return `<div class="empty">${esc(t('no_data'))}</div>`;
@@ -1865,8 +1866,10 @@ async function pageReports(el, tab = 'valuation') {
     <label>${esc(t('date_from'))}</label><input type="date" id="from" value="${first.toISOString().slice(0, 10)}">
     <label>${esc(t('date_to'))}</label><input type="date" id="to" value="${today()}">
     ${tab === 'movements' ? `<select id="wh">${whOptions({ all: true, empty: `${t('warehouse')}: ${t('all')}` })}</select>` : ''}
+    ${tab === 'consumption' ? `<select id="bld">${options(state.refs.buildings, { label: (b) => `${b.code} — ${nm(b)}`, empty: `${t('building')}: ${t('all')}` })}</select>` : ''}
     <button class="btn primary" id="run">${esc(t('run'))}</button></div>`;
   const run = async () => {
+    csvTitle = '';
     const from = $('#from', el).value;
     const to = $('#to', el).value;
     if (tab === 'movements') {
@@ -1876,6 +1879,30 @@ async function pageReports(el, tab = 'valuation') {
       const rows = await q(qry);
       $('#rep', el).innerHTML = table([t('date'), t('type'), t('sku'), t('item'), t('warehouse'), t('quantity'), t('note'), t('user')],
         rows.map((m) => [{ v: xlDate(m.created_at), d: dt(m.created_at, true) }, t(`mv_${m.movement_type}`), m.items?.sku, nm(m.items), m.warehouses?.code, N(m.quantity, 3), m.note ?? '', m.profiles?.full_name ?? '']), [5]);
+    } else if (tab === 'consumption' && $('#bld', el).value) {
+      // one plot: line per item
+      const b = state.refs.buildings.find((x) => String(x.id) === $('#bld', el).value);
+      const [rows, bal] = await Promise.all([
+        q(sb.from('stock_movements').select('movement_type, quantity, item_id, unit_cost, items(sku,name_ar,name_en,unit,unit_cost)')
+          .eq('warehouse_id', b.warehouse_id)
+          .gte('created_at', from).lt('created_at', new Date(new Date(to).getTime() + 864e5).toISOString())),
+        q(sb.from('stock').select('item_id, quantity').eq('warehouse_id', b.warehouse_id)),
+      ]);
+      const agg = {};
+      rows.forEach((m) => {
+        const a = agg[m.item_id] ??= { it: m.items, sup: 0, use: 0, ret: 0, useVal: 0 };
+        const qn = Number(m.quantity);
+        if (m.movement_type === 'issue') { a.use += -qn; a.useVal += -qn * Number(m.unit_cost ?? m.items?.unit_cost ?? 0); }
+        else if (m.movement_type === 'transfer_out') a.ret += -qn;
+        else if (m.movement_type !== 'adjustment') a.sup += qn;
+      });
+      const balOf = (id) => Number(bal.find((x) => x.item_id === Number(id))?.quantity ?? 0);
+      const list = Object.entries(agg).sort((x, y) => y[1].useVal - x[1].useVal);
+      csvTitle = `${t('rep_consumption')} — ${b.code} ${nm(b)}`;
+      $('#rep', el).innerHTML = `<div class="rep-sub"><strong>${esc(b.code)} — ${esc(nm(b))}</strong>${b.area ? ` · ${esc(b.area)}` : ''} · ${esc(dt(from))} – ${esc(dt(to))}</div>`
+        + table([t('sku'), t('item'), t('unit'), t('qty_supplied'), t('qty_consumed'), t('qty_returned'), t('site_balance'), t('consumed_value')],
+          list.map(([id, a]) => [a.it?.sku, nm(a.it), a.it?.unit, N(a.sup, 3), N(a.use, 3), N(a.ret, 3), N(balOf(id), 3), N(a.useVal)]), [3, 4, 5, 6, 7],
+          [t('total'), '', '', '', '', '', '', money(list.reduce((s2, [, a]) => s2 + a.useVal, 0))]);
     } else if (tab === 'consumption') {
       const blds = state.refs.buildings;
       const rows = blds.length ? await q(sb.from('stock_movements').select('movement_type, quantity, warehouse_id, unit_cost, items(unit_cost)')
@@ -1913,6 +1940,7 @@ async function pageReports(el, tab = 'valuation') {
     }
   };
   $('#run', el).onclick = () => run().catch((e) => toast(errMsg(e), true));
+  $('#bld', el)?.addEventListener('change', () => run().catch((e) => toast(errMsg(e), true)));
   await run();
 }
 
