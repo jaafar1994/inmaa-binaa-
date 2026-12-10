@@ -546,3 +546,4 @@ td.ln { text-align: center !important; font-weight: 700; color: var(--primary); 
 .inv-file { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-height: 40px; }
 .inv-pick { cursor: pointer; }
 .inv-chosen { font-size: 13px; }
+.pay-grid { margin: 0 0 12px; }

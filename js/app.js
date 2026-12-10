@@ -62,7 +62,7 @@ function toast(msg, isError = false) {
 function errMsg(e) {
   const m = e?.message || String(e);
   for (const code of ['INSUFFICIENT_STOCK', 'NOT_ALLOWED', 'OVER_RECEIPT', 'SAME_WAREHOUSE', 'LAST_ADMIN',
-    'PR_NOT_APPROVED', 'INVALID_STATUS', 'PO_NOT_RECEIVABLE', 'NEED_SUPPLIER', 'NEED_PRICES', 'NEED_LINES', 'NEED_COMMENT', 'UNIT_MISMATCH', 'PR_HAS_PO', 'LINE_RECEIVED', 'QTY_BELOW_RECEIVED', 'PO_RECEIVED_WH', 'OLD_XLS', 'NOT_XLSX', 'NO_HEADER']) {
+    'PR_NOT_APPROVED', 'INVALID_STATUS', 'PO_NOT_RECEIVABLE', 'NEED_SUPPLIER', 'NEED_PRICES', 'NEED_LINES', 'NEED_COMMENT', 'NEED_CHEQUE', 'UNIT_MISMATCH', 'PR_HAS_PO', 'LINE_RECEIVED', 'QTY_BELOW_RECEIVED', 'PO_RECEIVED_WH', 'OLD_XLS', 'NOT_XLSX', 'NO_HEADER']) {
     if (m.includes(code)) return t(`err_${code}`);
   }
   if (e?.code === '23505') return t('err_duplicate');
@@ -159,6 +159,43 @@ async function readInvoice(form, kind, id) {
 const invoiceMeta = (rec) => (rec.invoice_no || rec.invoice_path ? `<div><small>${esc(t('supplier_invoice'))}</small>
   ${rec.invoice_no ? `${esc(t('invoice_no'))}: <strong>${esc(rec.invoice_no)}</strong>` : ''}
   ${rec.invoice_path ? `<button type="button" class="btn sm no-print" data-inv="${esc(rec.invoice_path)}">📄 ${esc(t('view_invoice'))}</button>` : ''}</div>` : '');
+
+// ---- Payment (الدفع): method, cheque number, paid / not paid ----
+const PAY_METHODS = ['cash', 'knet', 'cheque', 'transfer'];
+const paidBadge = (rec) => `<span class="badge ${rec.paid ? 'ok' : 'danger'}">${esc(t(rec.paid ? 'paid_yes' : 'paid_no'))}</span>`;
+function paymentFieldsHtml(rec = {}) {
+  return `<div class="form-grid pay-grid">
+    <label class="field"><span>${esc(t('pay_method'))}</span><select name="payment_method"><option value="">—</option>
+      ${PAY_METHODS.map((m) => `<option value="${m}" ${m === rec.payment_method ? 'selected' : ''}>${esc(t(`pm_${m}`))}</option>`).join('')}</select></label>
+    <label class="field req" data-cheque ${rec.payment_method === 'cheque' ? '' : 'hidden'}><span>${esc(t('cheque_no'))}</span><input name="cheque_no" value="${esc(rec.cheque_no ?? '')}"></label>
+    <label class="field"><span>${esc(t('pay_status'))}</span><select name="paid">
+      <option value="0" ${rec.paid ? '' : 'selected'}>${esc(t('paid_no'))}</option>
+      <option value="1" ${rec.paid ? 'selected' : ''}>${esc(t('paid_yes'))}</option></select></label>
+  </div>`;
+}
+function bindPaymentFields(root) {
+  const m = $('[name=payment_method]', root);
+  if (!m) return;
+  const sync = () => { $('[data-cheque]', root).hidden = m.value !== 'cheque'; };
+  m.addEventListener('change', sync);
+  sync();
+}
+// returns false (and warns) when a cheque has no number
+function checkPayment(form) {
+  if (form.payment_method?.value === 'cheque' && !form.cheque_no.value.trim()) {
+    toast(t('err_NEED_CHEQUE'), true); form.cheque_no.focus(); return false;
+  }
+  return true;
+}
+async function savePayment(form, kind, id, rec = {}) {
+  if (!form.payment_method) return;
+  const v = { m: form.payment_method.value, c: form.cheque_no.value.trim(), p: form.paid.value === '1' };
+  if (v.m === (rec.payment_method ?? '') && (v.m !== 'cheque' || v.c === (rec.cheque_no ?? '')) && v.p === !!rec.paid) return;
+  await q(sb.rpc('set_payment', { p_kind: kind, p_id: id, p_method: v.m, p_cheque: v.c, p_paid: v.p }));
+}
+const paymentMeta = (rec) => `<div><small>${esc(t('payment'))}</small>
+  ${rec.payment_method ? esc(t(`pm_${rec.payment_method}`)) : '—'}${rec.payment_method === 'cheque' && rec.cheque_no ? ` — ${esc(t('cheque_no'))}: <strong>${esc(rec.cheque_no)}</strong>` : ''}
+  ${paidBadge(rec)}${rec.paid && rec.paid_at ? ` <small class="muted">${esc(dt(rec.paid_at))}</small>` : ''}</div>`;
 
 // ---- Searchable item list (بحث في الأصناف) ----
 // Wraps a <select>: the select stays in the form (value, change events, validation); the user types to filter.
@@ -1979,6 +2016,7 @@ async function pageRequestDetail(el, id) {
       <div><small>${esc(t('needed_by'))}</small>${esc(dt(r.needed_by) || '—')}</div>
       <div><small>${esc(t('supplier'))}</small>${esc(r.suppliers?.name ?? '—')}</div>
       ${invoiceMeta(r)}
+      ${r.payment_method || r.paid ? paymentMeta(r) : ''}
       ${r.notes ? `<div><small>${esc(t('notes'))}</small>${esc(r.notes)}</div>` : ''}
     </div></div>
 
@@ -1991,6 +2029,7 @@ async function pageRequestDetail(el, id) {
         <label class="field"><span>${esc(t('notes'))}</span><input name="notes" value="${esc(r.notes ?? '')}"></label>
       </div>
       ${invoiceFieldsHtml(r)}
+      ${paymentFieldsHtml(r)}
       ${linesEditorHtml(true)}
       <label class="field" style="margin-top:14px"><span>${esc(t('comment'))}</span><input name="comment" placeholder="${esc(t('comment_optional'))}"></label>
       <div class="btn-row">
@@ -2035,9 +2074,11 @@ async function pageRequestDetail(el, id) {
     const form = $('#price-form', el);
     const getLines = initLinesEditor(form, true, lines);
     bindInvoiceFields(form);
+    bindPaymentFields(form);
     const wCheck = r.unit_id ? bindWarrantyWarn(form, () => r.unit_id, () => getLines()) : () => true;
     $$('[data-save]', form).forEach((b) => { b.onclick = async () => {
       if (b.dataset.save === 'send' && !wCheck()) return;
+      if (!checkPayment(form)) return;
       b.disabled = true;
       try {
         const newLines = getLines();
@@ -2046,6 +2087,7 @@ async function pageRequestDetail(el, id) {
         await q(sb.from('purchase_requests').update({
           supplier_id: form.supplier_id.value ? Number(form.supplier_id.value) : null, notes: form.notes.value.trim() || null, ...inv,
         }).eq('id', r.id));
+        await savePayment(form, 'pr', r.id, r);
         await q(sb.from('purchase_request_lines').delete().eq('request_id', r.id));
         await q(sb.from('purchase_request_lines').insert(newLines.map((l) => ({ ...l, unit_price: l.unit_price || null, request_id: r.id }))));
         if (b.dataset.save === 'send') await act('price', form.comment.value);
@@ -2095,16 +2137,19 @@ function adminPrForm(r) {
         <label class="field"><span>${esc(t('needed_by'))}</span><input type="date" name="needed_by" value="${esc(r.needed_by ?? '')}"></label>
         <label class="field full"><span>${esc(t('notes'))}</span><input name="notes" value="${esc(r.notes ?? '')}"></label></div>
       ${invoiceFieldsHtml(r)}
+      ${paymentFieldsHtml(r)}
       <h3>${esc(t('lines'))}</h3>${linesEditorHtml(true)}
       <label class="field" style="margin-top:14px"><span>${esc(t('edit_reason'))}</span><input name="comment" placeholder="${esc(t('comment_optional'))}"></label>`,
     onOpen: (form) => {
       getLines = initLinesEditor(form, true, r.purchase_request_lines); bindUnitField(form, 'warehouse_id', r.unit_id);
       bindInvoiceFields(form);
+      bindPaymentFields(form);
       bindWarrantyWarn(form, () => form.unit_id.value, () => getLines());
     },
     onSubmit: async (form) => {
       const lines = getLines();
       if (!lines.length) { toast(t('err_NEED_LINES'), true); return false; }
+      if (!checkPayment(form)) return false;
       await q(sb.rpc('admin_update_pr', {
         p_id: r.id,
         p_head: { warehouse_id: form.warehouse_id.value, unit_id: form.unit_id.value, supplier_id: form.supplier_id.value,
@@ -2116,6 +2161,7 @@ function adminPrForm(r) {
         await q(sb.rpc('admin_set_invoice', { p_kind: 'pr', p_id: r.id, p_no: inv.invoice_no ?? '',
           p_path: inv.invoice_path ?? r.invoice_path ?? '', p_name: inv.invoice_name ?? r.invoice_name ?? '' }));
       }
+      await savePayment(form, 'pr', r.id, r);
       if ((form.request_type.value || null) !== (r.request_type ?? null)) {
         await q(sb.rpc('admin_set_request_type', { p_kind: 'pr', p_id: r.id, p_type: form.request_type.value }));
       }
@@ -2159,7 +2205,7 @@ async function pageOrders(el, id) {
       </select><input id="search" placeholder="${esc(t('search'))}"></div>
       <div class="table-wrap"><table><thead><tr>
         <th>${esc(t('number'))}</th><th>${esc(t('req_type'))}</th><th>${esc(t('order_date'))}</th><th>${esc(t('supplier'))}</th><th>${esc(t('warehouse'))}</th>
-        <th>${esc(t('expected_date'))}</th><th class="num">${esc(t('total'))}</th><th>${esc(t('status'))}</th></tr></thead>
+        <th>${esc(t('expected_date'))}</th><th class="num">${esc(t('total'))}</th><th>${esc(t('status'))}</th><th>${esc(t('payment'))}</th></tr></thead>
         <tbody id="tbody"></tbody></table></div>
     </div>`;
   let list = rows;
@@ -2170,14 +2216,15 @@ async function pageOrders(el, id) {
     $('#tbody', el).innerHTML = list.length ? list.map((r) => `<tr style="cursor:pointer" data-id="${r.id}">
       <td><strong>${esc(r.number)}</strong></td><td>${rtBadge(r.request_type) || '—'}</td><td>${esc(dt(r.order_date))}</td><td>${esc(r.suppliers?.name)}</td>
       <td>${esc(nm(r.warehouses))}${r.unit_id ? `<br><small class="muted">${esc(t('bunit'))}: ${esc(unitLabel(unitById(r.unit_id)))}</small>` : ''}</td><td>${esc(dt(r.expected_date))}</td><td class="num">${num(poTotal(r.purchase_order_lines))}</td>
-      <td>${badge(r.status)}</td></tr>`).join('') : `<tr><td colspan="99" class="empty">${esc(t('no_data'))}</td></tr>`;
+      <td>${badge(r.status)}</td><td>${r.payment_method ? `<small>${esc(t(`pm_${r.payment_method}`))}</small> ` : ''}${paidBadge(r)}</td></tr>`).join('') : `<tr><td colspan="99" class="empty">${esc(t('no_data'))}</td></tr>`;
   };
   draw();
   $('#f-st', el).onchange = draw; $('#search', el).oninput = draw;
   $('#tbody', el).onclick = (e) => { const tr = e.target.closest('tr[data-id]'); if (tr) location.hash = `#/orders/${tr.dataset.id}`; };
   $('#csv', el).onclick = () => downloadExcel('purchase_orders',
-    [t('number'), t('req_type'), t('order_date'), t('supplier'), t('warehouse'), t('total'), t('status')],
-    list.map((r) => [r.number, r.request_type ? t(`rt_${r.request_type}`) : '', r.order_date, r.suppliers?.name, nm(r.warehouses), poTotal(r.purchase_order_lines), t(`st_${r.status}`)]), t('orders'));
+    [t('number'), t('req_type'), t('order_date'), t('supplier'), t('warehouse'), t('total'), t('status'), t('pay_method'), t('cheque_no'), t('pay_status')],
+    list.map((r) => [r.number, r.request_type ? t(`rt_${r.request_type}`) : '', r.order_date, r.suppliers?.name, nm(r.warehouses), poTotal(r.purchase_order_lines), t(`st_${r.status}`),
+      r.payment_method ? t(`pm_${r.payment_method}`) : '', r.cheque_no ?? '', t(r.paid ? 'paid_yes' : 'paid_no')]), t('orders'));
   $('#add', el)?.addEventListener('click', async () => {
     const newId = await orderForm();
     if (newId) { toast(t('saved')); location.hash = `#/orders/${newId}`; }
@@ -2200,17 +2247,21 @@ function orderForm(po = null, preset = {}) {
         <label class="field"><span>${esc(t('expected_date'))}</span><input type="date" name="expected_date" value="${esc(po?.expected_date ?? '')}"></label>
         <label class="field full"><span>${esc(t('notes'))}</span><input name="notes" value="${esc(po?.notes ?? '')}"></label></div>
       ${invoiceFieldsHtml(po ?? {})}
+      ${paymentFieldsHtml(po ?? {})}
       <h3>${esc(t('lines'))}</h3>${linesEditorHtml(true)}`,
     onOpen: (form) => {
       getLines = initLinesEditor(form, true, po?.purchase_order_lines ?? [], { keepIds: admin }); bindUnitField(form, 'warehouse_id', po?.unit_id ?? preset.unit_id);
       wCheck = bindWarrantyWarn(form, () => form.unit_id.value, () => getLines());
       bindInvoiceFields(form);
+      bindPaymentFields(form);
     },
     onSubmit: async (form) => {
       const lines = getLines();
       if (!lines.length) { toast(t('err_required'), true); return false; }
       if (!admin && !wCheck()) return false;
+      if (!checkPayment(form)) return false;
       const saveInvoice = async (id) => {
+        await savePayment(form, 'po', id, po ?? {});
         const inv = await readInvoice(form, 'po', id);
         if (!inv.invoice_path && inv.invoice_no === (po?.invoice_no ?? null)) return;
         if (admin) {
@@ -2264,6 +2315,7 @@ async function pageOrderDetail(el, id) {
         ${receivable ? `<button class="btn primary" data-act="receive_all">${esc(t('receive'))}</button>` : ''}
         ${['draft', 'approved', 'sent'].includes(s) && can('po') ? `<button class="btn danger" data-act="cancelled">${esc(t('cancel_order'))}</button>` : ''}
         ${s === 'draft' && can('po') ? `<button class="btn danger" data-act="delete">${esc(t('delete'))}</button>` : ''}
+        ${can('po') && s !== 'cancelled' ? `<button class="btn" data-act="payment">💳 ${esc(t('payment'))}</button>` : ''}
         ${s !== 'draft' && isAdmin() ? `<button class="btn" data-act="admin-edit">✎ ${esc(t('admin_edit'))}</button>
           <button class="btn danger" data-act="admin-del">✕ ${esc(t('admin_delete'))}</button>` : ''}
         <button class="btn" data-act="excel">⤓ ${esc(t('export_excel'))}</button>
@@ -2277,6 +2329,7 @@ async function pageOrderDetail(el, id) {
       <div><small>${esc(t('order_date'))}</small>${esc(dt(po.order_date))}</div>
       <div><small>${esc(t('expected_date'))}</small>${esc(dt(po.expected_date))}</div>
       ${invoiceMeta(po)}
+      ${paymentMeta(po)}
       ${po.purchase_requests ? `<div><small>${esc(t('request_doc'))}</small><a href="#/requests/${po.request_id}">${esc(po.purchase_requests.number)}</a></div>` : ''}
       <div><small>${esc(t('user'))}</small>${esc(po.creator?.full_name)}${po.approver ? ` / ${esc(t('st_approved'))}: ${esc(po.approver.full_name)}` : ''}</div>
       ${po.notes ? `<div><small>${esc(t('notes'))}</small>${esc(po.notes)}</div>` : ''}
@@ -2321,6 +2374,16 @@ async function pageOrderDetail(el, id) {
         return;
       }
       if (act === 'edit' || act === 'admin-edit') { if (await orderForm(po)) { toast(t('saved')); await loadRefs(); refresh(); } return; }
+      if (act === 'payment') {
+        const ok = await openModal({
+          title: `${t('payment')} — ${po.number}`,
+          body: paymentFieldsHtml(po),
+          onOpen: (form) => bindPaymentFields(form),
+          onSubmit: async (form) => { if (!checkPayment(form)) return false; await savePayment(form, 'po', po.id, po); return true; },
+        });
+        if (ok) { toast(t('saved')); refresh(); }
+        return;
+      }
       if (act === 'admin-del') {
         const recv = po.purchase_order_lines.some((l) => Number(l.received_qty) > 0);
         const msg = `${t('admin_delete')} — ${po.number}؟${recv ? ` ${t('admin_del_po_recv')}` : ''}${po.request_id ? ` ${t('admin_del_po_pr')}` : ''}`;
