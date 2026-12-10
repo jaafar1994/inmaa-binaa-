@@ -62,7 +62,7 @@ function toast(msg, isError = false) {
 function errMsg(e) {
   const m = e?.message || String(e);
   for (const code of ['INSUFFICIENT_STOCK', 'NOT_ALLOWED', 'OVER_RECEIPT', 'SAME_WAREHOUSE', 'LAST_ADMIN',
-    'PR_NOT_APPROVED', 'INVALID_STATUS', 'PO_NOT_RECEIVABLE', 'NEED_SUPPLIER', 'NEED_PRICES', 'NEED_LINES', 'NEED_COMMENT', 'UNIT_MISMATCH', 'OLD_XLS', 'NOT_XLSX', 'NO_HEADER']) {
+    'PR_NOT_APPROVED', 'INVALID_STATUS', 'PO_NOT_RECEIVABLE', 'NEED_SUPPLIER', 'NEED_PRICES', 'NEED_LINES', 'NEED_COMMENT', 'UNIT_MISMATCH', 'PR_HAS_PO', 'LINE_RECEIVED', 'QTY_BELOW_RECEIVED', 'PO_RECEIVED_WH', 'OLD_XLS', 'NOT_XLSX', 'NO_HEADER']) {
     if (m.includes(code)) return t(`err_${code}`);
   }
   if (e?.code === '23505') return t('err_duplicate');
@@ -1519,7 +1519,7 @@ function linesEditorHtml(withPrice) {
     <button type="button" class="btn sm" id="add-line" style="margin-top:8px">+ ${esc(t('add_line'))}</button>`;
 }
 
-function initLinesEditor(form, withPrice, initial = []) {
+function initLinesEditor(form, withPrice, initial = [], { keepIds = false } = {}) {
   const body = $('#lines', form);
   const recalc = () => {
     $$('tr', body).forEach((tr, i) => { $('.ln', tr).textContent = i + 1; });   // automatic line numbers
@@ -1547,6 +1547,15 @@ function initLinesEditor(form, withPrice, initial = []) {
       ${withPrice ? `<td><input name="lprice" type="number" step="0.001" min="0" placeholder="${esc(t('unit_price'))}" value="${esc(l.unit_price ?? '')}"></td><td class="lhist"></td><td class="num ltotal"></td>` : ''}
       <td><button type="button" class="btn sm danger" data-rm>✕</button></td>`;
     body.appendChild(tr);
+    if (keepIds && l.id) tr.dataset.lid = l.id;
+    const recv = Number(l.received_qty || 0);
+    if (keepIds && recv > 0) {   // received lines: item fixed, cannot be removed, qty not below received
+      $('[name=litem]', tr).disabled = true;
+      $('[data-rm]', tr).disabled = true;
+      $('[name=lqty]', tr).min = recv;
+      $('[name=lqty]', tr).title = `${t('received')}: ${num(recv, 3)}`;
+      $('[name=lqty]', tr).insertAdjacentHTML('afterend', `<small class="muted recv-note">${esc(t('received'))}: ${num(recv, 3)}</small>`);
+    }
     $('[data-rm]', tr).onclick = () => { tr.remove(); recalc(); };
     // when the item changes, the unit list jumps to that item's unit (still changeable)
     const showUnit = () => {
@@ -1566,6 +1575,7 @@ function initLinesEditor(form, withPrice, initial = []) {
   $('#add-line', form).onclick = () => add();
   (initial.length ? initial : [{}]).forEach(add);
   return () => $$('tr', body).map((tr) => ({
+    ...(keepIds && tr.dataset.lid ? { id: Number(tr.dataset.lid) } : {}),
     item_id: Number($('[name=litem]', tr).value),
     quantity: Number($('[name=lqty]', tr).value),
     unit: $('[name=lunit]', tr).value || null,
@@ -1692,6 +1702,8 @@ async function pageRequestDetail(el, id) {
       <div class="btn-row">
         ${po ? `<a class="btn primary" href="#/orders/${po.id}">${esc(t('view_po'))} ${esc(po.number)}</a>` : ''}
         ${s === 'submitted' && (mine || can('delete')) ? `<button class="btn danger" data-act="cancel">${esc(t('cancel_request'))}</button>` : ''}
+        ${isAdmin() && PR_DONE.includes(s) ? `<button class="btn" data-act="admin-edit">✎ ${esc(t('admin_edit'))}</button>
+          <button class="btn danger" data-act="admin-del">✕ ${esc(t('admin_delete'))}</button>` : ''}
         <button class="btn" onclick="window.print()">${esc(t('print'))}</button>
       </div></div>
     ${prStepper(r)}
@@ -1787,6 +1799,46 @@ async function pageRequestDetail(el, id) {
     if (!(await confirmBox(`${t('cancel_request')}?`))) return;
     try { await act('cancel'); refresh(); } catch (e) { toast(errMsg(e), true); }
   });
+  $('[data-act=admin-edit]', el)?.addEventListener('click', async () => {
+    if (await adminPrForm(r)) { toast(t('saved')); refresh(); }
+  });
+  $('[data-act=admin-del]', el)?.addEventListener('click', async () => {
+    if (po) { toast(t('err_PR_HAS_PO'), true); return; }
+    if (!(await confirmBox(`${t('admin_delete')} — ${r.number}؟`))) return;
+    try { await q(sb.rpc('admin_delete_pr', { p_id: r.id })); toast(t('deleted')); location.hash = '#/requests'; }
+    catch (e) { toast(errMsg(e), true); }
+  });
+}
+
+// Admin: correct a request after it is completed (ordered / rejected / cancelled)
+const PR_DONE = ['ordered', 'rejected', 'cancelled'];
+const isAdmin = () => state.profile?.role === 'admin';
+function adminPrForm(r) {
+  let getLines;
+  return openModal({
+    title: `${t('admin_edit')} — ${r.number}`, wide: true,
+    body: `<div class="notice">${esc(t('admin_pr_hint'))}</div>
+      <div class="form-grid">
+        <label class="field req"><span>${esc(t('deliver_to'))}</span><select name="warehouse_id" required>${whOptions({ selected: r.warehouse_id, empty: '—' })}</select></label>
+        ${unitFieldHtml()}
+        <label class="field"><span>${esc(t('supplier'))}</span><select name="supplier_id">${options(state.refs.suppliers, { label: (x) => x.name, selected: r.supplier_id, empty: '—' })}</select></label>
+        <label class="field"><span>${esc(t('needed_by'))}</span><input type="date" name="needed_by" value="${esc(r.needed_by ?? '')}"></label>
+        <label class="field full"><span>${esc(t('notes'))}</span><input name="notes" value="${esc(r.notes ?? '')}"></label></div>
+      <h3>${esc(t('lines'))}</h3>${linesEditorHtml(true)}
+      <label class="field" style="margin-top:14px"><span>${esc(t('edit_reason'))}</span><input name="comment" placeholder="${esc(t('comment_optional'))}"></label>`,
+    onOpen: (form) => { getLines = initLinesEditor(form, true, r.purchase_request_lines); bindUnitField(form, 'warehouse_id', r.unit_id); },
+    onSubmit: async (form) => {
+      const lines = getLines();
+      if (!lines.length) { toast(t('err_NEED_LINES'), true); return false; }
+      await q(sb.rpc('admin_update_pr', {
+        p_id: r.id,
+        p_head: { warehouse_id: form.warehouse_id.value, unit_id: form.unit_id.value, supplier_id: form.supplier_id.value,
+          needed_by: form.needed_by.value, notes: form.notes.value, comment: form.comment.value },
+        p_lines: lines,
+      }));
+      return true;
+    },
+  });
 }
 
 // Approval signatures block (printed on purchase orders created from a request)
@@ -1851,17 +1903,19 @@ async function pageOrders(el, id) {
 
 function orderForm(po = null, preset = {}) {
   let getLines;
+  const admin = !!(po && po.status !== 'draft');   // completed PO corrected by the system admin
+  const recvd = admin && po.purchase_order_lines.some((l) => Number(l.received_qty) > 0);
   return openModal({
-    title: po ? `${t('edit')} — ${po.number}` : t('new_order'), wide: true,
-    body: `<div class="form-grid">
+    title: po ? `${admin ? t('admin_edit') : t('edit')} — ${po.number}` : t('new_order'), wide: true,
+    body: `${admin ? `<div class="notice">${esc(t(recvd ? 'admin_po_hint_recv' : 'admin_po_hint'))}</div>` : ''}<div class="form-grid">
         <label class="field req"><span>${esc(t('supplier'))}</span><select name="supplier_id" required>${options(activeS(), { label: (s) => s.name, selected: po?.supplier_id, empty: '—' })}</select></label>
-        <label class="field req"><span>${esc(t('warehouse'))}</span><select name="warehouse_id" required>${whOptions({ selected: po?.warehouse_id ?? preset.warehouse_id, empty: '—' })}</select></label>
+        <label class="field req"><span>${esc(t('warehouse'))}</span><select name="warehouse_id" required ${recvd ? 'disabled' : ''}>${whOptions({ selected: po?.warehouse_id ?? preset.warehouse_id, empty: '—' })}</select></label>
         ${unitFieldHtml()}
         <label class="field req"><span>${esc(t('order_date'))}</span><input type="date" name="order_date" value="${esc(po?.order_date ?? today())}" required></label>
         <label class="field"><span>${esc(t('expected_date'))}</span><input type="date" name="expected_date" value="${esc(po?.expected_date ?? '')}"></label>
         <label class="field full"><span>${esc(t('notes'))}</span><input name="notes" value="${esc(po?.notes ?? '')}"></label></div>
       <h3>${esc(t('lines'))}</h3>${linesEditorHtml(true)}`,
-    onOpen: (form) => { getLines = initLinesEditor(form, true, po?.purchase_order_lines ?? []); bindUnitField(form, 'warehouse_id', po?.unit_id ?? preset.unit_id); },
+    onOpen: (form) => { getLines = initLinesEditor(form, true, po?.purchase_order_lines ?? [], { keepIds: admin }); bindUnitField(form, 'warehouse_id', po?.unit_id ?? preset.unit_id); },
     onSubmit: async (form) => {
       const lines = getLines();
       if (!lines.length) { toast(t('err_required'), true); return false; }
@@ -1870,6 +1924,10 @@ function orderForm(po = null, preset = {}) {
         unit_id: form.unit_id.value ? Number(form.unit_id.value) : null,
         order_date: form.order_date.value, expected_date: form.expected_date.value || null, notes: form.notes.value.trim() || null,
       };
+      if (admin) {
+        await q(sb.rpc('admin_update_po', { p_id: po.id, p_head: head, p_lines: lines }));
+        return po.id;
+      }
       if (po) {
         await q(sb.from('purchase_orders').update(head).eq('id', po.id));
         await q(sb.from('purchase_order_lines').delete().eq('order_id', po.id));
@@ -1902,6 +1960,8 @@ async function pageOrderDetail(el, id) {
         ${receivable ? `<button class="btn primary" data-act="receive_all">${esc(t('receive'))}</button>` : ''}
         ${['draft', 'approved', 'sent'].includes(s) && can('po') ? `<button class="btn danger" data-act="cancelled">${esc(t('cancel_order'))}</button>` : ''}
         ${s === 'draft' && can('po') ? `<button class="btn danger" data-act="delete">${esc(t('delete'))}</button>` : ''}
+        ${s !== 'draft' && isAdmin() ? `<button class="btn" data-act="admin-edit">✎ ${esc(t('admin_edit'))}</button>
+          <button class="btn danger" data-act="admin-del">✕ ${esc(t('admin_delete'))}</button>` : ''}
         <button class="btn" data-act="excel">⤓ ${esc(t('export_excel'))}</button>
         <button class="btn" onclick="window.print()">${esc(t('print'))}</button>
       </div></div>
@@ -1953,7 +2013,14 @@ async function pageOrderDetail(el, id) {
           `${t('po_doc')} ${po.number} — ${po.suppliers?.name ?? ''}`);
         return;
       }
-      if (act === 'edit') { if (await orderForm(po)) { toast(t('saved')); refresh(); } return; }
+      if (act === 'edit' || act === 'admin-edit') { if (await orderForm(po)) { toast(t('saved')); await loadRefs(); refresh(); } return; }
+      if (act === 'admin-del') {
+        const recv = po.purchase_order_lines.some((l) => Number(l.received_qty) > 0);
+        const msg = `${t('admin_delete')} — ${po.number}؟${recv ? ` ${t('admin_del_po_recv')}` : ''}${po.request_id ? ` ${t('admin_del_po_pr')}` : ''}`;
+        if (!(await confirmBox(msg))) return;
+        await q(sb.rpc('admin_delete_po', { p_id: po.id }));
+        toast(t('deleted')); location.hash = '#/orders'; return;
+      }
       if (act === 'delete') {
         if (!(await confirmBox(t('confirm_delete')))) return;
         await q(sb.from('purchase_orders').delete().eq('id', po.id));
