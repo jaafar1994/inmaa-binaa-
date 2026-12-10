@@ -103,6 +103,12 @@ const options = (list, { value = 'id', label, selected, empty } = {}) =>
   list.map((r) => `<option value="${esc(r[value])}" ${String(r[value]) === String(selected ?? '') ? 'selected' : ''}>${esc(label(r))}</option>`).join('');
 const itemLabel = (i) => `${i.sku} — ${nm(i)}`;
 
+// ---- Request type (نوع الطلب): صيانة / مقاولات ----
+const REQ_TYPES = ['maintenance', 'contracting'];
+const rtBadge = (v) => (v ? `<span class="badge rt-${v}">${esc(t(`rt_${v}`))}</span>` : '');
+const reqTypeField = (v, req = true) => `<label class="field ${req ? 'req' : ''}"><span>${esc(t('req_type'))}</span>
+  <select name="request_type" ${req ? 'required' : ''}><option value="">—</option>${REQ_TYPES.map((x) => `<option value="${x}" ${x === v ? 'selected' : ''}>${esc(t(`rt_${x}`))}</option>`).join('')}</select></label>`;
+
 // ---- Searchable item list (بحث في الأصناف) ----
 // Wraps a <select>: the select stays in the form (value, change events, validation); the user types to filter.
 const normAr = (x) => String(x ?? '').toLowerCase().normalize('NFKD').replace(/[\u064B-\u065F\u0670\u0640]/g, '')
@@ -1813,14 +1819,14 @@ async function pageRequests(el, id) {
       <button data-tab="all">${esc(t('tab_all'))} (${rows.length})</button>
     </div>
     <div class="card"><div class="table-wrap"><table><thead><tr>
-      <th>${esc(t('number'))}</th><th>${esc(t('date'))}</th><th>${esc(t('requested_by'))}</th><th>${esc(t('deliver_to'))}</th>
+      <th>${esc(t('number'))}</th><th>${esc(t('req_type'))}</th><th>${esc(t('date'))}</th><th>${esc(t('requested_by'))}</th><th>${esc(t('deliver_to'))}</th>
       <th>${esc(t('supplier'))}</th><th class="num">${esc(t('lines'))}</th><th class="num">${esc(t('total'))}</th><th>${esc(t('status'))}</th></tr></thead>
       <tbody id="tbody"></tbody></table></div></div>`;
   const draw = () => {
     $$('[data-tab]', el).forEach((b) => b.classList.toggle('active', b.dataset.tab === tab));
     const list = rows.filter((r) => tab === 'all' || (tab === 'open' ? PR_OPEN.includes(r.status) : inbox.includes(r.status)));
     $('#tbody', el).innerHTML = list.length ? list.map((r) => `<tr style="cursor:pointer" data-id="${r.id}" class="${inbox.includes(r.status) ? 'row-attn' : ''}">
-      <td><strong>${esc(r.number)}</strong></td><td>${esc(dt(r.created_at))}</td><td>${esc(r.requester?.full_name)}</td>
+      <td><strong>${esc(r.number)}</strong></td><td>${rtBadge(r.request_type) || '—'}</td><td>${esc(dt(r.created_at))}</td><td>${esc(r.requester?.full_name)}</td>
       <td>${esc(r.warehouses ? whLabel(r.warehouses) : '')}${r.unit_id ? `<br><small class="muted">${esc(t('bunit'))}: ${esc(unitLabel(unitById(r.unit_id)))}</small>` : ''}</td><td>${esc(r.suppliers?.name ?? '—')}</td>
       <td class="num">${r.purchase_request_lines.length}</td>
       <td class="num">${prTotal(r.purchase_request_lines) ? num(prTotal(r.purchase_request_lines)) : '—'}</td>
@@ -1838,6 +1844,7 @@ async function pageRequests(el, id) {
       body: `<div class="form-grid">
           <label class="field req"><span>${esc(t('deliver_to'))}</span><select name="warehouse_id" required>${whOptions({ empty: '—' })}</select></label>
           ${unitFieldHtml()}
+          ${reqTypeField('')}
           <label class="field"><span>${esc(t('needed_by'))}</span><input type="date" name="needed_by"></label>
           <label class="field full"><span>${esc(t('notes'))}</span><input name="notes"></label></div>
         <h3>${esc(t('lines'))}</h3>${linesEditorHtml(false)}`,
@@ -1851,7 +1858,8 @@ async function pageRequests(el, id) {
         if (!lines.length) { toast(t('err_NEED_LINES'), true); return false; }
         if (!wCheck()) return false;
         const pr = await q(sb.from('purchase_requests').insert({
-          warehouse_id: Number(form.warehouse_id.value), unit_id: form.unit_id.value ? Number(form.unit_id.value) : null, needed_by: form.needed_by.value || null,
+          warehouse_id: Number(form.warehouse_id.value), unit_id: form.unit_id.value ? Number(form.unit_id.value) : null,
+          request_type: form.request_type.value, needed_by: form.needed_by.value || null,
           notes: form.notes.value.trim() || null, requested_by: state.session.user.id,
         }).select().single());
         try {
@@ -1913,6 +1921,7 @@ async function pageRequestDetail(el, id) {
     ${r.last_comment && ['returned', 'rejected'].includes(s) ? `<div class="notice ${s === 'rejected' ? 'danger' : ''}"><strong>${esc(t('gm_comment'))}:</strong> ${esc(r.last_comment)}</div>` : ''}
     <div class="card card-pad" style="margin-bottom:16px"><div class="meta">
       <div><small>${esc(t('requested_by'))}</small>${esc(r.requester?.full_name)}</div>
+      <div><small>${esc(t('req_type'))}</small>${rtBadge(r.request_type) || '—'}</div>
       <div><small>${esc(t('date'))}</small>${esc(dt(r.created_at))}</div>
       <div><small>${esc(t('deliver_to'))}</small>${esc(r.warehouses ? whLabel(r.warehouses) : '—')}</div>
       ${r.unit_id ? `<div><small>${esc(t('bunit'))}</small>${esc(unitLabel(unitById(r.unit_id)))}</div>` : ''}
@@ -2025,6 +2034,7 @@ function adminPrForm(r) {
       <div class="form-grid">
         <label class="field req"><span>${esc(t('deliver_to'))}</span><select name="warehouse_id" required>${whOptions({ selected: r.warehouse_id, empty: '—' })}</select></label>
         ${unitFieldHtml()}
+        ${reqTypeField(r.request_type ?? '', false)}
         <label class="field"><span>${esc(t('supplier'))}</span><select name="supplier_id">${options(state.refs.suppliers, { label: (x) => x.name, selected: r.supplier_id, empty: '—' })}</select></label>
         <label class="field"><span>${esc(t('needed_by'))}</span><input type="date" name="needed_by" value="${esc(r.needed_by ?? '')}"></label>
         <label class="field full"><span>${esc(t('notes'))}</span><input name="notes" value="${esc(r.notes ?? '')}"></label></div>
@@ -2043,6 +2053,9 @@ function adminPrForm(r) {
           needed_by: form.needed_by.value, notes: form.notes.value, comment: form.comment.value },
         p_lines: lines,
       }));
+      if ((form.request_type.value || null) !== (r.request_type ?? null)) {
+        await q(sb.rpc('admin_set_request_type', { p_kind: 'pr', p_id: r.id, p_type: form.request_type.value }));
+      }
       return true;
     },
   });
@@ -2082,7 +2095,7 @@ async function pageOrders(el, id) {
         ${['draft', 'approved', 'sent', 'partially_received', 'received', 'cancelled'].map((s) => `<option value="${s}">${esc(t(`st_${s}`))}</option>`).join('')}
       </select><input id="search" placeholder="${esc(t('search'))}"></div>
       <div class="table-wrap"><table><thead><tr>
-        <th>${esc(t('number'))}</th><th>${esc(t('order_date'))}</th><th>${esc(t('supplier'))}</th><th>${esc(t('warehouse'))}</th>
+        <th>${esc(t('number'))}</th><th>${esc(t('req_type'))}</th><th>${esc(t('order_date'))}</th><th>${esc(t('supplier'))}</th><th>${esc(t('warehouse'))}</th>
         <th>${esc(t('expected_date'))}</th><th class="num">${esc(t('total'))}</th><th>${esc(t('status'))}</th></tr></thead>
         <tbody id="tbody"></tbody></table></div>
     </div>`;
@@ -2092,7 +2105,7 @@ async function pageOrders(el, id) {
     const term = $('#search', el).value.trim().toLowerCase();
     list = rows.filter((r) => (!st || r.status === st) && (!term || `${r.number} ${r.suppliers?.name}`.toLowerCase().includes(term)));
     $('#tbody', el).innerHTML = list.length ? list.map((r) => `<tr style="cursor:pointer" data-id="${r.id}">
-      <td><strong>${esc(r.number)}</strong></td><td>${esc(dt(r.order_date))}</td><td>${esc(r.suppliers?.name)}</td>
+      <td><strong>${esc(r.number)}</strong></td><td>${rtBadge(r.request_type) || '—'}</td><td>${esc(dt(r.order_date))}</td><td>${esc(r.suppliers?.name)}</td>
       <td>${esc(nm(r.warehouses))}${r.unit_id ? `<br><small class="muted">${esc(t('bunit'))}: ${esc(unitLabel(unitById(r.unit_id)))}</small>` : ''}</td><td>${esc(dt(r.expected_date))}</td><td class="num">${num(poTotal(r.purchase_order_lines))}</td>
       <td>${badge(r.status)}</td></tr>`).join('') : `<tr><td colspan="99" class="empty">${esc(t('no_data'))}</td></tr>`;
   };
@@ -2100,8 +2113,8 @@ async function pageOrders(el, id) {
   $('#f-st', el).onchange = draw; $('#search', el).oninput = draw;
   $('#tbody', el).onclick = (e) => { const tr = e.target.closest('tr[data-id]'); if (tr) location.hash = `#/orders/${tr.dataset.id}`; };
   $('#csv', el).onclick = () => downloadExcel('purchase_orders',
-    [t('number'), t('order_date'), t('supplier'), t('warehouse'), t('total'), t('status')],
-    list.map((r) => [r.number, r.order_date, r.suppliers?.name, nm(r.warehouses), poTotal(r.purchase_order_lines), t(`st_${r.status}`)]), t('orders'));
+    [t('number'), t('req_type'), t('order_date'), t('supplier'), t('warehouse'), t('total'), t('status')],
+    list.map((r) => [r.number, r.request_type ? t(`rt_${r.request_type}`) : '', r.order_date, r.suppliers?.name, nm(r.warehouses), poTotal(r.purchase_order_lines), t(`st_${r.status}`)]), t('orders'));
   $('#add', el)?.addEventListener('click', async () => {
     const newId = await orderForm();
     if (newId) { toast(t('saved')); location.hash = `#/orders/${newId}`; }
@@ -2119,6 +2132,7 @@ function orderForm(po = null, preset = {}) {
         <label class="field req"><span>${esc(t('supplier'))}</span><select name="supplier_id" required>${options(activeS(), { label: (s) => s.name, selected: po?.supplier_id, empty: '—' })}</select></label>
         <label class="field req"><span>${esc(t('warehouse'))}</span><select name="warehouse_id" required ${recvd ? 'disabled' : ''}>${whOptions({ selected: po?.warehouse_id ?? preset.warehouse_id, empty: '—' })}</select></label>
         ${unitFieldHtml()}
+        ${reqTypeField(po?.request_type ?? preset.request_type ?? '', !po?.request_id)}
         <label class="field req"><span>${esc(t('order_date'))}</span><input type="date" name="order_date" value="${esc(po?.order_date ?? today())}" required></label>
         <label class="field"><span>${esc(t('expected_date'))}</span><input type="date" name="expected_date" value="${esc(po?.expected_date ?? '')}"></label>
         <label class="field full"><span>${esc(t('notes'))}</span><input name="notes" value="${esc(po?.notes ?? '')}"></label></div>
@@ -2134,10 +2148,12 @@ function orderForm(po = null, preset = {}) {
       const head = {
         supplier_id: Number(form.supplier_id.value), warehouse_id: Number(form.warehouse_id.value),
         unit_id: form.unit_id.value ? Number(form.unit_id.value) : null,
+        request_type: form.request_type.value || null,
         order_date: form.order_date.value, expected_date: form.expected_date.value || null, notes: form.notes.value.trim() || null,
       };
       if (admin) {
         await q(sb.rpc('admin_update_po', { p_id: po.id, p_head: head, p_lines: lines }));
+        if (head.request_type !== (po.request_type ?? null)) await q(sb.rpc('admin_set_request_type', { p_kind: 'po', p_id: po.id, p_type: head.request_type ?? '' }));
         return po.id;
       }
       if (po) {
@@ -2181,6 +2197,7 @@ async function pageOrderDetail(el, id) {
       <div><small>${esc(t('supplier'))}</small><strong>${esc(po.suppliers?.name)}</strong><br>${esc(po.suppliers?.phone ?? '')} ${esc(po.suppliers?.email ?? '')}</div>
       <div><small>${esc(t('warehouse'))}</small>${esc(nm(po.warehouses))}</div>
       ${po.unit_id ? `<div><small>${esc(t('bunit'))}</small>${esc(unitLabel(unitById(po.unit_id)))}</div>` : ''}
+      <div><small>${esc(t('req_type'))}</small>${rtBadge(po.request_type) || '—'}</div>
       <div><small>${esc(t('order_date'))}</small>${esc(dt(po.order_date))}</div>
       <div><small>${esc(t('expected_date'))}</small>${esc(dt(po.expected_date))}</div>
       ${po.purchase_requests ? `<div><small>${esc(t('request_doc'))}</small><a href="#/requests/${po.request_id}">${esc(po.purchase_requests.number)}</a></div>` : ''}

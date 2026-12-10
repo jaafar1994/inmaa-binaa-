@@ -540,3 +540,5 @@ td.ln { text-align: center !important; font-weight: 700; color: var(--primary); 
 .ss-opt.on { background: rgba(var(--primary-rgb), .1); }
 .ss-opt.sel { font-weight: 700; color: var(--primary); }
 .ss-empty, .ss-more { padding: 8px 10px; color: var(--muted); font-size: 13px; }
+.badge.rt-maintenance { background: #fff1dc; color: #8a4b00; }
+.badge.rt-contracting { background: #e3ecfa; color: #0b3a75; }
