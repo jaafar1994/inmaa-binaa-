@@ -32,7 +32,7 @@ const today = () => new Date().toISOString().slice(0, 10);
 const xlDate = (v) => { if (!v) return ''; const d = new Date(v); const p = (n) => String(n).padStart(2, '0');
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`; };
 
-const ROLES = ['admin', 'general_manager', 'purchasing', 'storekeeper', 'requester', 'viewer'];
+const ROLES = ['admin', 'general_manager', 'finance', 'purchasing', 'storekeeper', 'requester', 'viewer'];
 const PERMS = {
   warehouses: ['admin', 'storekeeper'],
   buildings: ['admin', 'storekeeper', 'purchasing'],
@@ -44,6 +44,7 @@ const PERMS = {
   rfq: ['admin', 'purchasing'],
   price: ['admin', 'purchasing'],
   gm: ['admin', 'general_manager'],
+  finance: ['admin', 'finance'],
   po: ['admin', 'purchasing'],
   approve: ['admin', 'general_manager'],
   receive: ['admin', 'storekeeper'],
@@ -2054,12 +2055,13 @@ function initLinesEditor(form, withPrice, initial = [], { keepIds = false } = {}
 //  1) requester submits → 2) purchasing manager prices & picks supplier → 3) general manager
 //  approves / rejects / returns → 4) purchasing manager final-approves → purchase order is issued
 // =====================================================================
-const PR_OPEN = ['submitted', 'priced', 'returned', 'gm_approved'];
-const prBadge = (s) => `<span class="badge ${{ submitted: 'warn', priced: 'info', returned: 'danger', gm_approved: 'info', rejected: 'danger', ordered: 'ok', cancelled: '' }[s] ?? ''}">${esc(t(`pst_${s}`))}</span>`;
+const PR_OPEN = ['submitted', 'priced', 'returned', 'gm_approved', 'fin_approved'];
+const prBadge = (s) => `<span class="badge ${{ submitted: 'warn', priced: 'info', returned: 'danger', gm_approved: 'info', fin_approved: 'info', rejected: 'danger', ordered: 'ok', cancelled: '' }[s] ?? ''}">${esc(t(`pst_${s}`))}</span>`;
 const prTotal = (lines) => lines.reduce((s2, l) => s2 + Number(l.quantity) * Number(l.unit_price || 0), 0);
 // Statuses waiting for the current user's action
 function myInbox() {
-  return [...(can('price') ? ['submitted', 'returned'] : []), ...(can('gm') ? ['priced'] : []), ...(can('price') ? ['gm_approved'] : [])];
+  return [...(can('price') ? ['submitted', 'returned'] : []), ...(can('gm') ? ['priced'] : []),
+    ...(can('finance') ? ['gm_approved'] : []), ...(can('price') ? ['fin_approved'] : [])];
 }
 const PR_SELECT = '*, warehouses(code,name_ar,name_en,kind), suppliers(name), requester:profiles!purchase_requests_requested_by_fkey(full_name)';
 
@@ -2378,7 +2380,7 @@ async function pageRequests(el, id) {
       <div class="btn-row">
         ${can('pr') || can('rfq') ? `<button class="btn" id="add-rfq">📋 ${esc(t('rfq_new'))}</button>` : ''}
         ${can('pr') ? `<button class="btn primary" id="add">+ ${esc(t('new_request'))}</button>` : ''}</div></div>
-    <div class="workflow-strip">${[1, 2, 3, 4].map((n) => `<div><b>${n}</b><span>${esc(t(`step${n}`))}</span><small>${esc(t(`step${n}_who`))}</small></div>`).join('<i>›</i>')}</div>
+    <div class="workflow-strip">${[1, 2, 3, 4, 5].map((n) => `<div><b>${n}</b><span>${esc(t(`step${n}`))}</span><small>${esc(t(`step${n}_who`))}</small></div>`).join('<i>›</i>')}</div>
     <div class="tabs">
       ${inbox.length ? `<button data-tab="inbox">${esc(t('tab_inbox'))} (${rows.filter((r) => inbox.includes(r.status)).length})</button>` : ''}
       <button data-tab="open">${esc(t('tab_open'))} (${rows.filter((r) => PR_OPEN.includes(r.status)).length})</button>
@@ -2461,8 +2463,8 @@ async function pageRequests(el, id) {
 
 function prStepper(r) {
   // step index of current status
-  const cur = { submitted: 2, returned: 2, priced: 3, gm_approved: 4, ordered: 5, rejected: 3, cancelled: 1 }[r.status];
-  return `<div class="stepper">${[1, 2, 3, 4].map((n) => {
+  const cur = { submitted: 2, returned: 2, priced: 3, gm_approved: 4, fin_approved: 5, ordered: 6, rejected: r.fin_at ? 4 : 3, cancelled: 1 }[r.status];
+  return `<div class="stepper">${[1, 2, 3, 4, 5].map((n) => {
     let cls = n < cur ? 'done' : n === cur ? 'current' : '';
     if (n === cur && (r.status === 'rejected' || r.status === 'cancelled')) cls = 'stopped';
     if (r.status === 'cancelled' && n === 1) cls = 'stopped';
@@ -2482,7 +2484,8 @@ async function pageRequestDetail(el, id) {
   const mine = r.requested_by === state.session.user.id;
   const canPrice = can('price') && ['submitted', 'returned'].includes(s);
   const canGM = can('gm') && s === 'priced';
-  const canFinal = can('price') && s === 'gm_approved';
+  const canFin = can('finance') && s === 'gm_approved';
+  const canFinal = can('price') && s === 'fin_approved';
   const lines = r.purchase_request_lines;
   const hasPrices = lines.some((l) => l.unit_price != null);
 
@@ -2541,7 +2544,7 @@ async function pageRequestDetail(el, id) {
     ${canGM ? `
     <div class="card card-pad action-panel gm">
       <h3>${esc(t('step3'))} — ${esc(t('step3_who'))}</h3>
-      <label class="field"><span>${esc(t('comment'))}</span><textarea id="gm-comment" rows="2" placeholder="${esc(t('comment_required_hint'))}"></textarea></label>
+      <label class="field"><span>${esc(t('comment'))}</span><textarea class="decide-comment" rows="2" placeholder="${esc(t('comment_required_hint'))}"></textarea></label>
       <div class="btn-row">
         <button class="btn primary" data-gm="gm_approve">✓ ${esc(t('gm_approve'))}</button>
         <button class="btn" data-gm="gm_return">↺ ${esc(t('gm_return'))}</button>
@@ -2549,9 +2552,20 @@ async function pageRequestDetail(el, id) {
       </div>
     </div>` : ''}
 
+    ${canFin ? `
+    <div class="card card-pad action-panel gm fin">
+      <h3>${esc(t('step4'))} — ${esc(t('step4_who'))}</h3>
+      <label class="field"><span>${esc(t('comment'))}</span><textarea class="decide-comment" rows="2" placeholder="${esc(t('comment_required_hint'))}"></textarea></label>
+      <div class="btn-row">
+        <button class="btn primary" data-gm="fin_approve">✓ ${esc(t('gm_approve'))}</button>
+        <button class="btn" data-gm="fin_return">↺ ${esc(t('gm_return'))}</button>
+        <button class="btn danger" data-gm="fin_reject">✕ ${esc(t('gm_reject'))}</button>
+      </div>
+    </div>` : ''}
+
     ${canFinal ? `
     <div class="card card-pad action-panel final">
-      <h3>${esc(t('step4'))} — ${esc(t('step4_who'))}</h3>
+      <h3>${esc(t('step5'))} — ${esc(t('step5_who'))}</h3>
       <p class="hint" style="margin:0 0 12px">${esc(t('final_hint'))}</p>
       <button class="btn primary" id="final-btn">✓ ${esc(t('final_approve'))}</button>
     </div>` : ''}
@@ -2597,10 +2611,11 @@ async function pageRequestDetail(el, id) {
     }; });
   }
   $$('[data-gm]', el).forEach((b) => { b.onclick = async () => {
-    const comment = $('#gm-comment', el).value.trim();
+    const box = $('.decide-comment', b.closest('.action-panel'));
+    const comment = box.value.trim();
     const action = b.dataset.gm;
-    if (action !== 'gm_approve' && !comment) { toast(t('err_NEED_COMMENT'), true); $('#gm-comment', el).focus(); return; }
-    if (!(await confirmBox(`${t(action)}${state.lang === 'ar' ? '؟' : '?'}`))) return;
+    if (!action.endsWith('_approve') && !comment) { toast(t('err_NEED_COMMENT'), true); box.focus(); return; }
+    if (!(await confirmBox(`${t(action.replace(/^fin_/, 'gm_'))}${state.lang === 'ar' ? '؟' : '?'}`))) return;
     try { await act(action, comment); refresh(); } catch (e) { toast(errMsg(e), true); }
   }; });
   $('#final-btn', el)?.addEventListener('click', async () => {
@@ -2616,7 +2631,7 @@ async function pageRequestDetail(el, id) {
   });
   $('[data-act=wa]', el)?.addEventListener('click', () => {
     // who acts next on this request
-    const next = { submitted: ['purchasing'], returned: ['purchasing'], priced: ['general_manager'], gm_approved: ['purchasing'], ordered: ['storekeeper'] }[s] ?? [];
+    const next = { submitted: ['purchasing'], returned: ['purchasing'], priced: ['general_manager'], gm_approved: ['finance'], fin_approved: ['purchasing'], ordered: ['storekeeper'] }[s] ?? [];
     const total = prTotal(lines);
     const msg = [t('wa_greeting'), `${t(`wa_pr_${s}`)}`, `${t('request_doc')}: ${r.number}`,
       r.request_type ? `${t('req_type')}: ${t(`rt_${r.request_type}`)}` : '',
@@ -2684,7 +2699,7 @@ function adminPrForm(r) {
 async function approvalSignatures(requestId) {
   const ev = await q(sb.from('purchase_request_events').select('action, created_at, profiles(full_name, signature)').eq('request_id', requestId).order('id'));
   const last = (a) => [...ev].reverse().find((e) => e.action === a);
-  const boxes = [['sig_requester', last('submit')], ['sig_purchasing', last('price')], ['sig_gm', last('gm_approve')], ['sig_final', last('final_approve')]];
+  const boxes = [['sig_requester', last('submit')], ['sig_purchasing', last('price')], ['sig_gm', last('gm_approve')], ['sig_finance', last('fin_approve')], ['sig_final', last('final_approve')]];
   return sigGrid(boxes.map(([k, e]) => ({ label: t(k), name: e?.profiles?.full_name, sig: e?.profiles?.signature, at: e?.created_at })));
 }
 function sigGrid(boxes) {
@@ -2975,7 +2990,7 @@ async function buildPoPdf(po) {
   if (po.request_id) {
     const ev = await q(sb.from('purchase_request_events').select('action, created_at, profiles(full_name, signature)').eq('request_id', po.request_id).order('id'));
     const last = (a) => [...ev].reverse().find((e) => e.action === a);
-    sigs = [['sig_requester', last('submit')], ['sig_purchasing', last('price')], ['sig_gm', last('gm_approve')], ['sig_final', last('final_approve')]]
+    sigs = [['sig_requester', last('submit')], ['sig_purchasing', last('price')], ['sig_gm', last('gm_approve')], ['sig_finance', last('fin_approve')], ['sig_final', last('final_approve')]]
       .map(([k, e]) => ({ label: t(k), name: e?.profiles?.full_name, sig: e?.profiles?.signature, at: e?.created_at }));
   } else {
     sigs = [{ label: t('sig_created'), name: po.creator?.full_name, sig: po.creator?.signature, at: po.created_at },
@@ -3552,7 +3567,7 @@ async function pageReports(el, tab = 'valuation') {
 // ---- Per-account permissions (ضبط الصلاحيات) ----
 const PERM_GROUPS = [
   { title: 'perm_pages', keys: ['view_stock', 'view_movements', 'view_buildings', 'view_items', 'view_categories', 'view_warehouses', 'view_requests', 'view_orders', 'view_suppliers', 'view_reports'] },
-  { title: 'perm_purchasing', keys: ['pr', 'see_all_pr', 'rfq', 'price', 'gm', 'po', 'approve'] },
+  { title: 'perm_purchasing', keys: ['pr', 'see_all_pr', 'rfq', 'price', 'gm', 'finance', 'po', 'approve'] },
   { title: 'perm_inventory', keys: ['receive', 'move', 'warehouses', 'buildings', 'items', 'categories', 'suppliers'] },
   { title: 'perm_other', keys: ['delete'] },
 ];
