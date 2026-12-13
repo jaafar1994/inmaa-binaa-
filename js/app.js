@@ -2977,16 +2977,17 @@ async function renderDocPdf(spec) {
   const footer = () => pages.forEach((pc, i) => {
     c = pc; ctx = pc.getContext('2d');
     hline(PDF_H - 70, LINE, 1);
-    text(`${spec.number} — ${today()}`, M, PDF_H - 40, { size: 17, color: MUTED, dir: 'ltr' });
+    text(spec.number ? `${spec.number} — ${today()}` : today(), M, PDF_H - 40, { size: 17, color: MUTED, dir: 'ltr' });
     text(`${i + 1} / ${pages.length}`, PDF_W - M, PDF_H - 40, { size: 17, color: MUTED, align: 'end', dir: 'ltr' });
   });
   const LIMIT = PDF_H - 100;
 
   newPage();
   y += 60;
-  text(`${spec.title}  ${spec.number}`, M, y, { size: 38, weight: 800, color: NAVY, font: FB });
+  text(spec.number ? `${spec.title}  ${spec.number}` : spec.title, M, y, { size: 38, weight: 800, color: NAVY, font: FB });
   if (spec.status) text(spec.status, PDF_W - M, y, { size: 22, weight: 700, color: MUTED, align: 'end' });
   y += 30;
+  if (spec.subtitle) { text(spec.subtitle, M, y + 14, { size: 20, color: MUTED, max: CW }); y += 40; }
   const colW = CW / 2;
   spec.meta.forEach(([k, v], i) => {
     const cx = M + (i % 2) * colW; const cy = y + 20 + Math.floor(i / 2) * 62;
@@ -2995,29 +2996,55 @@ async function renderDocPdf(spec) {
   });
   y += 20 + Math.ceil(spec.meta.length / 2) * 62 + 24;
 
-  const cols = spec.cols;
-  const colX = []; let acc = M;
-  cols.forEach(([, f]) => { colX.push(acc); acc += f * CW; });
-  const cellX = (i) => (cols[i][2] === 'end' ? colX[i] + cols[i][1] * CW - 10 : colX[i] + 10);
-  const head = () => {
-    ctx.fillStyle = SAND; ctx.fillRect(M, y, CW, 50);
-    cols.forEach(([h], i) => text(h, cellX(i), y + 33, { size: 18, weight: 700, color: '#5b4a2a', align: cols[i][2] }));
-    y += 50;
-  };
-  head();
-  const RH = spec.rowHeight ?? 48;
-  spec.rows.forEach((vals) => {
-    if (y + RH > LIMIT - 60) { newPage(); y += 30; head(); }
-    vals.forEach((v, k) => text(v, cellX(k), y + RH / 2 + 8, { size: 20, weight: k === 0 ? 700 : 500, color: k === 0 ? NAVY : INK, align: cols[k][2], max: cols[k][1] * CW - 20 }));
-    // empty cells to be filled by hand get a dotted line
-    vals.forEach((v, k) => {
-      if (v !== '' || !spec.fillBlanks) return;
-      const x0 = colX[k] + 10; const x1 = colX[k] + cols[k][1] * CW - 10;
-      ctx.setLineDash([3, 4]); ctx.strokeStyle = '#b9a77f'; ctx.lineWidth = 1; ctx.beginPath();
-      ctx.moveTo(rtl ? PDF_W - x1 : x0, y + RH - 12); ctx.lineTo(rtl ? PDF_W - x0 : x1, y + RH - 12); ctx.stroke(); ctx.setLineDash([]);
+  // one table: { title, cols: [[label, widthFraction|null, align]], rows, foot }; null widths are fitted to the content
+  const FS = spec.fontSize ?? 20; const HS = Math.max(FS - 2, 13);
+  const drawTable = ({ title, cols: cols0, rows, foot }) => {
+    if (title) {
+      if (y + 140 > LIMIT) { newPage(); y += 30; }
+      y += 16; text(title, M, y + 22, { size: 24, weight: 800, color: NAVY, font: FB }); y += 40;
+    }
+    let cols = cols0;
+    if (cols.some(([, f]) => f == null)) {
+      const need = cols.map(([h], k) => {
+        ctx.font = `700 ${HS}px ${F}`; let w = ctx.measureText(String(h ?? '')).width;
+        ctx.font = `500 ${FS}px ${F}`;
+        [...rows.slice(0, 300), ...(foot ? [foot] : [])].forEach((r) => { w = Math.max(w, ctx.measureText(String(r[k] ?? '')).width); });
+        return Math.min(w + 24, CW * 0.45);
+      });
+      const sum = need.reduce((a, b) => a + b, 0);
+      cols = cols.map(([h, , a], k) => [h, need[k] / sum, a]);
+    }
+    const colX = []; let acc = M;
+    cols.forEach(([, f]) => { colX.push(acc); acc += f * CW; });
+    const cellX = (i) => (cols[i][2] === 'end' ? colX[i] + cols[i][1] * CW - 10 : colX[i] + 10);
+    const head = () => {
+      ctx.fillStyle = SAND; ctx.fillRect(M, y, CW, 50);
+      cols.forEach(([h], i) => text(h, cellX(i), y + 33, { size: HS, weight: 700, color: '#5b4a2a', align: cols[i][2], max: cols[i][1] * CW - 20 }));
+      y += 50;
+    };
+    head();
+    const RH = spec.rowHeight ?? (FS >= 20 ? 48 : 42);
+    if (!rows.length) { text(t('no_data'), M + 10, y + 34, { size: FS, color: MUTED }); y += RH; }
+    rows.forEach((vals) => {
+      if (y + RH > LIMIT - 60) { newPage(); y += 30; head(); }
+      vals.forEach((v, k) => text(v, cellX(k), y + RH / 2 + 8, { size: FS, weight: k === 0 ? 700 : 500, color: k === 0 ? NAVY : INK, align: cols[k][2], max: cols[k][1] * CW - 20 }));
+      // empty cells to be filled by hand get a dotted line
+      vals.forEach((v, k) => {
+        if (v !== '' || !spec.fillBlanks) return;
+        const x0 = colX[k] + 10; const x1 = colX[k] + cols[k][1] * CW - 10;
+        ctx.setLineDash([3, 4]); ctx.strokeStyle = '#b9a77f'; ctx.lineWidth = 1; ctx.beginPath();
+        ctx.moveTo(rtl ? PDF_W - x1 : x0, y + RH - 12); ctx.lineTo(rtl ? PDF_W - x0 : x1, y + RH - 12); ctx.stroke(); ctx.setLineDash([]);
+      });
+      y += RH; hline(y, '#ece3d2', 1);
     });
-    y += RH; hline(y, '#ece3d2', 1);
-  });
+    if (foot && rows.length) {
+      if (y + RH > LIMIT) { newPage(); y += 30; }
+      ctx.fillStyle = SAND; ctx.fillRect(M, y, CW, RH); hline(y, NAVY, 2);
+      foot.forEach((v, k) => text(v, cellX(k), y + RH / 2 + 8, { size: FS, weight: 800, color: NAVY, align: cols[k][2], max: cols[k][1] * CW - 20 }));
+      y += RH;
+    }
+  };
+  (spec.tables ?? [{ cols: spec.cols, rows: spec.rows }]).forEach(drawTable);
   if (spec.total) {
     if (y + 60 > LIMIT) { newPage(); y += 30; }
     hline(y, NAVY, 3);
@@ -3391,7 +3418,7 @@ async function pageReports(el, tab = 'valuation') {
   const labels = { valuation: 'rep_valuation', low: 'rep_low', consumption: 'rep_consumption', units: 'rep_units', movements: 'rep_movements', purchases: 'rep_purchases' };
   el.innerHTML = `
     <div class="page-head"><h1>${esc(t('reports'))}</h1>
-      <button class="btn" id="csv">${'⤓ ' + esc(t('export_excel'))}</button><button class="btn" onclick="window.print()">${esc(t('print'))}</button></div>
+      <button class="btn" id="csv">${'⤓ ' + esc(t('export_excel'))}</button><button class="btn" id="pdf">${'⤓ ' + esc(t('export_pdf'))}</button><button class="btn" onclick="window.print()">${esc(t('print'))}</button></div>
     <div class="tabs no-print">${tabs.map((k) => `<button class="${k === tab ? 'active' : ''}" data-tab="${k}">${esc(t(labels[k]))}</button>`).join('')}</div>
     <div class="card"><div id="rep-filters"></div><div id="rep"></div></div>`;
   $$('[data-tab]', el).forEach((b) => { b.onclick = () => { location.hash = `#/reports/${b.dataset.tab}`; }; });
@@ -3399,8 +3426,30 @@ async function pageReports(el, tab = 'valuation') {
   let csv = { headers: [], rows: [] };
   let csvTitle = '';
   $('#csv', el).onclick = () => downloadExcel(`report_${tab}`, csv.headers, csv.rows, csvTitle || t(labels[tab]));
+  // PDF: the tables shown on screen, as displayed (same engine as the purchase order PDF)
+  let pdfTabs = [];
+  $('#pdf', el).onclick = async () => {
+    if (!pdfTabs.length) { toast(t('no_data'), true); return; }
+    const btn = $('#pdf', el); btn.disabled = true;
+    try {
+      const sub = $('#rep .rep-sub', el)?.textContent.trim();
+      const from = $('#from', el)?.value; const to = $('#to', el)?.value;
+      const wide = Math.max(...pdfTabs.map((x) => x.cols.length)) > 6;
+      const file = await renderDocPdf({
+        number: '', title: csvTitle || t(labels[tab]), fileName: `report_${tab}_${today()}.pdf`,
+        subtitle: sub || (from || to ? `${from ? dt(from) : '…'} – ${to ? dt(to) : '…'}` : ''),
+        meta: [[t('date'), dt(today())]],
+        tables: pdfTabs, fontSize: wide ? 16 : 20,
+      });
+      const a = document.createElement('a'); a.href = URL.createObjectURL(file); a.download = file.name;
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    } catch (e) { toast(errMsg(e), true); } finally { btn.disabled = false; }
+  };
   const table = (headers, rows, numCols = [], foot = null) => {
     csv = { headers, rows: rows.map((r) => r.map((c) => (typeof c === 'object' && c ? c.v : c))) };
+    pdfTabs.push({ cols: headers.map((h, i) => [h, null, numCols.includes(i) ? 'end' : 'start']),
+      rows: rows.map((r) => r.map((c) => String((typeof c === 'object' && c ? c.d : c) ?? ''))), foot: foot?.map((c) => String(c ?? '')) });
     if (!rows.length) return `<div class="empty">${esc(t('no_data'))}</div>`;
     return `<div class="table-wrap"><table><thead><tr>${headers.map((h, i) => `<th class="${numCols.includes(i) ? 'num' : ''}">${esc(h)}</th>`).join('')}</tr></thead>
       <tbody>${rows.map((r) => `<tr>${r.map((c, i) => `<td class="${numCols.includes(i) ? 'num' : ''}">${esc(typeof c === 'object' && c ? c.d : c)}</td>`).join('')}</tr>`).join('')}</tbody>
@@ -3409,6 +3458,7 @@ async function pageReports(el, tab = 'valuation') {
   const N = (v, d = 3) => ({ v, d: num(v, d) });
 
   if (tab === 'valuation' || tab === 'low') {
+    pdfTabs = [];
     let rows = await q(sb.from('v_item_totals').select('*').eq('active', true).order('sku'));
     if (tab === 'low') rows = rows.filter((r) => r.below_reorder && Number(r.reorder_level) > 0);
     const total = rows.reduce((s, r) => s + Number(r.total_value || 0), 0);
@@ -3435,7 +3485,7 @@ async function pageReports(el, tab = 'valuation') {
     ${tab === 'consumption' ? `<select id="bld">${options(state.refs.buildings, { label: (b) => `${b.code} — ${nm(b)}`, empty: `${t('building')}: ${t('all')}` })}</select>` : ''}
     <button class="btn primary" id="run">${esc(t('run'))}</button></div>`;
   const run = async () => {
-    csvTitle = '';
+    csvTitle = ''; pdfTabs = [];
     const from = $('#from', el).value;
     const to = $('#to', el).value;
     if (tab === 'units') return runUnits(from, to);
@@ -3604,6 +3654,7 @@ async function pageReports(el, tab = 'valuation') {
     const t1 = table(H1, R1, [3, 4], [t('total'), '', '', '', money(matTotal)]);
     const t2 = table(H2, R2, [4], [t('total'), '', '', '', money(livePr.reduce((s2, r) => s2 + prTotal(r.purchase_request_lines), 0))]);
     const t3 = table(H3, R3, [5], [t('total'), '', '', '', '', money(livePo.reduce((s2, o) => s2 + poTotal(o.purchase_order_lines), 0))]);
+    [rt ? `${t('unit_consumed')} (${t('all_types')})` : t('unit_consumed'), t('requests'), t('orders')].forEach((x, i) => { if (pdfTabs[i]) pdfTabs[i].title = x; });
     $('#rep', el).innerHTML = `<div class="rep-sub"><strong>${esc(b.code)} — ${esc(nm(b))}</strong> · ${esc(t('bunit'))}: <strong>${esc(unitLabel(u))}</strong>${period}</div>
       <div class="grid kpis rep-kpis">
         ${kpi(t('consumed_value'), money(matTotal))}
