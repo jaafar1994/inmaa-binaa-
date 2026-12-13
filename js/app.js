@@ -2075,13 +2075,36 @@ function rfqSuppliersPicker(selected = [], exclude = []) {
   const ex = new Set(exclude.map(Number));
   const list = state.refs.suppliers.filter((x) => !ex.has(x.id) && (x.active !== false || sel.has(x.id)));
   return `<div class="field full"><span>${esc(t('rfq_pick_suppliers'))} <small class="muted">(${esc(t('rfq_pick_hint'))})</small></span>
-    <input type="search" class="sup-filter" placeholder="🔍 ${esc(t('search'))}">
-    <div class="sup-pick">${list.map((x) => `<label class="sup-opt" data-name="${esc(normAr(x.name))}"><input type="checkbox" name="sup" value="${x.id}" ${sel.has(x.id) ? 'checked' : ''}>
-      <span>${esc(x.name)}</span>${x.phone ? `<small class="muted" dir="ltr">${esc(x.phone)}</small>` : ''}</label>`).join('') || `<div class="empty">${esc(t('no_data'))}</div>`}</div></div>`;
+    <div class="msel">
+      <div class="msel-box" tabindex="0" role="button"><span class="msel-chips"></span><span class="msel-caret">▾</span></div>
+      <div class="msel-panel" hidden>
+        <input type="search" class="sup-filter" placeholder="🔍 ${esc(t('search'))}">
+        <div class="msel-list">${list.map((x) => `<label class="sup-opt" data-name="${esc(normAr(`${x.name} ${x.phone ?? ''}`))}"><input type="checkbox" name="sup" value="${x.id}" data-label="${esc(x.name)}" ${sel.has(x.id) ? 'checked' : ''}>
+          <span>${esc(x.name)}</span>${x.phone ? `<small class="muted" dir="ltr">${esc(x.phone)}</small>` : ''}</label>`).join('') || `<div class="empty">${esc(t('no_data'))}</div>`}</div>
+      </div>
+    </div></div>`;
 }
 function bindSuppliersPicker(form) {
-  const f = $('.sup-filter', form);
-  if (f) f.oninput = () => { const w = normAr(f.value); $$('.sup-opt', form).forEach((o) => { o.hidden = !!w && !o.dataset.name.includes(w); }); };
+  const box = $('.msel', form);
+  if (!box) return;
+  const panel = $('.msel-panel', box); const f = $('.sup-filter', box); const chips = $('.msel-chips', box);
+  const draw = () => {
+    const on = $$('[name=sup]:checked', box);
+    chips.innerHTML = on.length ? on.map((c) => `<span class="msel-chip">${esc(c.dataset.label)}<b data-un="${c.value}">×</b></span>`).join('')
+      : `<span class="muted">— ${esc(t('rfq_pick_placeholder'))} —</span>`;
+  };
+  const openP = (v) => { panel.hidden = !v; box.classList.toggle('open', v); if (v) { f.value = ''; f.dispatchEvent(new Event('input')); f.focus(); } };
+  $('.msel-box', box).onclick = (e) => {
+    const un = e.target.closest('[data-un]');
+    if (un) { e.stopPropagation(); $(`[name=sup][value="${un.dataset.un}"]`, box).checked = false; draw(); return; }
+    openP(panel.hidden);
+  };
+  $('.msel-box', box).onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openP(panel.hidden); } };
+  f.oninput = () => { const w = normAr(f.value); $$('.sup-opt', box).forEach((o) => { o.hidden = !!w && !o.dataset.name.includes(w); }); };
+  f.onkeydown = (e) => { if (e.key === 'Escape') { e.stopPropagation(); openP(false); } if (e.key === 'Enter') e.preventDefault(); };
+  box.addEventListener('change', draw);
+  document.addEventListener('mousedown', (e) => { if (!box.contains(e.target)) openP(false); });
+  draw();
 }
 const pickedSuppliers = (form) => $$('[name=sup]:checked', form).map((x) => Number(x.value));
 
