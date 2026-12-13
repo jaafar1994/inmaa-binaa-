@@ -373,7 +373,7 @@ function searchableSelect(sel) {
 }
 // Units of measure (الوحدات) — stored in Arabic
 const UNITS = [['حبة', 'Piece'], ['كيس', 'Bag'], ['متر', 'Meter'], ['كرتون', 'Carton'], ['علبة', 'Box'],
-  ['ربطة', 'Bundle'], ['لفة', 'Roll'], ['برميل', 'Barrel'], ['درام', 'Drum'], ['طبلية', 'Pallet'], ['درب', 'Darb'], ['طن', 'Ton']];
+  ['ربطة', 'Bundle'], ['لفة', 'Roll'], ['برميل', 'Barrel'], ['درام', 'Drum'], ['طبلية', 'Pallet'], ['درب', 'Darb'], ['طن', 'Ton'], ['كيلو', 'Kilo'], ['نساف', 'Truckload']];
 function unitOptions(current) {
   const v = current || 'حبة';
   const list = UNITS.some(([ar]) => ar === v) ? UNITS : [...UNITS, [v, v]]; // keep an older unit when editing
