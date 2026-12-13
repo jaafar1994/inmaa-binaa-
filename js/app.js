@@ -41,6 +41,9 @@ const dupNameIds = () => {
   state.refs.items.forEach((i) => { const k = normName(i.name_ar); if (k) by.set(k, [...(by.get(k) ?? []), i.id]); });
   return new Set([...by.values()].filter((ids) => ids.length > 1).flat());
 };
+// stock quantity colour: green above 20, yellow at exactly 20, red below 20
+const QTY_LIMIT = 20;
+const qtyCls = (v) => { const n = Number(v); return n > QTY_LIMIT ? 'qty-hi' : n === QTY_LIMIT ? 'qty-eq' : 'qty-lo'; };
 const sortCode = (rows) => rows.sort((a, b) => String(a.code ?? '').localeCompare(String(b.code ?? ''), undefined, { numeric: true }));
 // Plain sortable date-time for Excel: 2026-12-05 14:30
 const xlDate = (v) => { if (!v) return ''; const d = new Date(v); const p = (n) => String(n).padStart(2, '0');
@@ -1235,7 +1238,7 @@ async function pageBuildingDetail(el, id) {
         <th>${esc(t('sku'))}</th><th>${esc(t('item'))}</th><th class="num">${esc(t('quantity'))}</th><th>${esc(t('unit'))}</th>
         <th class="num">${esc(t('unit_cost'))}</th><th class="num">${esc(t('value'))}</th></tr></thead><tbody>
       ${stock.filter((r) => Number(r.quantity) !== 0).map((r) => `<tr><td>${esc(r.sku)}</td><td>${esc(nm(r, 'item_name'))}</td>
-        <td class="num">${num(r.quantity, 3)}</td><td>${esc(r.unit)}</td><td class="num">${num(r.unit_cost)}</td><td class="num">${num(r.stock_value)}</td></tr>`).join('')
+        <td class="num"><span class="qty ${qtyCls(r.quantity)}">${num(r.quantity, 3)}</span></td><td>${esc(r.unit)}</td><td class="num">${num(r.unit_cost)}</td><td class="num">${num(r.stock_value)}</td></tr>`).join('')
         || `<tr><td colspan="99" class="empty">${esc(t('site_empty'))}</td></tr>`}
       </tbody><tfoot><tr><td colspan="5">${esc(t('total'))}</td><td class="num">${esc(money(stockValue))}</td></tr></tfoot></table></div></div>
     <div class="card card-pad" id="tab-moves" hidden>${movementsTable(moves)}</div>
@@ -1979,7 +1982,7 @@ async function pageStock(el) {
       && (!low || Number(r.quantity) <= Number(r.reorder_level)));
     $('#tbody', el).innerHTML = list.length ? list.map((r) => `<tr>
       <td>${esc(r.sku)}</td><td>${esc(nm(r, 'item_name'))}</td><td>${esc(nm(r, 'category_name'))}</td><td>${esc(nm(r, 'warehouse_name'))}</td>
-      <td class="num ${Number(r.quantity) <= Number(r.reorder_level) ? 'neg' : ''}">${num(r.quantity, 3)}</td><td>${esc(r.unit)}</td>
+      <td class="num"><span class="qty ${qtyCls(r.quantity)}">${num(r.quantity, 3)}</span></td><td>${esc(r.unit)}</td>
       <td class="num">${num(r.unit_cost)}</td><td class="num">${num(r.stock_value)}</td></tr>`).join('')
       : `<tr><td colspan="99" class="empty">${esc(t('no_data'))}</td></tr>`;
     $('#tfoot', el).innerHTML = `<tr><td colspan="7">${esc(t('total'))}</td><td class="num">${esc(money(list.reduce((s, r) => s + Number(r.stock_value || 0), 0)))}</td></tr>`;
