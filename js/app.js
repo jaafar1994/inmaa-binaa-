@@ -747,9 +747,30 @@ async function onSession(session) {
       state.profile = await q(sb.from('profiles').select('*').eq('id', session.user.id).single());
       await loadRefs();
       startNotifications();
+      startPresence();
     } catch (e) { toast(errMsg(e), true); }
   }
   render();
+}
+
+// ---- Presence (آخر ظهور): ping every minute while the site is open and visible ----
+let presenceTimer = null;
+function startPresence() {
+  const ping = () => { if (document.visibilityState === 'visible' && state.session) sb.rpc('touch_presence').then(() => {}, () => {}); };
+  clearInterval(presenceTimer);
+  ping();
+  presenceTimer = setInterval(ping, 60_000);
+  if (!startPresence.bound) { document.addEventListener('visibilitychange', ping); startPresence.bound = true; }
+}
+const ONLINE_MS = 3 * 60_000;
+function lastSeenHtml(ts) {
+  if (!ts) return `<span class="presence never">${esc(t('seen_never'))}</span>`;
+  const diff = Date.now() - new Date(ts).getTime();
+  if (diff < ONLINE_MS) return `<span class="presence on"><i></i>${esc(t('online_now'))}</span>`;
+  const rtf = new Intl.RelativeTimeFormat(state.lang === 'ar' ? 'ar' : 'en', { numeric: 'auto' });
+  const m = Math.round(diff / 60_000); const h = Math.round(diff / 3_600_000); const d = Math.round(diff / 86_400_000);
+  const rel = m < 60 ? rtf.format(-m, 'minute') : h < 24 ? rtf.format(-h, 'hour') : d < 30 ? rtf.format(-d, 'day') : dt(ts);
+  return `<span class="presence off" title="${esc(dt(ts, true))}"><i></i>${esc(t('last_seen'))}: ${esc(rel)}</span><br><small class="muted">${esc(dt(ts, true))}</small>`;
 }
 
 // =====================================================================
@@ -3617,21 +3638,33 @@ function permissionsDialog(u, role) {
 async function pageUsers(el) {
   if (!can('users')) { location.hash = '#/dashboard'; return; }
   const rows = await q(sb.from('profiles').select('*').order('created_at'));
+  const onlineCount = (list) => list.filter((u) => u.active && (u.id === state.session.user.id || (u.last_seen_at && Date.now() - new Date(u.last_seen_at).getTime() < ONLINE_MS))).length;
   el.innerHTML = `
-    <div class="page-head"><h1>${esc(t('users'))}</h1></div>
+    <div class="page-head"><h1>${esc(t('users'))}</h1><span class="presence on big" id="online-count"><i></i>${esc(t('online_count'))}: ${onlineCount(rows)}</span></div>
     <div class="card"><div class="table-wrap"><table><thead><tr>
-      <th>${esc(t('full_name'))}</th><th>${esc(t('email'))}</th><th>${esc(t('whatsapp'))}</th><th>${esc(t('role'))}</th><th>${esc(t('active'))}</th><th>${esc(t('permissions'))}</th><th>${esc(t('signature'))}</th><th>${esc(t('date'))}</th><th></th>
+      <th>${esc(t('presence'))}</th><th>${esc(t('full_name'))}</th><th>${esc(t('email'))}</th><th>${esc(t('whatsapp'))}</th><th>${esc(t('role'))}</th><th>${esc(t('active'))}</th><th>${esc(t('permissions'))}</th><th>${esc(t('signature'))}</th><th>${esc(t('date'))}</th><th></th>
     </tr></thead><tbody>
       ${rows.map((u) => `<tr data-id="${u.id}">
-        <td><input name="full_name" value="${esc(u.full_name)}"></td><td>${esc(u.email)}</td>
+        <td class="presence-cell">${lastSeenHtml(u.id === state.session.user.id ? new Date().toISOString() : u.last_seen_at)}</td>
+        <td><input name="full_name" value="${esc(u.full_name)}" style="min-width:140px"></td><td>${esc(u.email)}</td>
         <td><input name="whatsapp" type="tel" dir="ltr" placeholder="9xxxxxxx" value="${esc(u.whatsapp ?? '')}" style="min-width:130px"></td>
-        <td><select name="role">${ROLES.map((r) => `<option value="${r}" ${u.role === r ? 'selected' : ''}>${esc(t(`role_${r}`))}</option>`).join('')}</select></td>
+        <td><select name="role" style="min-width:140px">${ROLES.map((r) => `<option value="${r}" ${u.role === r ? 'selected' : ''}>${esc(t(`role_${r}`))}</option>`).join('')}</select></td>
         <td><input type="checkbox" name="active" ${u.active ? 'checked' : ''} style="width:auto"></td>
         <td><button type="button" class="btn sm" data-perms="${u.id}">🔐 ${esc(t('permissions'))}${Object.keys(u.perms || {}).length && u.role !== 'admin' ? ` <span class="badge info">${Object.keys(u.perms).length}</span>` : ''}</button></td>
         <td><button type="button" class="sig-thumb" data-sig="${u.id}" title="${esc(t('e_signature'))}">${u.signature ? `<img src="${esc(u.signature)}" alt="">` : `<span>✍️ ${esc(t('add_signature'))}</span>`}</button></td>
         <td>${esc(dt(u.created_at))}</td>
         <td><button class="btn sm primary" data-save>${esc(t('save'))}</button></td></tr>`).join('')}
     </tbody></table></div></div>`;
+  // refresh only the presence column every 30 s while this page is open
+  clearInterval(pageUsers.timer);
+  pageUsers.timer = setInterval(async () => {
+    if (!document.body.contains(el) || !location.hash.startsWith('#/users')) { clearInterval(pageUsers.timer); return; }
+    try {
+      const ps = await q(sb.from('profiles').select('id, active, last_seen_at'));
+      ps.forEach((u) => { if (u.id === state.session.user.id) u.last_seen_at = new Date().toISOString(); const c = $(`tr[data-id="${u.id}"] .presence-cell`, el); if (c) c.innerHTML = lastSeenHtml(u.last_seen_at); });
+      const oc = $('#online-count', el); if (oc) oc.innerHTML = `<i></i>${esc(t('online_count'))}: ${onlineCount(ps)}`;
+    } catch { /* ignore */ }
+  }, 30_000);
   $$('[data-perms]', el).forEach((b) => { b.onclick = async () => {
     const u = rows.find((x) => x.id === b.dataset.perms);
     const tr = b.closest('tr');
