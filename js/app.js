@@ -14,7 +14,7 @@ const state = {
   lang: localStorage.getItem('lang') || 'ar',
   session: null,
   profile: null,
-  refs: { warehouses: [], categories: [], items: [], suppliers: [], buildings: [], priceStats: {}, bunits: [], warranties: [] },
+  refs: { warehouses: [], categories: [], items: [], suppliers: [], buildings: [], priceStats: {}, bunits: [], warranties: [], supplierItems: [] },
 };
 
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -309,6 +309,9 @@ function searchableSelect(sel) {
   };
   let shown = [];
   let active = 0;
+  let allItems = false;                 // false → only the chosen supplier's items (when it has some)
+  const supSel = sel.form?.elements?.supplier_id;
+  const preferred = () => (supSel && supSel.value && sel.name === 'litem' ? supplierItemIds(supSel.value) : null);
   const place = () => {
     const r = inp.getBoundingClientRect();
     const below = window.innerHeight - r.bottom;
@@ -319,12 +322,17 @@ function searchableSelect(sel) {
   };
   const draw = () => {
     const words = normAr(inp.value === label() ? '' : inp.value).split(' ').filter(Boolean);
-    shown = [...sel.options].filter((o) => o.value && words.every((w) => hay(o).includes(w)));
+    const pref = preferred();
+    const usePref = !!(pref && pref.size && !allItems);
+    shown = [...sel.options].filter((o) => o.value && words.every((w) => hay(o).includes(w)) && (!usePref || pref.has(Number(o.value))));
     active = Math.max(0, shown.findIndex((o) => o.value === sel.value));
-    list.innerHTML = shown.length
+    const toggle = pref && pref.size ? `<div class="ss-toggle" data-toggle="1">${usePref
+      ? `📦 ${esc(t('sup_items_only').replace('{n}', pref.size))} — <u>${esc(t('show_all_items'))}</u>`
+      : `${esc(t('all_items_shown'))} — <u>${esc(t('show_sup_items'))}</u>`}</div>` : '';
+    list.innerHTML = toggle + (shown.length
       ? shown.slice(0, 80).map((o, i) => `<div class="ss-opt ${i === active ? 'on' : ''} ${o.value === sel.value ? 'sel' : ''}" data-v="${esc(o.value)}">${esc(o.textContent)}</div>`).join('')
         + (shown.length > 80 ? `<div class="ss-more">+${shown.length - 80}</div>` : '')
-      : `<div class="ss-empty">${esc(t('no_results'))}</div>`;
+      : `<div class="ss-empty">${esc(t('no_results'))}${usePref ? ` — <u data-toggle="1">${esc(t('show_all_items'))}</u>` : ''}</div>`);
     place();
     list.hidden = false;
     list.querySelector('.on')?.scrollIntoView({ block: 'nearest' });
@@ -342,6 +350,7 @@ function searchableSelect(sel) {
   };
   inp.value = label();
   inp.addEventListener('focus', () => { inp.select(); draw(); });
+  inp.addEventListener('click', () => { if (list.hidden) draw(); });   // reopen after Escape / a pick while still focused
   inp.addEventListener('input', draw);
   inp.addEventListener('blur', () => setTimeout(close, 120));
   inp.addEventListener('keydown', (e) => {
@@ -352,6 +361,7 @@ function searchableSelect(sel) {
   });
   list.addEventListener('mousedown', (e) => {
     e.preventDefault();
+    if (e.target.closest('[data-toggle]')) { allItems = !allItems; draw(); return; }
     const o = e.target.closest('.ss-opt');
     if (o) choose(o.dataset.v);
   });
@@ -481,7 +491,7 @@ function readFields(form, fields) {
 //  Reference data (cached lookups)
 // =====================================================================
 async function loadRefs() {
-  const [warehouses, categories, items, suppliers, buildings, priceRows, bunits, warranties] = await Promise.all([
+  const [warehouses, categories, items, suppliers, buildings, priceRows, bunits, warranties, supplierItems] = await Promise.all([
     q(sb.from('warehouses').select('*').order('code')),
     q(sb.from('categories').select('*').order('name_ar')),
     q(sb.from('items').select('*').order('sku')),
@@ -490,10 +500,14 @@ async function loadRefs() {
     q(sb.from('v_item_price_stats').select('*')),
     q(sb.from('building_units').select('*').order('id')),
     q(sb.from('unit_warranties').select('*').order('end_date')),
+    q(sb.from('supplier_items').select('supplier_id, item_id, last_price, last_date')),
   ]);
   const priceStats = Object.fromEntries(priceRows.map((r) => [r.item_id, r]));
-  Object.assign(state.refs, { warehouses, categories, items, suppliers, buildings, priceStats, bunits, warranties });
+  Object.assign(state.refs, { warehouses, categories, items, suppliers, buildings, priceStats, bunits, warranties, supplierItems });
 }
+// items a supplier is known to sell
+const supplierItemIds = (sid) => new Set(state.refs.supplierItems.filter((x) => x.supplier_id === Number(sid)).map((x) => x.item_id));
+
 // ---- Warranties (الكفالات) ----
 const wState = (w, d = today()) => (d < w.start_date ? 'upcoming' : d > w.end_date ? 'expired' : 'active');
 const wBadge = (w) => `<span class="badge ${{ active: 'ok', upcoming: 'info', expired: 'danger' }[wState(w)]}">${esc(t(`w_${wState(w)}`))}</span>`;
@@ -795,7 +809,7 @@ async function crudPage(el, cfg) {
       <div class="toolbar"><input id="search" placeholder="${esc(t('search'))}"></div>
       <div class="table-wrap"><table class="crud-table">
         <thead><tr>${cfg.columns.map((c) => `<th class="${colCls(c)}">${esc(t(c.label || c.k))}</th>`).join('')}
-          ${canWrite ? `<th class="act">${esc(t('actions'))}</th>` : ''}</tr></thead>
+          ${canWrite || cfg.extra ? `<th class="act">${esc(t('actions'))}</th>` : ''}</tr></thead>
         <tbody id="tbody"></tbody>
       </table></div>
     </div>`;
@@ -805,9 +819,10 @@ async function crudPage(el, cfg) {
     const list = rows.filter((r) => !term || cfg.columns.some((c) => String(c.text ? c.text(r) : r[c.k] ?? '').toLowerCase().includes(term)));
     $('#tbody', el).innerHTML = list.length ? list.map((r) => `
       <tr>${cfg.columns.map((c) => `<td class="${colCls(c)}">${cell(c, r)}</td>`).join('')}
-        ${canWrite ? `<td class="act"><div class="act-btns">
-          <button class="btn sm" data-edit="${r.id}" title="${esc(t('edit'))}">✎ <span>${esc(t('edit'))}</span></button>
-          ${can('delete') ? `<button class="btn sm danger" data-del="${r.id}" title="${esc(t('delete'))}">✕ <span>${esc(t('delete'))}</span></button>` : ''}
+        ${canWrite || cfg.extra ? `<td class="act"><div class="act-btns">
+          ${cfg.extra ? `<button class="btn sm" data-extra="${r.id}">${cfg.extra.label(r)}</button>` : ''}
+          ${canWrite ? `<button class="btn sm" data-edit="${r.id}" title="${esc(t('edit'))}">✎ <span>${esc(t('edit'))}</span></button>` : ''}
+          ${canWrite && can('delete') ? `<button class="btn sm danger" data-del="${r.id}" title="${esc(t('delete'))}">✕ <span>${esc(t('delete'))}</span></button>` : ''}
         </div></td>` : ''}
       </tr>`).join('') : `<tr><td colspan="99" class="empty">${esc(t('no_data'))}</td></tr>`;
   };
@@ -834,13 +849,22 @@ async function crudPage(el, cfg) {
   $('#search', el).oninput = (e) => { term = e.target.value.trim().toLowerCase(); draw(); };
   $('#csv', el).onclick = () => downloadExcel(cfg.table, cfg.columns.map((c) => t(c.label || c.k)),
     rows.map((r) => cfg.columns.map((c) => (c.text ? c.text(r) : r[c.k]))), t(cfg.title));
+  if (cfg.extra) {
+    $('#tbody', el).addEventListener('click', async (e) => {
+      const b = e.target.closest('[data-extra]');
+      if (!b) return;
+      const row = rows.find((r) => String(r.id) === b.dataset.extra);
+      if (await cfg.extra.onClick(row)) await reload();
+    });
+  }
   if (canWrite) {
     $('#add', el).onclick = () => edit(null);
     $('#tbody', el).onclick = async (e) => {
-      const id = e.target.dataset.edit || e.target.dataset.del;
-      if (!id) return;
+      const b = e.target.closest('[data-edit],[data-del]');
+      if (!b) return;
+      const id = b.dataset.edit || b.dataset.del;
       const row = rows.find((r) => String(r.id) === id);
-      if (e.target.dataset.edit) return edit(row);
+      if (b.dataset.edit) return edit(row);
       if (await confirmBox(t('confirm_delete'))) {
         try { await q(sb.from(cfg.table).delete().eq('id', row.id)); toast(t('deleted')); await reload(); }
         catch (err) { toast(errMsg(err), true); }
@@ -871,9 +895,50 @@ function pageCategories(el) {
   });
 }
 
+async function supplierItemsDialog(sup) {
+  const canW = can('suppliers') || can('po') || can('price');
+  for (;;) {
+    const rows = await q(sb.from('supplier_items').select('id, item_id, last_price, last_date, items(sku,name_ar,name_en,unit)').eq('supplier_id', sup.id));
+    rows.sort((a, b) => String(a.items?.sku ?? '').localeCompare(String(b.items?.sku ?? ''), undefined, { numeric: true }));
+    let again = false;
+    await openModal({
+      title: `📦 ${t('sup_items')} — ${sup.name}`, wide: true, footer: true,
+      body: `<p class="hint">${esc(t('sup_items_hint'))}</p>
+        ${canW ? `<div class="sup-add-row"><select id="si-item"><option value="">—</option>${state.refs.items.filter((i) => !rows.some((r) => r.item_id === i.id)).map((i) => `<option value="${i.id}">${esc(itemLabel(i))}</option>`).join('')}</select>
+          <button type="button" class="btn primary sm" id="si-add">+ ${esc(t('add'))}</button></div>` : ''}
+        <div class="table-wrap"><table><thead><tr><th class="ln">#</th><th>${esc(t('item'))}</th><th>${esc(t('unit'))}</th><th class="num">${esc(t('last_price'))}</th><th>${esc(t('date'))}</th><th></th></tr></thead><tbody>
+        ${rows.map((r, i) => `<tr><td class="ln">${i + 1}</td><td>${esc(`${r.items?.sku ?? ''} — ${nm(r.items)}`)}</td><td>${esc(r.items?.unit ?? '')}</td>
+          <td class="num">${r.last_price != null ? num(r.last_price) : '—'}</td><td>${esc(r.last_date ? dt(r.last_date) : '—')}</td>
+          <td class="actions">${canW ? `<button type="button" class="btn sm danger" data-si-del="${r.id}">✕</button>` : ''}</td></tr>`).join('')
+          || `<tr><td colspan="99" class="empty">${esc(t('sup_items_empty'))}</td></tr>`}
+        </tbody></table></div>`,
+      onOpen: (form, close) => {
+        const sel = $('#si-item', form);
+        if (sel) searchableSelect(sel);
+        $('#si-add', form)?.addEventListener('click', async () => {
+          if (!sel.value) { toast(t('err_required'), true); return; }
+          try { await q(sb.from('supplier_items').insert({ supplier_id: sup.id, item_id: Number(sel.value) })); again = true; close(null); }
+          catch (e) { toast(errMsg(e), true); }
+        });
+        $$('[data-si-del]', form).forEach((b) => { b.onclick = async () => {
+          try { await q(sb.from('supplier_items').delete().eq('id', Number(b.dataset.siDel))); again = true; close(null); }
+          catch (e) { toast(errMsg(e), true); }
+        }; });
+      },
+    });
+    if (!again) break;
+  }
+  await loadRefs();
+  return true;
+}
+
 async function pageSuppliers(el) {
   await crudPage(el, {
     table: 'suppliers', title: 'suppliers', perm: 'suppliers', order: 'name',
+    extra: {
+      label: (r) => `📦 <span>${esc(t('sup_items'))}</span> <b class="si-count">${state.refs.supplierItems.filter((x) => x.supplier_id === r.id).length}</b>`,
+      onClick: (r) => supplierItemsDialog(r),
+    },
     columns: [{ k: 'name' }, { k: 'contact_person' }, { k: 'phone' }, { k: 'email' }, { k: 'address' },
       { k: 'active', render: (r) => yesNo(r.active), text: (r) => (r.active ? t('yes') : t('no')) }],
     fields: [{ k: 'name', req: true, full: true }, { k: 'contact_person' }, { k: 'phone' }, { k: 'email', type: 'email' },
