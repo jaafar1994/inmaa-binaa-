@@ -93,7 +93,7 @@ function toast(msg, isError = false) {
 function errMsg(e) {
   const m = e?.message || String(e);
   for (const code of ['INSUFFICIENT_STOCK', 'NOT_ALLOWED', 'OVER_RECEIPT', 'SAME_WAREHOUSE', 'LAST_ADMIN',
-    'PR_NOT_APPROVED', 'INVALID_STATUS', 'PO_NOT_RECEIVABLE', 'NEED_SUPPLIER', 'NEED_PRICES', 'NEED_LINES', 'RFQ_EMPTY', 'NEED_COMMENT', 'NEED_CHEQUE', 'UNIT_MISMATCH', 'PR_HAS_PO', 'LINE_RECEIVED', 'QTY_BELOW_RECEIVED', 'PO_RECEIVED_WH', 'OLD_XLS', 'NOT_XLSX', 'NO_HEADER']) {
+    'PR_NOT_APPROVED', 'INVALID_STATUS', 'PO_NOT_RECEIVABLE', 'NEED_SUPPLIER', 'NEED_PRICES', 'NEED_LINES', 'RFQ_EMPTY', 'NEED_COMMENT', 'NEED_CHEQUE', 'UNIT_MISMATCH', 'PR_HAS_PO', 'LINE_RECEIVED', 'QTY_BELOW_RECEIVED', 'PO_RECEIVED_WH', 'OLD_XLS', 'NOT_XLSX', 'NO_HEADER', 'EMAIL_DOMAIN_NOT_ALLOWED']) {
     if (m.includes(code)) return t(`err_${code}`);
   }
   if (e?.code === '23505') return t('err_duplicate');
@@ -755,11 +755,13 @@ function renderAuth(mode = 'login') {
         const { error } = await sb.auth.signInWithPassword({ email: f.email.value.trim(), password: f.password.value });
         if (error) throw error;
       } else {
+        const { data: okDomain, error: dErr } = await sb.rpc('email_domain_allowed', { p_email: f.email.value.trim() });
+        if (!dErr && okDomain === false) throw new Error('EMAIL_DOMAIN_NOT_ALLOWED');
         const { data, error } = await sb.auth.signUp({
           email: f.email.value.trim(), password: f.password.value,
           options: { data: { full_name: f.full_name.value.trim() } },
         });
-        if (error) throw error;
+        if (error) throw (/database error saving new user/i.test(error.message) ? new Error('EMAIL_DOMAIN_NOT_ALLOWED') : error);
         if (!data.session) { toast(t('check_email')); renderAuth('login'); }
       }
     } catch (err) { toast(errMsg(err), true); } finally { btn.disabled = false; }
@@ -3788,12 +3790,48 @@ function permissionsDialog(u, role) {
   });
 }
 
+// Allowed e-mail domains (admin): only these can create an account (enforced in the database)
+async function domainsDialog() {
+  let list = [];
+  await openModal({
+    title: t('allowed_domains'),
+    body: `<p class="hint">${esc(t('domains_hint'))}</p>
+      <div id="dom-list"></div>
+      <div class="toolbar" style="margin-top:12px"><input id="dom-new" dir="ltr" placeholder="example.com" style="flex:1">
+        <button type="button" class="btn primary" id="dom-add">+ ${esc(t('add'))}</button></div>`,
+    onOpen: async (form) => {
+      const draw = async () => {
+        list = await q(sb.from('allowed_domains').select('domain, created_at').order('domain'));
+        $('#dom-list', form).innerHTML = list.length ? `<div class="table-wrap"><table><tbody>${list.map((d) => `<tr>
+          <td dir="ltr" style="text-align:start">@${esc(d.domain)}</td><td>${esc(dt(d.created_at))}</td>
+          <td class="act"><button type="button" class="btn sm danger" data-dom="${esc(d.domain)}">✕ ${esc(t('delete'))}</button></td></tr>`).join('')}</tbody></table></div>`
+          : `<div class="empty">${esc(t('no_data'))}</div>`;
+        $$('[data-dom]', form).forEach((b) => { b.onclick = async () => {
+          if (list.length <= 1) { toast(t('domains_last'), true); return; }
+          // second click confirms (a confirm box would replace this dialog)
+          if (!b.dataset.sure) { b.dataset.sure = '1'; b.textContent = `${t('confirm_delete')}`; return; }
+          try { await q(sb.from('allowed_domains').delete().eq('domain', b.dataset.dom)); await draw(); } catch (e) { toast(errMsg(e), true); }
+        }; });
+      };
+      $('#dom-add', form).onclick = async () => {
+        const v = $('#dom-new', form).value.trim().toLowerCase().replace(/^.*@/, '');
+        if (!/^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/.test(v)) { toast(t('domains_bad'), true); return; }
+        try { await q(sb.from('allowed_domains').insert({ domain: v })); $('#dom-new', form).value = ''; toast(t('saved')); await draw(); }
+        catch (e) { toast(errMsg(e), true); }
+      };
+      $('#dom-new', form).onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); $('#dom-add', form).click(); } };
+      try { await draw(); } catch (e) { toast(errMsg(e), true); }
+    },
+  });
+}
+
 async function pageUsers(el) {
   if (!can('users')) { location.hash = '#/dashboard'; return; }
   const rows = await q(sb.from('profiles').select('*').order('created_at'));
   const onlineCount = (list) => list.filter((u) => u.active && (u.id === state.session.user.id || (u.last_seen_at && Date.now() - new Date(u.last_seen_at).getTime() < ONLINE_MS))).length;
   el.innerHTML = `
-    <div class="page-head"><h1>${esc(t('users'))}</h1><span class="presence on big" id="online-count"><i></i>${esc(t('online_count'))}: ${onlineCount(rows)}</span></div>
+    <div class="page-head"><h1>${esc(t('users'))}</h1><span class="presence on big" id="online-count"><i></i>${esc(t('online_count'))}: ${onlineCount(rows)}</span>
+      ${state.profile.role === 'admin' ? `<button class="btn" id="domains">🌐 ${esc(t('allowed_domains'))}</button>` : ''}</div>
     <div class="card"><div class="table-wrap"><table><thead><tr>
       <th>${esc(t('presence'))}</th><th>${esc(t('full_name'))}</th><th>${esc(t('email'))}</th><th>${esc(t('whatsapp'))}</th><th>${esc(t('role'))}</th><th>${esc(t('active'))}</th><th>${esc(t('permissions'))}</th><th>${esc(t('signature'))}</th><th>${esc(t('date'))}</th><th></th>
     </tr></thead><tbody>
@@ -3818,6 +3856,7 @@ async function pageUsers(el) {
       const oc = $('#online-count', el); if (oc) oc.innerHTML = `<i></i>${esc(t('online_count'))}: ${onlineCount(ps)}`;
     } catch { /* ignore */ }
   }, 30_000);
+  $('#domains', el)?.addEventListener('click', () => domainsDialog());
   $$('[data-perms]', el).forEach((b) => { b.onclick = async () => {
     const u = rows.find((x) => x.id === b.dataset.perms);
     const tr = b.closest('tr');
