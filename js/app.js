@@ -28,6 +28,8 @@ const dt = (v, withTime = false) => (v ? new Date(v).toLocaleString(locale(), wi
   ? { dateStyle: 'medium', timeStyle: 'short' } : { dateStyle: 'medium' }) : '');
 const nm = (row, base = 'name') => (row ? (state.lang === 'ar' ? row[`${base}_ar`] : row[`${base}_en`] || row[`${base}_ar`]) : '');
 const today = () => new Date().toISOString().slice(0, 10);
+// item codes in number order (1, 2, … 10, 11) instead of text order (1, 10, 11, … 2)
+const sortSku = (rows) => rows.sort((a, b) => String(a.sku ?? '').localeCompare(String(b.sku ?? ''), undefined, { numeric: true }));
 // Plain sortable date-time for Excel: 2026-12-05 14:30
 const xlDate = (v) => { if (!v) return ''; const d = new Date(v); const p = (n) => String(n).padStart(2, '0');
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`; };
@@ -494,7 +496,7 @@ async function loadRefs() {
   const [warehouses, categories, items, suppliers, buildings, priceRows, bunits, warranties, supplierItems] = await Promise.all([
     q(sb.from('warehouses').select('*').order('code')),
     q(sb.from('categories').select('*').order('name_ar')),
-    q(sb.from('items').select('*').order('sku')),
+    q(sb.from('items').select('*').order('sku')).then(sortSku),
     q(sb.from('suppliers').select('*').order('name')),
     q(sb.from('buildings').select('*').order('code')),
     q(sb.from('v_item_price_stats').select('*')),
@@ -795,7 +797,7 @@ const WRAP_COLS = ['name_ar', 'name_en', 'name', 'notes', 'address', 'location',
 const colCls = (c) => [c.num ? 'num' : '', c.wrap || WRAP_COLS.includes(c.k) ? 'wrap' : ''].filter(Boolean).join(' ');
 async function crudPage(el, cfg) {
   const canWrite = can(cfg.perm);
-  const fetchRows = () => { const qb = sb.from(cfg.table).select(cfg.select || '*').order(cfg.order || 'id'); return q(cfg.filter ? cfg.filter(qb) : qb); };
+  const fetchRows = () => { const qb = sb.from(cfg.table).select(cfg.select || '*').order(cfg.order || 'id'); return q(cfg.filter ? cfg.filter(qb) : qb).then((r) => (cfg.order === 'sku' ? sortSku(r) : r)); };
   let rows = await fetchRows();
   let term = '';
 
@@ -1151,7 +1153,7 @@ async function pageBuildingDetail(el, id) {
   if (!b) { location.hash = '#/buildings'; return; }
   const wh = b.warehouse_id;
   const [stock, moves, orders, units] = await Promise.all([
-    q(sb.from('v_stock').select('*').eq('warehouse_id', wh).order('sku')),
+    q(sb.from('v_stock').select('*').eq('warehouse_id', wh).order('sku')).then(sortSku),
     q(sb.from('stock_movements').select('*, items(sku,name_ar,name_en,unit,unit_cost), warehouses(code), profiles(full_name)')
       .eq('warehouse_id', wh).order('created_at', { ascending: false }).limit(300)),
     q(sb.from('purchase_orders').select('id, number, status, order_date, suppliers(name), purchase_order_lines(quantity,unit_price)')
@@ -1916,7 +1918,7 @@ function movementsTable(rows) {
 //  Stock
 // =====================================================================
 async function pageStock(el) {
-  const rows = await q(sb.from('v_stock').select('*').order('sku'));
+  const rows = sortSku(await q(sb.from('v_stock').select('*').order('sku')));
   el.innerHTML = `
     <div class="page-head"><h1>${esc(t('stock'))}</h1>
       ${can('move') ? `<button class="btn" id="xl-import">⤒ ${esc(t('upload_excel'))}</button>` : ''}<button class="btn" id="csv">${'⤓ ' + esc(t('export_excel'))}</button></div>
@@ -3459,7 +3461,7 @@ async function pageReports(el, tab = 'valuation') {
 
   if (tab === 'valuation' || tab === 'low') {
     pdfTabs = [];
-    let rows = await q(sb.from('v_item_totals').select('*').eq('active', true).order('sku'));
+    let rows = sortSku(await q(sb.from('v_item_totals').select('*').eq('active', true).order('sku')));
     if (tab === 'low') rows = rows.filter((r) => r.below_reorder && Number(r.reorder_level) > 0);
     const total = rows.reduce((s, r) => s + Number(r.total_value || 0), 0);
     $('#rep', el).innerHTML = tab === 'valuation'
