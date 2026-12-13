@@ -601,3 +601,21 @@ td.ln { text-align: center !important; font-weight: 700; color: var(--primary); 
 .presence.never { color: #a8a29e; font-weight: 500; }
 .presence.big { background: #ecfdf3; border: 1px solid #bbf7d0; padding: 6px 12px; border-radius: 999px; font-size: 14px; }
 @keyframes pulse-dot { 50% { box-shadow: 0 0 0 6px rgba(34, 197, 94, 0); } }
+/* compact list tables: every column visible, actions pinned at the end */
+.crud-table th, .crud-table td { padding: 9px 9px; }
+.crud-table th { white-space: normal; line-height: 1.35; vertical-align: bottom; min-width: 56px; }
+.crud-table td { font-size: 14px; }
+.crud-table td.wrap, .crud-table th.wrap { white-space: normal; min-width: 150px; max-width: 300px; line-height: 1.5; }
+.crud-table th.act, .crud-table td.act { position: sticky; inset-inline-end: 0; z-index: 1; width: 1%; }
+.crud-table td.act { background: var(--surface); box-shadow: 8px 0 12px -10px rgba(0,0,0,.25); }
+[dir=ltr] .crud-table td.act { box-shadow: -8px 0 12px -10px rgba(0,0,0,.25); }
+.crud-table tr:hover td.act { background: #fbf7ef; }
+.act-btns { display: flex; gap: 6px; flex-wrap: nowrap; }
+.act-btns .btn { white-space: nowrap; }
+@media screen and (max-width: 1500px) { .act-btns .btn span { display: none; } .act-btns .btn { padding-inline: 10px; } }
+@media screen and (max-width: 760px) {
+  table.rt.crud-table td.act { position: static; width: auto; box-shadow: none; background: transparent; }
+  table.rt.crud-table td.wrap { min-width: 0; max-width: none; text-align: end; }
+  table.rt.crud-table td { padding: 8px 0; }
+  .act-btns .btn span { display: inline; }
+}

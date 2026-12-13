@@ -776,6 +776,9 @@ function lastSeenHtml(ts) {
 // =====================================================================
 //  Generic CRUD page
 // =====================================================================
+// long text columns wrap; numbers stay on one line
+const WRAP_COLS = ['name_ar', 'name_en', 'name', 'notes', 'address', 'location', 'email', 'contact'];
+const colCls = (c) => [c.num ? 'num' : '', c.wrap || WRAP_COLS.includes(c.k) ? 'wrap' : ''].filter(Boolean).join(' ');
 async function crudPage(el, cfg) {
   const canWrite = can(cfg.perm);
   const fetchRows = () => { const qb = sb.from(cfg.table).select(cfg.select || '*').order(cfg.order || 'id'); return q(cfg.filter ? cfg.filter(qb) : qb); };
@@ -790,9 +793,9 @@ async function crudPage(el, cfg) {
     ${state.profile.role === 'viewer' ? `<div class="notice">${esc(t('viewer_notice'))}</div>` : ''}
     <div class="card">
       <div class="toolbar"><input id="search" placeholder="${esc(t('search'))}"></div>
-      <div class="table-wrap"><table>
-        <thead><tr>${cfg.columns.map((c) => `<th class="${c.num ? 'num' : ''}">${esc(t(c.label || c.k))}</th>`).join('')}
-          ${canWrite ? `<th>${esc(t('actions'))}</th>` : ''}</tr></thead>
+      <div class="table-wrap"><table class="crud-table">
+        <thead><tr>${cfg.columns.map((c) => `<th class="${colCls(c)}">${esc(t(c.label || c.k))}</th>`).join('')}
+          ${canWrite ? `<th class="act">${esc(t('actions'))}</th>` : ''}</tr></thead>
         <tbody id="tbody"></tbody>
       </table></div>
     </div>`;
@@ -801,10 +804,10 @@ async function crudPage(el, cfg) {
   const draw = () => {
     const list = rows.filter((r) => !term || cfg.columns.some((c) => String(c.text ? c.text(r) : r[c.k] ?? '').toLowerCase().includes(term)));
     $('#tbody', el).innerHTML = list.length ? list.map((r) => `
-      <tr>${cfg.columns.map((c) => `<td class="${c.num ? 'num' : ''}">${cell(c, r)}</td>`).join('')}
-        ${canWrite ? `<td><div class="btn-row">
-          <button class="btn sm" data-edit="${r.id}">${esc(t('edit'))}</button>
-          ${can('delete') ? `<button class="btn sm danger" data-del="${r.id}">${esc(t('delete'))}</button>` : ''}
+      <tr>${cfg.columns.map((c) => `<td class="${colCls(c)}">${cell(c, r)}</td>`).join('')}
+        ${canWrite ? `<td class="act"><div class="act-btns">
+          <button class="btn sm" data-edit="${r.id}" title="${esc(t('edit'))}">✎ <span>${esc(t('edit'))}</span></button>
+          ${can('delete') ? `<button class="btn sm danger" data-del="${r.id}" title="${esc(t('delete'))}">✕ <span>${esc(t('delete'))}</span></button>` : ''}
         </div></td>` : ''}
       </tr>`).join('') : `<tr><td colspan="99" class="empty">${esc(t('no_data'))}</td></tr>`;
   };
