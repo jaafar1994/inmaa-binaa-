@@ -79,7 +79,7 @@ function toast(msg, isError = false) {
 function errMsg(e) {
   const m = e?.message || String(e);
   for (const code of ['INSUFFICIENT_STOCK', 'NOT_ALLOWED', 'OVER_RECEIPT', 'SAME_WAREHOUSE', 'LAST_ADMIN',
-    'PR_NOT_APPROVED', 'INVALID_STATUS', 'PO_NOT_RECEIVABLE', 'NEED_SUPPLIER', 'NEED_PRICES', 'NEED_LINES', 'NEED_COMMENT', 'NEED_CHEQUE', 'UNIT_MISMATCH', 'PR_HAS_PO', 'LINE_RECEIVED', 'QTY_BELOW_RECEIVED', 'PO_RECEIVED_WH', 'OLD_XLS', 'NOT_XLSX', 'NO_HEADER']) {
+    'PR_NOT_APPROVED', 'INVALID_STATUS', 'PO_NOT_RECEIVABLE', 'NEED_SUPPLIER', 'NEED_PRICES', 'NEED_LINES', 'RFQ_EMPTY', 'NEED_COMMENT', 'NEED_CHEQUE', 'UNIT_MISMATCH', 'PR_HAS_PO', 'LINE_RECEIVED', 'QTY_BELOW_RECEIVED', 'PO_RECEIVED_WH', 'OLD_XLS', 'NOT_XLSX', 'NO_HEADER']) {
     if (m.includes(code)) return t(`err_${code}`);
   }
   if (e?.code === '23505') return t('err_duplicate');
@@ -2222,23 +2222,19 @@ function rfqForm(r = null) {
       bindSuppliersPicker(form);
     },
     onSubmit: async (form) => {
+      // a row with an item but no quantity (or a quantity with no item) is an error, not silently dropped
+      const half = $$('#lines tr', form).some((tr) => {
+        const it = $('[name=litem]', tr).value, qty = Number($('[name=lqty]', tr).value);
+        return (it && !(qty > 0)) || (!it && qty > 0);
+      });
       const lines = getLines().map((l) => ({ item_id: l.item_id, quantity: l.quantity, unit: l.unit }));
-      if (!lines.length) { toast(t('err_NEED_LINES'), true); return false; }
+      if (!lines.length || half) { toast(t('err_RFQ_EMPTY'), true); return false; }
       const head = {
         warehouse_id: Number(form.warehouse_id.value), unit_id: form.unit_id.value ? Number(form.unit_id.value) : null,
         request_type: form.request_type.value || null, needed_by: form.needed_by.value || null, notes: form.notes.value.trim() || null,
       };
-      let id = r?.id;
-      if (r) {
-        await q(sb.from('rfqs').update(head).eq('id', r.id));
-        await q(sb.from('rfq_lines').delete().eq('rfq_id', r.id));
-      } else {
-        const row = await q(sb.from('rfqs').insert({ ...head, created_by: state.session.user.id }).select().single());
-        id = row.id;
-      }
-      await q(sb.from('rfq_lines').insert(lines.map((l) => ({ ...l, rfq_id: id }))));
       const sups = withSup ? pickedSuppliers(form) : [];
-      if (sups.length) await q(sb.from('rfq_suppliers').insert(sups.map((s) => ({ rfq_id: id, supplier_id: s }))));
+      const id = await q(sb.rpc('save_rfq', { p_id: r?.id ?? null, p_head: head, p_lines: lines, p_sups: sups }));
       return id;
     },
   });
