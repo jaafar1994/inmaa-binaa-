@@ -564,3 +564,17 @@ td.ln { text-align: center !important; font-weight: 700; color: var(--primary); 
 .perm-item .perm-src { color: var(--muted); font-size: 11px; white-space: nowrap; }
 .perm-item.custom { border-color: #e0a63a; background: #fff8e8; }
 .perm-item.custom .perm-src { color: #8a5a00; font-weight: 700; }
+/* RFQ supplier picker */
+.sup-filter { margin: 6px 0; }
+.sup-pick { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 6px; max-height: 220px; overflow-y: auto; padding: 2px; }
+.sup-opt { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 10px; background: #fff; cursor: pointer; }
+.sup-opt input { width: auto; }
+.sup-opt span { flex: 1; }
+.sup-opt:has(input:checked) { border-color: var(--primary); background: #eef3fb; }
+.rfq-stepper { flex-wrap: wrap; }
+.rfq-progress { width: 100%; text-align: center; font-size: 13px; margin-top: 6px; }
+.rfq-sec-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.rfq-sec-head h3 { margin: 0; }
+.cmp-table td.best { background: #e7f6ec; color: #166534; font-weight: 700; }
+.cmp-table th.chosen, .cmp-table td.chosen { box-shadow: inset 0 0 0 2px var(--primary); }
+.row-chosen td { background: #eef3fb; }

@@ -41,6 +41,7 @@ const PERMS = {
   suppliers: ['admin', 'purchasing'],
   move: ['admin', 'storekeeper'],
   pr: ['admin', 'purchasing', 'storekeeper', 'requester'],
+  rfq: ['admin', 'purchasing'],
   price: ['admin', 'purchasing'],
   gm: ['admin', 'general_manager'],
   po: ['admin', 'purchasing'],
@@ -64,7 +65,7 @@ const can = (p) => {
   const o = pr.perms?.[p];
   return typeof o === 'boolean' ? o : permDefault(pr.role, p);
 };
-const canView = (page) => page === 'dashboard' || (page === 'users' ? can('users') : can(`view_${page}`));
+const canView = (page) => page === 'dashboard' || (page === 'users' ? can('users') : can(`view_${page === 'rfq' ? 'requests' : page}`));
 
 function toast(msg, isError = false) {
   const el = document.createElement('div');
@@ -649,7 +650,7 @@ function renderLayout() {
 const ROUTES = {
   dashboard: pageDashboard, buildings: pageBuildings, stock: pageStock, movements: pageMovements, items: pageItems,
   categories: pageCategories, warehouses: pageWarehouses, suppliers: pageSuppliers,
-  requests: pageRequests, orders: pageOrders, reports: pageReports, users: pageUsers,
+  requests: pageRequests, orders: pageOrders, reports: pageReports, users: pageUsers, rfq: pageRfq,
 };
 
 async function route() {
@@ -2062,26 +2063,323 @@ function myInbox() {
 }
 const PR_SELECT = '*, warehouses(code,name_ar,name_en,kind), suppliers(name), requester:profiles!purchase_requests_requested_by_fkey(full_name)';
 
+// =====================================================================
+//  طلب عرض سعر فقط (RFQ) — no approvals:
+//  1) anyone who submits purchase requests asks for items  2) purchasing sends to suppliers, records prices, compares, picks the best
+// =====================================================================
+const RFQ_SELECT = '*, warehouses(code,name_ar,name_en,kind), creator:profiles!rfqs_created_by_fkey(full_name), rfq_lines(*, items(sku,name_ar,name_en,unit)), rfq_suppliers(*, suppliers(id,name,phone), rfq_quotes(*))';
+const rfqBadge = (s) => `<span class="badge ${s === 'open' ? 'warn' : 'ok'}">${esc(t(`rfq_${s}`))}</span>`;
+
+function rfqSuppliersPicker(selected = [], exclude = []) {
+  const sel = new Set(selected.map(Number));
+  const ex = new Set(exclude.map(Number));
+  const list = state.refs.suppliers.filter((x) => !ex.has(x.id) && (x.active !== false || sel.has(x.id)));
+  return `<div class="field full"><span>${esc(t('rfq_pick_suppliers'))} <small class="muted">(${esc(t('rfq_pick_hint'))})</small></span>
+    <input type="search" class="sup-filter" placeholder="🔍 ${esc(t('search'))}">
+    <div class="sup-pick">${list.map((x) => `<label class="sup-opt" data-name="${esc(normAr(x.name))}"><input type="checkbox" name="sup" value="${x.id}" ${sel.has(x.id) ? 'checked' : ''}>
+      <span>${esc(x.name)}</span>${x.phone ? `<small class="muted" dir="ltr">${esc(x.phone)}</small>` : ''}</label>`).join('') || `<div class="empty">${esc(t('no_data'))}</div>`}</div></div>`;
+}
+function bindSuppliersPicker(form) {
+  const f = $('.sup-filter', form);
+  if (f) f.oninput = () => { const w = normAr(f.value); $$('.sup-opt', form).forEach((o) => { o.hidden = !!w && !o.dataset.name.includes(w); }); };
+}
+const pickedSuppliers = (form) => $$('[name=sup]:checked', form).map((x) => Number(x.value));
+
+// new / edit (the requester: items only; purchasing may also pick suppliers)
+function rfqForm(r = null) {
+  let getLines;
+  const withSup = can('rfq') && !r;
+  return openModal({
+    title: r ? `${t('edit')} — ${r.number}` : `📋 ${t('rfq_new')}`, wide: true,
+    submitLabel: r ? t('save') : t('submit_request'),
+    body: `<div class="notice">${esc(t('rfq_no_approvals'))}</div>
+      <div class="form-grid">
+        <label class="field req"><span>${esc(t('deliver_to'))}</span><select name="warehouse_id" required>${whOptions({ selected: r?.warehouse_id, empty: '—' })}</select></label>
+        ${unitFieldHtml()}
+        ${reqTypeField(r?.request_type ?? '', false)}
+        <label class="field"><span>${esc(t('rfq_reply_by'))}</span><input type="date" name="needed_by" value="${esc(r?.needed_by ?? '')}"></label>
+        <label class="field full"><span>${esc(t('notes'))}</span><input name="notes" value="${esc(r?.notes ?? '')}"></label>
+        ${withSup ? rfqSuppliersPicker() : ''}
+      </div>
+      <h3>${esc(t('lines'))}</h3>${linesEditorHtml(false)}`,
+    onOpen: (form) => {
+      getLines = initLinesEditor(form, false, r?.rfq_lines ?? []);
+      bindUnitField(form, 'warehouse_id', r?.unit_id);
+      bindSuppliersPicker(form);
+    },
+    onSubmit: async (form) => {
+      const lines = getLines().map((l) => ({ item_id: l.item_id, quantity: l.quantity, unit: l.unit }));
+      if (!lines.length) { toast(t('err_NEED_LINES'), true); return false; }
+      const head = {
+        warehouse_id: Number(form.warehouse_id.value), unit_id: form.unit_id.value ? Number(form.unit_id.value) : null,
+        request_type: form.request_type.value || null, needed_by: form.needed_by.value || null, notes: form.notes.value.trim() || null,
+      };
+      let id = r?.id;
+      if (r) {
+        await q(sb.from('rfqs').update(head).eq('id', r.id));
+        await q(sb.from('rfq_lines').delete().eq('rfq_id', r.id));
+      } else {
+        const row = await q(sb.from('rfqs').insert({ ...head, created_by: state.session.user.id }).select().single());
+        id = row.id;
+      }
+      await q(sb.from('rfq_lines').insert(lines.map((l) => ({ ...l, rfq_id: id }))));
+      const sups = withSup ? pickedSuppliers(form) : [];
+      if (sups.length) await q(sb.from('rfq_suppliers').insert(sups.map((s) => ({ rfq_id: id, supplier_id: s }))));
+      return id;
+    },
+  });
+}
+
+// purchasing enters one supplier's prices
+function rfqQuoteForm(r, x) {
+  const qp = Object.fromEntries((x.rfq_quotes ?? []).map((qq) => [qq.rfq_line_id, qq.unit_price]));
+  return openModal({
+    title: `💰 ${t('rfq_enter_prices')} — ${x.suppliers?.name ?? ''}`, wide: true,
+    body: `<div class="table-wrap"><table class="quote-table"><thead><tr><th class="ln">#</th><th>${esc(t('item'))}</th><th class="num">${esc(t('quantity'))}</th><th>${esc(t('unit'))}</th>
+        <th>${esc(t('unit_price'))}</th><th class="num">${esc(t('total'))}</th></tr></thead><tbody>
+      ${r.rfq_lines.map((l, i) => `<tr><td class="ln">${i + 1}</td><td>${esc(`${l.items?.sku ?? ''} — ${nm(l.items)}`)}</td><td class="num">${num(l.quantity, 3)}</td>
+        <td>${esc(l.unit || l.items?.unit || '')}</td>
+        <td><input type="number" step="0.001" min="0" name="p_${l.id}" value="${qp[l.id] ?? ''}" data-q="${l.quantity}" placeholder="0.000" style="max-width:140px"></td>
+        <td class="num" data-tot="${l.id}">—</td></tr>`).join('')}
+      </tbody><tfoot><tr><td colspan="5"><strong>${esc(t('total'))}</strong></td><td class="num"><strong id="q-sum">—</strong></td></tr></tfoot></table></div>
+      <div class="form-grid" style="margin-top:12px">
+        <label class="field"><span>${esc(t('rfq_delivery_days'))}</span><input type="number" min="0" step="1" name="days" value="${x.delivery_days ?? ''}"></label>
+        <label class="field"><span>${esc(t('notes'))}</span><input name="qnotes" value="${esc(x.quote_notes ?? '')}"></label>
+      </div><p class="hint">${esc(t('rfq_prices_hint'))}</p>`,
+    onOpen: (form) => {
+      const calc = () => {
+        let sum = 0; let any = false;
+        $$('input[name^=p_]', form).forEach((inp) => {
+          const id = inp.name.slice(2); const v = inp.value === '' ? null : Number(inp.value) * Number(inp.dataset.q);
+          $(`[data-tot="${id}"]`, form).textContent = v == null ? '—' : num(v);
+          if (v != null) { sum += v; any = true; }
+        });
+        $('#q-sum', form).textContent = any ? money(sum) : '—';
+      };
+      form.addEventListener('input', calc); calc();
+    },
+    onSubmit: async (form) => {
+      const rows = r.rfq_lines.map((l) => ({ l, v: form[`p_${l.id}`].value })).filter((z) => z.v !== '');
+      await q(sb.from('rfq_quotes').delete().eq('rfq_supplier_id', x.id));
+      if (rows.length) await q(sb.from('rfq_quotes').insert(rows.map((z) => ({ rfq_supplier_id: x.id, rfq_line_id: z.l.id, unit_price: Number(z.v) }))));
+      await q(sb.from('rfq_suppliers').update({
+        quoted_at: rows.length ? new Date().toISOString() : null,
+        delivery_days: form.days.value === '' ? null : Number(form.days.value), quote_notes: form.qnotes.value.trim() || null,
+      }).eq('id', x.id));
+      return true;
+    },
+  });
+}
+
+// price comparison: one column per supplier that quoted, cheapest per line highlighted
+function rfqComparisonHtml(r, canPick) {
+  const sups = r.rfq_suppliers.filter((x) => (x.rfq_quotes ?? []).length);
+  if (!sups.length) return `<div class="empty">${esc(t('rfq_no_quotes'))}</div>`;
+  const price = (x, l) => (x.rfq_quotes.find((qq) => qq.rfq_line_id === l.id)?.unit_price ?? null);
+  const totals = sups.map((x) => r.rfq_lines.reduce((s, l) => s + (price(x, l) == null ? 0 : Number(price(x, l)) * Number(l.quantity)), 0));
+  const complete = sups.map((x) => r.rfq_lines.every((l) => price(x, l) != null));
+  const bestTotal = Math.min(...totals.filter((v, i) => complete[i] && v > 0));
+  return `<div class="table-wrap"><table class="cmp-table"><thead><tr><th class="ln">#</th><th>${esc(t('item'))}</th><th class="num">${esc(t('quantity'))}</th>
+      ${sups.map((x) => `<th class="num ${r.chosen_supplier_id === x.supplier_id ? 'chosen' : ''}">${r.chosen_supplier_id === x.supplier_id ? '✓ ' : ''}${esc(x.suppliers?.name ?? '')}</th>`).join('')}</tr></thead><tbody>
+    ${r.rfq_lines.map((l, i) => {
+      const ps = sups.map((x) => price(x, l));
+      const min = Math.min(...ps.filter((v) => v != null).map(Number));
+      return `<tr><td class="ln">${i + 1}</td><td>${esc(nm(l.items))}</td><td class="num">${num(l.quantity, 3)} ${esc(l.unit || '')}</td>
+        ${ps.map((v, k) => `<td class="num ${v != null && Number(v) === min && ps.filter((z) => z != null).length > 1 ? 'best' : ''} ${r.chosen_supplier_id === sups[k].supplier_id ? 'chosen' : ''}">
+          ${v == null ? '<span class="muted">—</span>' : `${num(v)}<br><small class="muted">${num(Number(v) * Number(l.quantity))}</small>`}</td>`).join('')}</tr>`;
+    }).join('')}</tbody>
+    <tfoot>
+      <tr><td colspan="3"><strong>${esc(t('total'))}</strong></td>${totals.map((v, k) => `<td class="num ${complete[k] && v === bestTotal ? 'best' : ''} ${r.chosen_supplier_id === sups[k].supplier_id ? 'chosen' : ''}">
+        <strong>${money(v)}</strong>${complete[k] ? '' : `<br><small class="muted">${esc(t('rfq_incomplete'))}</small>`}${complete[k] && v === bestTotal ? `<br><span class="badge ok">${esc(t('rfq_lowest'))}</span>` : ''}</td>`).join('')}</tr>
+      <tr><td colspan="3">${esc(t('rfq_delivery_days'))}</td>${sups.map((x) => `<td class="num">${x.delivery_days ?? '—'}</td>`).join('')}</tr>
+      ${sups.some((x) => x.quote_notes) ? `<tr><td colspan="3">${esc(t('notes'))}</td>${sups.map((x) => `<td><small>${esc(x.quote_notes ?? '')}</small></td>`).join('')}</tr>` : ''}
+      ${canPick ? `<tr class="no-print"><td colspan="3"></td>${sups.map((x) => `<td class="num"><button class="btn sm primary" data-pick="${x.supplier_id}">✓ ${esc(t('rfq_choose'))}</button></td>`).join('')}</tr>` : ''}
+    </tfoot></table></div>`;
+}
+
+function rfqStepper(r) {
+  const anyQuote = r.rfq_suppliers.some((x) => (x.rfq_quotes ?? []).length);
+  const st = [['done'], [r.status === 'closed' ? 'done' : 'current']];
+  return `<div class="stepper rfq-stepper">${[[1, 'rfq_step1', 'rfq_step1_who'], [2, 'rfq_step2', 'rfq_step2_who']].map(([n, a, b], i) => `<div class="step ${st[i][0]}">
+    <div class="dot">${st[i][0] === 'done' ? '✓' : n}</div><div class="lbl">${esc(t(a))}<small>${esc(t(b))}</small></div></div>`).join('<div class="bar-line"></div>')}
+    <div class="rfq-progress muted">${esc(t('rfq_progress').replace('{s}', r.rfq_suppliers.filter((x) => x.sent_at).length).replace('{q}', r.rfq_suppliers.filter((x) => (x.rfq_quotes ?? []).length).length).replace('{n}', r.rfq_suppliers.length))}${anyQuote ? '' : ''}</div></div>`;
+}
+
+async function pageRfq(el, id) {
+  if (!id) { location.hash = '#/requests'; return; }
+  await loadRefs();
+  const r = await q(sb.from('rfqs').select(RFQ_SELECT).eq('id', id).single());
+  r.rfq_lines.sort((a, b) => a.id - b.id);
+  r.rfq_suppliers.sort((a, b) => a.id - b.id);
+  const open = r.status === 'open';
+  const canR = can('rfq');
+  const mine = r.created_by === state.session.user.id;
+  const ownerEdit = mine && open && !r.rfq_suppliers.length;
+  const u = r.unit_id ? unitById(r.unit_id) : null;
+  const chosen = r.rfq_suppliers.find((x) => x.supplier_id === r.chosen_supplier_id);
+  el.innerHTML = `
+    <div class="page-head"><a class="btn no-print" href="#/requests" onclick="window.__rfqBack=1">${state.lang === 'ar' ? '→' : '←'} ${esc(t('back'))}</a>
+      <h1>${esc(t('rfq_doc'))} — ${esc(r.number)} ${rfqBadge(r.status)}</h1>
+      <div class="btn-row no-print">
+        ${(canR && open) || ownerEdit ? `<button class="btn" data-act="edit">✎ ${esc(t('edit'))}</button>` : ''}
+        ${canR && can('pr') && !r.pr_id ? `<button class="btn ${open ? '' : 'primary'}" data-act="to-pr">⇢ ${esc(t('rfq_to_pr'))}</button>` : ''}
+        ${canR && !open ? `<button class="btn" data-act="reopen">${esc(t('rfq_reopen'))}</button>` : ''}
+        ${canR || ownerEdit || can('delete') ? `<button class="btn danger" data-act="del">${esc(t('delete'))}</button>` : ''}
+        <button class="btn" onclick="window.print()">${esc(t('print'))}</button>
+      </div></div>
+    ${rfqStepper(r)}
+    <div class="card card-pad meta">
+      <div><small>${esc(t('requested_by'))}</small>${esc(r.creator?.full_name ?? '—')}</div>
+      <div><small>${esc(t('date'))}</small>${esc(dt(r.created_at))}</div>
+      <div><small>${esc(t('deliver_to'))}</small>${esc(r.warehouses ? whLabel(r.warehouses) : '—')}</div>
+      ${u ? `<div><small>${esc(t('bunit'))}</small>${esc(unitLabel(u))}</div>` : ''}
+      <div><small>${esc(t('req_type'))}</small>${rtBadge(r.request_type) || '—'}</div>
+      <div><small>${esc(t('rfq_reply_by'))}</small>${esc(r.needed_by ? dt(r.needed_by) : '—')}</div>
+      ${chosen ? `<div><small>${esc(t('rfq_chosen'))}</small><strong>✓ ${esc(chosen.suppliers?.name ?? '')}</strong></div>` : ''}
+      ${r.pr_id ? `<div><small>${esc(t('request_doc'))}</small><a href="#/requests/${r.pr_id}">${esc(t('open_pr'))}</a></div>` : ''}
+      ${r.notes ? `<div><small>${esc(t('notes'))}</small>${esc(r.notes)}</div>` : ''}
+    </div>
+    <div class="card"><div class="table-wrap"><table><thead><tr>
+      <th class="ln">${esc(t('line_no'))}</th><th>${esc(t('item'))}</th><th class="num">${esc(t('quantity'))}</th><th>${esc(t('unit'))}</th></tr></thead><tbody>
+      ${r.rfq_lines.map((l, i) => `<tr><td class="ln">${i + 1}</td><td>${esc(`${l.items?.sku ?? ''} — ${nm(l.items)}`)}</td>
+        <td class="num">${num(l.quantity, 3)}</td><td>${esc(l.unit || l.items?.unit || '')}</td></tr>`).join('')}
+    </tbody></table></div></div>
+    <div class="card"><div class="card-pad rfq-sec-head"><h3>${esc(t('rfq_suppliers'))}</h3>
+      ${canR && open ? `<button class="btn sm primary no-print" data-act="add-sup">+ ${esc(t('rfq_add_suppliers'))}</button>` : ''}</div>
+      ${canR && open ? `<p class="hint no-print" style="margin:0 16px 8px">${esc(t('rfq_send_hint'))}</p>` : ''}
+      <div class="table-wrap"><table><thead><tr><th>${esc(t('supplier'))}</th><th>${esc(t('phone'))}</th><th>${esc(t('rfq_sent_col'))}</th><th>${esc(t('rfq_quote_col'))}</th><th class="no-print"></th></tr></thead><tbody>
+      ${r.rfq_suppliers.map((x) => `<tr class="${x.supplier_id === r.chosen_supplier_id ? 'row-chosen' : ''}"><td><strong>${x.supplier_id === r.chosen_supplier_id ? '✓ ' : ''}${esc(x.suppliers?.name ?? '')}</strong></td><td dir="ltr">${esc(x.suppliers?.phone ?? '—')}</td>
+        <td>${x.sent_at ? `<span class="badge ok">✓ ${esc(t('rfq_sent'))}</span> <small class="muted">${esc(dt(x.sent_at, true))}</small>` : `<span class="badge">${esc(t('rfq_not_sent'))}</span>`}</td>
+        <td>${(x.rfq_quotes ?? []).length ? `<span class="badge ok">✓ ${esc(t('rfq_quoted'))}</span>` : `<span class="badge">${esc(t('rfq_waiting'))}</span>`}</td>
+        <td class="actions no-print">${canR ? `<button class="btn sm" data-send="${x.id}">📄 ${esc(t('rfq_send'))}</button>
+          ${open ? `<button class="btn sm primary" data-quote="${x.id}">💰 ${esc(t('rfq_enter_prices'))}</button>
+          <button class="btn sm danger" data-rm="${x.id}">✕</button>` : ''}` : ''}</td></tr>`).join('')
+        || `<tr><td colspan="99" class="empty">${esc(t(canR ? 'rfq_no_suppliers' : 'rfq_wait_purchasing'))}</td></tr>`}
+      </tbody></table></div></div>
+    <div class="card"><div class="card-pad"><h3 style="margin:0">⚖ ${esc(t('rfq_compare'))}</h3></div>${rfqComparisonHtml(r, canR && open)}</div>`;
+  const refresh = () => pageRfq(el, id);
+  const wrap = (fn) => async () => { try { await fn(); } catch (e) { toast(errMsg(e), true); } };
+
+  $$('[data-send]', el).forEach((b) => { b.onclick = wrap(async () => {
+    const x = r.rfq_suppliers.find((s) => s.id === Number(b.dataset.send));
+    await sendPdfDialog({
+      title: `${t('rfq_doc')} ${r.number} — ${x.suppliers?.name ?? ''}`,
+      makeFile: () => buildRfqPdf(r, x.suppliers),
+      caption: t('rfq_caption').replace('{num}', `${t('rfq_doc')}: ${r.number}`).replace('{company}', COMPANY_NAME[state.lang])
+        + (r.needed_by ? `\n${t('rfq_reply_by')}: ${dt(r.needed_by)}` : ''),
+      recips: [{ name: x.suppliers?.name, sub: t('supplier'), phone: x.suppliers?.phone }],
+      linkPrefix: `rfq_pdf/${r.id}`,
+      onSent: () => { if (!x.sent_at) { x.sent_at = new Date().toISOString(); sb.from('rfq_suppliers').update({ sent_at: x.sent_at }).eq('id', x.id).then(() => {}); } },
+    });
+    refresh();
+  }); });
+  $$('[data-quote]', el).forEach((b) => { b.onclick = wrap(async () => {
+    const x = r.rfq_suppliers.find((s) => s.id === Number(b.dataset.quote));
+    if (await rfqQuoteForm(r, x)) { toast(t('saved')); refresh(); }
+  }); });
+  $$('[data-rm]', el).forEach((b) => { b.onclick = wrap(async () => {
+    if (!(await confirmBox(t('confirm_delete')))) return;
+    await q(sb.from('rfq_suppliers').delete().eq('id', Number(b.dataset.rm))); refresh();
+  }); });
+  $$('[data-pick]', el).forEach((b) => { b.onclick = wrap(async () => {
+    const sid = Number(b.dataset.pick);
+    const name = r.rfq_suppliers.find((x) => x.supplier_id === sid)?.suppliers?.name ?? '';
+    if (!(await confirmBox(t('rfq_choose_confirm').replace('{s}', name)))) return;
+    await q(sb.from('rfqs').update({ status: 'closed', chosen_supplier_id: sid, closed_at: new Date().toISOString() }).eq('id', r.id));
+    toast(t('saved')); refresh();
+  }); });
+  $$('[data-act]', el).forEach((b) => { b.onclick = wrap(async () => {
+    const act = b.dataset.act;
+    if (act === 'edit') { if (await rfqForm(r)) { toast(t('saved')); refresh(); } }
+    if (act === 'reopen') { await q(sb.from('rfqs').update({ status: 'open', chosen_supplier_id: null, closed_at: null }).eq('id', r.id)); refresh(); }
+    if (act === 'add-sup') {
+      const ok = await openModal({
+        title: `+ ${t('rfq_add_suppliers')} — ${r.number}`, wide: true,
+        body: rfqSuppliersPicker([], r.rfq_suppliers.map((x) => x.supplier_id)),
+        onOpen: (form) => bindSuppliersPicker(form),
+        onSubmit: async (form) => {
+          const sups = pickedSuppliers(form);
+          if (!sups.length) { toast(t('rfq_need_supplier'), true); return false; }
+          await q(sb.from('rfq_suppliers').insert(sups.map((s) => ({ rfq_id: r.id, supplier_id: s }))));
+          return true;
+        },
+      });
+      if (ok) { toast(t('saved')); refresh(); }
+    }
+    if (act === 'del') {
+      if (!(await confirmBox(`${t('delete')} — ${r.number}؟`))) return;
+      await q(sb.from('rfqs').delete().eq('id', r.id)); toast(t('deleted')); location.hash = '#/requests';
+    }
+    if (act === 'to-pr') {
+      const chosenX = chosen;
+      const prId = await openModal({
+        title: `⇢ ${t('rfq_to_pr')} — ${r.number}`,
+        body: `<div class="notice">${esc(t('rfq_to_pr_hint'))}</div>
+          ${reqTypeField(r.request_type ?? '')}
+          <label class="field"><span>${esc(t('supplier'))}</span><select name="supplier_id"><option value="">—</option>
+            ${r.rfq_suppliers.map((x) => `<option value="${x.supplier_id}" ${x.supplier_id === r.chosen_supplier_id ? 'selected' : ''}>${esc(x.suppliers?.name ?? '')}</option>`).join('')}</select></label>`,
+        submitLabel: t('submit_request'),
+        onSubmit: async (form) => {
+          const sid = form.supplier_id.value ? Number(form.supplier_id.value) : null;
+          const sx = r.rfq_suppliers.find((x) => x.supplier_id === sid) ?? chosenX;
+          const priceOf = (l) => (sx?.rfq_quotes ?? []).find((qq) => qq.rfq_line_id === l.id)?.unit_price ?? null;
+          const pr = await q(sb.from('purchase_requests').insert({
+            warehouse_id: r.warehouse_id, unit_id: r.unit_id, request_type: form.request_type.value, needed_by: r.needed_by,
+            notes: [r.notes, `${t('rfq_from')} ${r.number}`].filter(Boolean).join(' — '),
+            supplier_id: sid, requested_by: state.session.user.id,
+          }).select().single());
+          try {
+            await q(sb.from('purchase_request_lines').insert(r.rfq_lines.map((l) => ({ request_id: pr.id, item_id: l.item_id, quantity: l.quantity, unit: l.unit, unit_price: sid ? priceOf(l) : null }))));
+          } catch (e) { await sb.from('purchase_requests').delete().eq('id', pr.id); throw e; }
+          await sb.from('rfqs').update({ status: 'closed', pr_id: pr.id, chosen_supplier_id: sid ?? r.chosen_supplier_id, closed_at: r.closed_at ?? new Date().toISOString() }).eq('id', r.id);
+          return pr.id;
+        },
+      });
+      if (prId) { toast(t('saved')); location.hash = `#/requests/${prId}`; }
+    }
+  }); });
+}
+
 async function pageRequests(el, id) {
   if (id) return pageRequestDetail(el, Number(id));
-  const rows = await q(sb.from('purchase_requests').select(`${PR_SELECT}, purchase_request_lines(quantity,unit_price)`).order('created_at', { ascending: false }));
+  const [rows, rfqs] = await Promise.all([
+    q(sb.from('purchase_requests').select(`${PR_SELECT}, purchase_request_lines(quantity,unit_price)`).order('created_at', { ascending: false })),
+    q(sb.from('rfqs').select('*, warehouses(code,name_ar,name_en,kind), creator:profiles!rfqs_created_by_fkey(full_name), rfq_lines(id), rfq_suppliers(id, sent_at, quoted_at)').order('created_at', { ascending: false })),
+  ]);
   const inbox = myInbox();
-  let tab = inbox.length ? 'inbox' : 'open';
+  let tab = state.reqTab === 'rfq' ? 'rfq' : inbox.length ? 'inbox' : 'open';
+  state.reqTab = null;
+  if (window.__rfqBack) { tab = 'rfq'; window.__rfqBack = 0; }
   el.innerHTML = `
     <div class="page-head"><h1>${esc(t('requests'))}</h1>
-      ${can('pr') ? `<button class="btn primary" id="add">+ ${esc(t('new_request'))}</button>` : ''}</div>
+      <div class="btn-row">
+        ${can('pr') || can('rfq') ? `<button class="btn" id="add-rfq">📋 ${esc(t('rfq_new'))}</button>` : ''}
+        ${can('pr') ? `<button class="btn primary" id="add">+ ${esc(t('new_request'))}</button>` : ''}</div></div>
     <div class="workflow-strip">${[1, 2, 3, 4].map((n) => `<div><b>${n}</b><span>${esc(t(`step${n}`))}</span><small>${esc(t(`step${n}_who`))}</small></div>`).join('<i>›</i>')}</div>
     <div class="tabs">
       ${inbox.length ? `<button data-tab="inbox">${esc(t('tab_inbox'))} (${rows.filter((r) => inbox.includes(r.status)).length})</button>` : ''}
       <button data-tab="open">${esc(t('tab_open'))} (${rows.filter((r) => PR_OPEN.includes(r.status)).length})</button>
       <button data-tab="all">${esc(t('tab_all'))} (${rows.length})</button>
+      <button data-tab="rfq">📋 ${esc(t('rfqs_tab'))} (${rfqs.length})</button>
     </div>
     <div class="card"><div class="table-wrap"><table><thead><tr>
       <th>${esc(t('number'))}</th><th>${esc(t('req_type'))}</th><th>${esc(t('date'))}</th><th>${esc(t('requested_by'))}</th><th>${esc(t('deliver_to'))}</th>
       <th>${esc(t('supplier'))}</th><th class="num">${esc(t('lines'))}</th><th class="num">${esc(t('total'))}</th><th>${esc(t('status'))}</th></tr></thead>
       <tbody id="tbody"></tbody></table></div></div>`;
+  const prHead = $('thead', el).innerHTML;
   const draw = () => {
     $$('[data-tab]', el).forEach((b) => b.classList.toggle('active', b.dataset.tab === tab));
+    if (tab === 'rfq') {
+      $('thead', el).innerHTML = `<tr><th>${esc(t('number'))}</th><th>${esc(t('date'))}</th><th>${esc(t('requested_by'))}</th><th>${esc(t('deliver_to'))}</th>
+        <th class="num">${esc(t('lines'))}</th><th>${esc(t('rfq_suppliers_short'))}</th><th>${esc(t('status'))}</th></tr>`;
+      $('#tbody', el).innerHTML = rfqs.length ? rfqs.map((x) => `<tr style="cursor:pointer" data-rfq="${x.id}">
+        <td><strong>${esc(x.number)}</strong></td><td>${esc(dt(x.created_at))}</td><td>${esc(x.creator?.full_name ?? '')}</td>
+        <td>${esc(x.warehouses ? whLabel(x.warehouses) : '')}${x.unit_id ? `<br><small class="muted">${esc(t('bunit'))}: ${esc(unitLabel(unitById(x.unit_id)))}</small>` : ''}</td>
+        <td class="num">${x.rfq_lines.length}</td><td>${x.rfq_suppliers.length ? `${x.rfq_suppliers.length} — ${esc(t('rfq_quoted'))}: ${x.rfq_suppliers.filter((s) => s.quoted_at).length}` : `<span class="muted">${esc(t('rfq_wait_purchasing'))}</span>`}</td>
+        <td>${rfqBadge(x.status)}</td></tr>`).join('') : `<tr><td colspan="99" class="empty">${esc(t('no_data'))}</td></tr>`;
+      return;
+    }
+    $('thead', el).innerHTML = prHead;
     const list = rows.filter((r) => tab === 'all' || (tab === 'open' ? PR_OPEN.includes(r.status) : inbox.includes(r.status)));
     $('#tbody', el).innerHTML = list.length ? list.map((r) => `<tr style="cursor:pointer" data-id="${r.id}" class="${inbox.includes(r.status) ? 'row-attn' : ''}">
       <td><strong>${esc(r.number)}</strong></td><td>${rtBadge(r.request_type) || '—'}</td><td>${esc(dt(r.created_at))}</td><td>${esc(r.requester?.full_name)}</td>
@@ -2092,7 +2390,15 @@ async function pageRequests(el, id) {
   };
   draw();
   $$('[data-tab]', el).forEach((b) => { b.onclick = () => { tab = b.dataset.tab; draw(); }; });
-  $('#tbody', el).onclick = (e) => { const tr = e.target.closest('tr[data-id]'); if (tr) location.hash = `#/requests/${tr.dataset.id}`; };
+  $('#tbody', el).onclick = (e) => {
+    const tr = e.target.closest('tr[data-id]'); if (tr) location.hash = `#/requests/${tr.dataset.id}`;
+    const rq = e.target.closest('tr[data-rfq]'); if (rq) location.hash = `#/rfq/${rq.dataset.rfq}`;
+  };
+  $('#add-rfq', el)?.addEventListener('click', async () => {
+    await loadRefs();
+    const nid = await rfqForm();
+    if (nid) { toast(t('saved')); location.hash = `#/rfq/${nid}`; }
+  });
 
   $('#add', el)?.addEventListener('click', async () => {
     let getLines;
@@ -2510,27 +2816,18 @@ function pdfFromJpegs(jpegs) {                          // [{ bytes, w, h }] →
 }
 const loadImg = (src) => new Promise((res) => { if (!src) { res(null); return; } const i = new Image(); i.onload = () => res(i); i.onerror = () => res(null); i.src = src; });
 
-async function buildPoPdf(po) {
+// Generic A4 document renderer used by the purchase order and the request for quotation
+// spec: { number, title, status, meta: [[label, value]], cols: [[label, widthFraction, align]], rows: [[...]],
+//         total: { label, value } | null, notes, sigTitle, sigs: [{ label, name, sig, at }], fileName }
+async function renderDocPdf(spec) {
   const rtl = state.lang === 'ar';
   const F = rtl ? '"Tajawal", "Noto Kufi Arabic", "Segoe UI", Tahoma, sans-serif' : '"Tajawal", "Segoe UI", Arial, sans-serif';
   const FB = rtl ? '"Noto Kufi Arabic", "Tajawal", "Segoe UI", Tahoma, sans-serif' : F;
   try { await Promise.all(['500 20px "Tajawal"', '700 20px "Tajawal"', '700 20px "Noto Kufi Arabic"'].map((f) => document.fonts.load(f))); } catch { /* fonts optional */ }
   const NAVY = '#0b3a75'; const INK = '#1d2433'; const MUTED = '#6b7280'; const LINE = '#d9cdb4'; const SAND = '#f4ede0';
   const M = 70; const CW = PDF_W - M * 2;
-  // signatures (approval chain for orders from a request)
-  let sigs;
-  if (po.request_id) {
-    const ev = await q(sb.from('purchase_request_events').select('action, created_at, profiles(full_name, signature)').eq('request_id', po.request_id).order('id'));
-    const last = (a) => [...ev].reverse().find((e) => e.action === a);
-    sigs = [['sig_requester', last('submit')], ['sig_purchasing', last('price')], ['sig_gm', last('gm_approve')], ['sig_final', last('final_approve')]]
-      .map(([k, e]) => ({ label: t(k), name: e?.profiles?.full_name, sig: e?.profiles?.signature, at: e?.created_at }));
-  } else {
-    sigs = [{ label: t('sig_created'), name: po.creator?.full_name, sig: po.creator?.signature, at: po.created_at },
-      { label: t('sig_gm'), name: po.approver?.full_name, sig: po.approver?.signature }];
-  }
+  const sigs = spec.sigs ?? [];
   const [logo, ...sigImgs] = await Promise.all([loadImg(LOGO.dark), ...sigs.map((x) => loadImg(x.sig))]);
-  const b = state.refs.buildings.find((x) => x.warehouse_id === po.warehouse_id);
-  const u = po.unit_id ? unitById(po.unit_id) : null;
 
   const pages = [];
   let c; let ctx; let y;
@@ -2546,10 +2843,9 @@ async function buildPoPdf(po) {
   const newPage = () => {
     c = document.createElement('canvas'); c.width = PDF_W; c.height = PDF_H; ctx = c.getContext('2d');
     ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, PDF_W, PDF_H);
-    // Kuwait flag stripe
-    ['#007a3d', '#ffffff', '#ce1126', '#000000'].forEach((col, i) => { ctx.fillStyle = col; ctx.fillRect(0, i * 4, PDF_W, 4); });
+    ['#007a3d', '#ffffff', '#ce1126', '#000000'].forEach((col, i) => { ctx.fillStyle = col; ctx.fillRect(0, i * 4, PDF_W, 4); });   // Kuwait flag stripe
     if (logo) { const h = 70; const w = h * (logo.width / logo.height || 3.86); ctx.drawImage(logo, rtl ? M : PDF_W - M - w, 40, w, h); }
-    text(COMPANY_NAME[state.lang], 0 + M, 80, { size: 30, weight: 800, color: NAVY, font: FB });
+    text(COMPANY_NAME[state.lang], M, 80, { size: 30, weight: 800, color: NAVY, font: FB });
     text(SYSTEM_NAME[state.lang], M, 112, { size: 19, color: MUTED });
     hline(135, NAVY, 3);
     y = 135;
@@ -2558,42 +2854,25 @@ async function buildPoPdf(po) {
   const footer = () => pages.forEach((pc, i) => {
     c = pc; ctx = pc.getContext('2d');
     hline(PDF_H - 70, LINE, 1);
-    text(`${po.number} — ${today()}`, M, PDF_H - 40, { size: 17, color: MUTED, dir: 'ltr' });
+    text(`${spec.number} — ${today()}`, M, PDF_H - 40, { size: 17, color: MUTED, dir: 'ltr' });
     text(`${i + 1} / ${pages.length}`, PDF_W - M, PDF_H - 40, { size: 17, color: MUTED, align: 'end', dir: 'ltr' });
   });
   const LIMIT = PDF_H - 100;
 
   newPage();
-  // title
   y += 60;
-  text(`${t('po_doc')}  ${po.number}`, M, y, { size: 38, weight: 800, color: NAVY, font: FB });
-  text(t(`st_${po.status}`), PDF_W - M, y, { size: 22, weight: 700, color: MUTED, align: 'end' });
+  text(`${spec.title}  ${spec.number}`, M, y, { size: 38, weight: 800, color: NAVY, font: FB });
+  if (spec.status) text(spec.status, PDF_W - M, y, { size: 22, weight: 700, color: MUTED, align: 'end' });
   y += 30;
-  // meta grid (2 columns)
-  const meta = [
-    [t('supplier'), `${po.suppliers?.name ?? ''}${po.suppliers?.phone ? `  ${po.suppliers.phone}` : ''}`],
-    [t('order_date'), dt(po.order_date)],
-    [t('deliver_to'), `${nm(po.warehouses)}${u ? ` — ${t('bunit')} ${u.unit_no}` : ''}`],
-    [t('expected_date'), po.expected_date ? dt(po.expected_date) : '—'],
-    ...(b && bAddress(b) ? [[t('address'), bAddress(b)]] : []),
-    ...(b?.guard_phone ? [[t('engineer'), `${b.engineer ?? ''} ${b.guard_phone}`.trim()]] : []),
-    ...(po.request_type ? [[t('req_type'), t(`rt_${po.request_type}`)]] : []),
-    ...(po.purchase_requests?.number ? [[t('request_doc'), po.purchase_requests.number]] : []),
-    ...(po.payment_method ? [[t('pay_method'), `${t(`pm_${po.payment_method}`)}${po.cheque_no ? ` — ${po.cheque_no}` : ''}`]] : []),
-    ...(po.invoice_no ? [[t('invoice_no'), po.invoice_no]] : []),
-  ];
   const colW = CW / 2;
-  meta.forEach(([k, v], i) => {
+  spec.meta.forEach(([k, v], i) => {
     const cx = M + (i % 2) * colW; const cy = y + 20 + Math.floor(i / 2) * 62;
     text(k, cx, cy + 14, { size: 17, color: MUTED });
     text(v, cx, cy + 44, { size: 22, weight: 700, max: colW - 20 });
   });
-  y += 20 + Math.ceil(meta.length / 2) * 62 + 24;
+  y += 20 + Math.ceil(spec.meta.length / 2) * 62 + 24;
 
-  // lines table
-  const cols = [ // [key, width fraction, align]
-    ['#', 0.06, 'start'], [t('item'), 0.42, 'start'], [t('quantity'), 0.12, 'end'], [t('unit'), 0.1, 'start'],
-    [t('unit_price'), 0.14, 'end'], [t('total'), 0.16, 'end']];
+  const cols = spec.cols;
   const colX = []; let acc = M;
   cols.forEach(([, f]) => { colX.push(acc); acc += f * CW; });
   const cellX = (i) => (cols[i][2] === 'end' ? colX[i] + cols[i][1] * CW - 10 : colX[i] + 10);
@@ -2603,65 +2882,133 @@ async function buildPoPdf(po) {
     y += 50;
   };
   head();
-  const ls = po.purchase_order_lines;
-  ls.forEach((l, i) => {
-    if (y + 48 > LIMIT - 60) { newPage(); y += 30; head(); }
-    const vals = [i + 1, `${l.items?.sku ?? ''} — ${nm(l.items)}`, num(l.quantity, 3), l.unit || l.items?.unit || '', num(l.unit_price), num(Number(l.quantity) * Number(l.unit_price))];
-    vals.forEach((v, k) => text(v, cellX(k), y + 32, { size: 20, weight: k === 0 ? 700 : 500, color: k === 0 ? NAVY : INK, align: cols[k][2], max: cols[k][1] * CW - 20 }));
-    y += 48; hline(y, '#ece3d2', 1);
+  const RH = spec.rowHeight ?? 48;
+  spec.rows.forEach((vals) => {
+    if (y + RH > LIMIT - 60) { newPage(); y += 30; head(); }
+    vals.forEach((v, k) => text(v, cellX(k), y + RH / 2 + 8, { size: 20, weight: k === 0 ? 700 : 500, color: k === 0 ? NAVY : INK, align: cols[k][2], max: cols[k][1] * CW - 20 }));
+    // empty cells to be filled by hand get a dotted line
+    vals.forEach((v, k) => {
+      if (v !== '' || !spec.fillBlanks) return;
+      const x0 = colX[k] + 10; const x1 = colX[k] + cols[k][1] * CW - 10;
+      ctx.setLineDash([3, 4]); ctx.strokeStyle = '#b9a77f'; ctx.lineWidth = 1; ctx.beginPath();
+      ctx.moveTo(rtl ? PDF_W - x1 : x0, y + RH - 12); ctx.lineTo(rtl ? PDF_W - x0 : x1, y + RH - 12); ctx.stroke(); ctx.setLineDash([]);
+    });
+    y += RH; hline(y, '#ece3d2', 1);
   });
-  // total
-  if (y + 60 > LIMIT) { newPage(); y += 30; }
-  hline(y, NAVY, 3);
-  text(t('total'), M + 10, y + 40, { size: 24, weight: 800, font: FB });
-  text(money(poTotal(ls)), PDF_W - M - 10, y + 40, { size: 26, weight: 800, color: NAVY, align: 'end', font: FB });
-  y += 70;
-  if (po.notes) { text(`${t('notes')}: ${po.notes}`, M, y + 10, { size: 19, color: MUTED, max: CW }); y += 40; }
+  if (spec.total) {
+    if (y + 60 > LIMIT) { newPage(); y += 30; }
+    hline(y, NAVY, 3);
+    text(spec.total.label, M + 10, y + 40, { size: 24, weight: 800, font: FB });
+    text(spec.total.value, PDF_W - M - 10, y + 40, { size: 26, weight: 800, color: NAVY, align: 'end', font: FB });
+    y += 70;
+  } else y += 20;
+  (spec.notes ?? []).filter(Boolean).forEach((n) => {
+    if (y + 40 > LIMIT) { newPage(); y += 30; }
+    text(n, M, y + 10, { size: 19, color: MUTED, max: CW }); y += 36;
+  });
 
-  // signatures
-  const SH = 230;
-  if (y + SH + 40 > LIMIT) { newPage(); y += 30; }
-  y += 20;
-  text(t('approvals'), M, y + 10, { size: 22, weight: 800, color: NAVY, font: FB });
-  y += 30;
-  const gap = 16; const bw = (CW - gap * (sigs.length - 1)) / sigs.length;
-  sigs.forEach((sg, i) => {
-    const bx = rtl ? PDF_W - M - (i + 1) * bw - i * gap : M + i * (bw + gap);
-    ctx.strokeStyle = LINE; ctx.lineWidth = 1.5; ctx.strokeRect(bx, y, bw, SH);
-    const sx = rtl ? PDF_W - (bx + bw - 14) : bx + 14;      // reading-start x inside the box
-    text(sg.label, sx, y + 30, { size: 16, color: MUTED, max: bw - 28 });
-    text(sg.name ?? '—', sx, y + 60, { size: 20, weight: 700, max: bw - 28 });
-    if (sg.at) text(dt(sg.at, true), sx, y + 86, { size: 15, color: MUTED, max: bw - 28 });
-    const img = sigImgs[i];
-    if (img) { const mh = 90; const mw = bw - 40; const r = Math.min(mw / img.width, mh / img.height); ctx.drawImage(img, bx + (bw - img.width * r) / 2, y + 100 + (mh - img.height * r) / 2, img.width * r, img.height * r); }
-    ctx.setLineDash([4, 4]); ctx.strokeStyle = '#b9a77f'; ctx.beginPath(); ctx.moveTo(bx + 14, y + SH - 30); ctx.lineTo(bx + bw - 14, y + SH - 30); ctx.stroke(); ctx.setLineDash([]);
-    text(t('signature'), sx, y + SH - 10, { size: 14, color: MUTED });
-  });
+  if (sigs.length) {
+    const SH = 230;
+    if (y + SH + 40 > LIMIT) { newPage(); y += 30; }
+    y += 20;
+    text(spec.sigTitle ?? t('approvals'), M, y + 10, { size: 22, weight: 800, color: NAVY, font: FB });
+    y += 30;
+    const gap = 16; const bw = Math.min((CW - gap * (sigs.length - 1)) / sigs.length, CW / 2);
+    sigs.forEach((sg, i) => {
+      const bx = rtl ? PDF_W - M - (i + 1) * bw - i * gap : M + i * (bw + gap);
+      ctx.strokeStyle = LINE; ctx.lineWidth = 1.5; ctx.strokeRect(bx, y, bw, SH);
+      const sx = rtl ? PDF_W - (bx + bw - 14) : bx + 14;      // reading-start x inside the box
+      text(sg.label, sx, y + 30, { size: 16, color: MUTED, max: bw - 28 });
+      text(sg.name ?? '—', sx, y + 60, { size: 20, weight: 700, max: bw - 28 });
+      if (sg.at) text(dt(sg.at, true), sx, y + 86, { size: 15, color: MUTED, max: bw - 28 });
+      const img = sigImgs[i];
+      if (img) { const mh = 90; const mw = bw - 40; const r = Math.min(mw / img.width, mh / img.height); ctx.drawImage(img, bx + (bw - img.width * r) / 2, y + 100 + (mh - img.height * r) / 2, img.width * r, img.height * r); }
+      ctx.setLineDash([4, 4]); ctx.strokeStyle = '#b9a77f'; ctx.beginPath(); ctx.moveTo(bx + 14, y + SH - 30); ctx.lineTo(bx + bw - 14, y + SH - 30); ctx.stroke(); ctx.setLineDash([]);
+      text(sg.foot ?? t('signature'), sx, y + SH - 10, { size: 14, color: MUTED });
+    });
+  }
   footer();
 
   const jpegs = await Promise.all(pages.map(async (pc) => {
     const blob = await new Promise((res) => pc.toBlob(res, 'image/jpeg', 0.9));
     return { bytes: new Uint8Array(await blob.arrayBuffer()), w: PDF_W, h: PDF_H };
   }));
-  return new File([pdfFromJpegs(jpegs)], `${po.number}.pdf`, { type: 'application/pdf' });
+  return new File([pdfFromJpegs(jpegs)], spec.fileName ?? `${spec.number}.pdf`, { type: 'application/pdf' });
 }
 
-// Send the PO as a PDF file: share sheet (phone) / download / link by WhatsApp
-async function sendPoPdf(po, target) {
-  const isSupplier = target === 'supplier';
-  const caption = isSupplier
-    ? `${t('wa_greeting')}\n${t('wa_po_to_supplier')} ${COMPANY_NAME[state.lang]}\n${t('po_doc')}: ${po.number}\n${t('total')}: ${money(poTotal(po.purchase_order_lines))}\n${t('wa_supplier_confirm')}`
-    : `${t('wa_greeting')}\n${t('wa_po_to_storekeeper')}\n${t('po_doc')}: ${po.number} — ${po.suppliers?.name ?? ''}\n${t('wa_confirm_receipt')}: ${appLink(`#/orders/${po.id}`)}`;
-  let recips = [];
-  if (isSupplier) recips = [{ name: po.suppliers?.name, sub: t('supplier'), phone: po.suppliers?.phone }];
-  else {
-    const people = await q(sb.from('profiles').select('id, full_name, role, whatsapp, active').eq('role', 'storekeeper'));
-    recips = people.filter((p) => p.active && p.role === 'storekeeper').map((p) => ({ name: p.full_name, sub: t('role_storekeeper'), phone: p.whatsapp }));
+// delivery details shared by PO and RFQ documents
+function deliveryMeta(rec) {
+  const b = state.refs.buildings.find((x) => x.warehouse_id === rec.warehouse_id);
+  const u = rec.unit_id ? unitById(rec.unit_id) : null;
+  return [
+    [t('deliver_to'), `${nm(rec.warehouses)}${u ? ` — ${t('bunit')} ${u.unit_no}` : ''}`],
+    ...(b && bAddress(b) ? [[t('address'), bAddress(b)]] : []),
+    ...(b?.guard_phone ? [[t('engineer'), `${b.engineer ?? ''} ${b.guard_phone}`.trim()]] : []),
+  ];
+}
+
+async function buildPoPdf(po) {
+  let sigs;
+  if (po.request_id) {
+    const ev = await q(sb.from('purchase_request_events').select('action, created_at, profiles(full_name, signature)').eq('request_id', po.request_id).order('id'));
+    const last = (a) => [...ev].reverse().find((e) => e.action === a);
+    sigs = [['sig_requester', last('submit')], ['sig_purchasing', last('price')], ['sig_gm', last('gm_approve')], ['sig_final', last('final_approve')]]
+      .map(([k, e]) => ({ label: t(k), name: e?.profiles?.full_name, sig: e?.profiles?.signature, at: e?.created_at }));
+  } else {
+    sigs = [{ label: t('sig_created'), name: po.creator?.full_name, sig: po.creator?.signature, at: po.created_at },
+      { label: t('sig_gm'), name: po.approver?.full_name, sig: po.approver?.signature }];
   }
+  const ls = po.purchase_order_lines;
+  return renderDocPdf({
+    number: po.number, title: t('po_doc'), status: t(`st_${po.status}`),
+    meta: [
+      [t('supplier'), `${po.suppliers?.name ?? ''}${po.suppliers?.phone ? `  ${po.suppliers.phone}` : ''}`],
+      [t('order_date'), dt(po.order_date)],
+      ...deliveryMeta(po).slice(0, 1),
+      [t('expected_date'), po.expected_date ? dt(po.expected_date) : '—'],
+      ...deliveryMeta(po).slice(1),
+      ...(po.request_type ? [[t('req_type'), t(`rt_${po.request_type}`)]] : []),
+      ...(po.purchase_requests?.number ? [[t('request_doc'), po.purchase_requests.number]] : []),
+      ...(po.payment_method ? [[t('pay_method'), `${t(`pm_${po.payment_method}`)}${po.cheque_no ? ` — ${po.cheque_no}` : ''}`]] : []),
+      ...(po.invoice_no ? [[t('invoice_no'), po.invoice_no]] : []),
+    ],
+    cols: [['#', 0.06, 'start'], [t('item'), 0.42, 'start'], [t('quantity'), 0.12, 'end'], [t('unit'), 0.1, 'start'], [t('unit_price'), 0.14, 'end'], [t('total'), 0.16, 'end']],
+    rows: ls.map((l, i) => [i + 1, `${l.items?.sku ?? ''} — ${nm(l.items)}`, num(l.quantity, 3), l.unit || l.items?.unit || '', num(l.unit_price), num(Number(l.quantity) * Number(l.unit_price))]),
+    total: { label: t('total'), value: money(poTotal(ls)) },
+    notes: [po.notes ? `${t('notes')}: ${po.notes}` : ''],
+    sigs,
+  });
+}
+
+// Request for quotation for one supplier: price columns left empty for the supplier to fill
+function buildRfqPdf(r, sup) {
+  return renderDocPdf({
+    number: r.number, title: t('rfq_doc'), fileName: `${r.number}${sup ? `-${sup.id}` : ''}.pdf`,
+    meta: [
+      [t('rfq_to'), sup ? `${sup.name}${sup.phone ? `  ${sup.phone}` : ''}` : '—'],
+      [t('date'), dt(r.created_at)],
+      ...deliveryMeta(r).slice(0, 1),
+      [t('rfq_reply_by'), r.needed_by ? dt(r.needed_by) : '—'],
+      ...deliveryMeta(r).slice(1),
+      ...(r.request_type ? [[t('req_type'), t(`rt_${r.request_type}`)]] : []),
+    ],
+    cols: [['#', 0.06, 'start'], [t('item'), 0.42, 'start'], [t('quantity'), 0.12, 'end'], [t('unit'), 0.1, 'start'], [t('unit_price'), 0.14, 'end'], [t('total'), 0.16, 'end']],
+    rows: r.rfq_lines.map((l, i) => [i + 1, `${l.items?.sku ?? ''} — ${nm(l.items)}`, num(l.quantity, 3), l.unit || l.items?.unit || '', '', '']),
+    fillBlanks: true, rowHeight: 56,
+    total: { label: t('total'), value: '..................' },
+    notes: [t('rfq_note'), r.notes ? `${t('notes')}: ${r.notes}` : ''],
+    sigTitle: t('rfq_supplier_sign'),
+    sigs: [{ label: t('rfq_supplier_sign'), name: sup?.name ?? '', foot: t('rfq_stamp') }],
+  });
+}
+
+// Send a PDF: share sheet (phone) / download / view / link by WhatsApp
+async function sendPdfDialog({ title, makeFile, caption, recips, linkPrefix, onSent }) {
   let file = null; let link = null;
+  const sent = () => { try { onSent?.(); } catch { /* ignore */ } };
   const getLink = async () => {
     if (link) return link;
-    const path = `po_pdf/${po.id}/${Date.now()}.pdf`;
+    const path = `${linkPrefix}/${Date.now()}.pdf`;
     const { error } = await sb.storage.from('invoices').upload(path, file, { contentType: 'application/pdf', upsert: false });
     if (error) throw error;
     const { data, error: e2 } = await sb.storage.from('invoices').createSignedUrl(path, 60 * 60 * 24 * 7);
@@ -2671,7 +3018,7 @@ async function sendPoPdf(po, target) {
   };
   const canShareFiles = () => !!(navigator.canShare && file && navigator.canShare({ files: [file] }));
   return openModal({
-    title: `📄 ${t(isSupplier ? 'wa_send_supplier' : 'wa_send_storekeeper')} — ${po.number}`,
+    title: `📄 ${title}`,
     body: `<div id="pdf-state" class="pdf-state">⏳ ${esc(t('pdf_making'))}</div>
       <div id="pdf-actions" hidden>
         <div class="btn-row pdf-main">
@@ -2688,17 +3035,17 @@ async function sendPoPdf(po, target) {
         <div class="wa-row"><input name="wa_free" type="tel" dir="ltr" placeholder="9xxxxxxx"><button type="button" class="btn sm wa-btn" data-wa-free>📲 ${esc(t('send'))}</button></div>
       </div>`,
     onOpen: async (form) => {
-      try { file = await buildPoPdf(po); } catch (e) { $('#pdf-state', form).textContent = errMsg(e); return; }
+      try { file = await makeFile(); } catch (e) { $('#pdf-state', form).textContent = errMsg(e); return; }
       $('#pdf-state', form).textContent = `✓ ${file.name} — ${(file.size / 1024).toFixed(0)} KB`;
       $('#pdf-actions', form).hidden = false;
       const share = $('#pdf-share', form);
       if (canShareFiles()) $('#pdf-hint', form).textContent = t('pdf_hint_share');
       else { share.hidden = true; $('#pdf-hint', form).textContent = t('pdf_hint_desktop'); }
       share.onclick = async () => {
-        try { await navigator.share({ files: [file], title: po.number, text: form.msg.value }); } catch (e) { if (e?.name !== 'AbortError') toast(errMsg(e), true); }
+        try { await navigator.share({ files: [file], title: file.name, text: form.msg.value }); sent(); } catch (e) { if (e?.name !== 'AbortError') toast(errMsg(e), true); }
       };
       const url = URL.createObjectURL(file);
-      $('#pdf-dl', form).onclick = () => { const a = document.createElement('a'); a.href = url; a.download = file.name; document.body.appendChild(a); a.click(); a.remove(); };
+      $('#pdf-dl', form).onclick = () => { const a = document.createElement('a'); a.href = url; a.download = file.name; document.body.appendChild(a); a.click(); a.remove(); sent(); };
       $('#pdf-view', form).onclick = () => window.open(url, '_blank');
       const sendLink = async (num) => {
         const w = window.open('', '_blank');
@@ -2706,6 +3053,7 @@ async function sendPoPdf(po, target) {
           const l = await getLink();
           const msg = `${form.msg.value}\n\n📄 ${t('pdf_link_label')}: ${l}`;
           if (w) w.location = waLink(num, msg); else location.href = waLink(num, msg);
+          sent();
         } catch (e) { w?.close(); toast(errMsg(e), true); }
       };
       $$('[data-wa]', form).forEach((x) => { x.onclick = () => sendLink(x.dataset.wa); });
@@ -2714,6 +3062,23 @@ async function sendPoPdf(po, target) {
         sendLink(form.wa_free.value);
       };
     },
+  });
+}
+
+async function sendPoPdf(po, target) {
+  const isSupplier = target === 'supplier';
+  const caption = isSupplier
+    ? `${t('wa_greeting')}\n${t('wa_po_to_supplier')} ${COMPANY_NAME[state.lang]}\n${t('po_doc')}: ${po.number}\n${t('total')}: ${money(poTotal(po.purchase_order_lines))}\n${t('wa_supplier_confirm')}`
+    : `${t('wa_greeting')}\n${t('wa_po_to_storekeeper')}\n${t('po_doc')}: ${po.number} — ${po.suppliers?.name ?? ''}\n${t('wa_confirm_receipt')}: ${appLink(`#/orders/${po.id}`)}`;
+  let recips = [];
+  if (isSupplier) recips = [{ name: po.suppliers?.name, sub: t('supplier'), phone: po.suppliers?.phone }];
+  else {
+    const people = await q(sb.from('profiles').select('id, full_name, role, whatsapp, active').eq('role', 'storekeeper'));
+    recips = people.filter((p) => p.active && p.role === 'storekeeper').map((p) => ({ name: p.full_name, sub: t('role_storekeeper'), phone: p.whatsapp }));
+  }
+  return sendPdfDialog({
+    title: `${t(isSupplier ? 'wa_send_supplier' : 'wa_send_storekeeper')} — ${po.number}`,
+    makeFile: () => buildPoPdf(po), caption, recips, linkPrefix: `po_pdf/${po.id}`,
   });
 }
 
@@ -3164,7 +3529,7 @@ async function pageReports(el, tab = 'valuation') {
 // ---- Per-account permissions (ضبط الصلاحيات) ----
 const PERM_GROUPS = [
   { title: 'perm_pages', keys: ['view_stock', 'view_movements', 'view_buildings', 'view_items', 'view_categories', 'view_warehouses', 'view_requests', 'view_orders', 'view_suppliers', 'view_reports'] },
-  { title: 'perm_purchasing', keys: ['pr', 'see_all_pr', 'price', 'gm', 'po', 'approve'] },
+  { title: 'perm_purchasing', keys: ['pr', 'see_all_pr', 'rfq', 'price', 'gm', 'po', 'approve'] },
   { title: 'perm_inventory', keys: ['receive', 'move', 'warehouses', 'buildings', 'items', 'categories', 'suppliers'] },
   { title: 'perm_other', keys: ['delete'] },
 ];
