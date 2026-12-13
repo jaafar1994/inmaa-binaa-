@@ -30,6 +30,7 @@ const nm = (row, base = 'name') => (row ? (state.lang === 'ar' ? row[`${base}_ar
 const today = () => new Date().toISOString().slice(0, 10);
 // item codes in number order (1, 2, … 10, 11) instead of text order (1, 10, 11, … 2)
 const sortSku = (rows) => rows.sort((a, b) => String(a.sku ?? '').localeCompare(String(b.sku ?? ''), undefined, { numeric: true }));
+const sortCode = (rows) => rows.sort((a, b) => String(a.code ?? '').localeCompare(String(b.code ?? ''), undefined, { numeric: true }));
 // Plain sortable date-time for Excel: 2026-12-05 14:30
 const xlDate = (v) => { if (!v) return ''; const d = new Date(v); const p = (n) => String(n).padStart(2, '0');
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`; };
@@ -498,7 +499,7 @@ async function loadRefs() {
     q(sb.from('categories').select('*').order('name_ar')),
     q(sb.from('items').select('*').order('sku')).then(sortSku),
     q(sb.from('suppliers').select('*').order('name')),
-    q(sb.from('buildings').select('*').order('code')),
+    q(sb.from('buildings').select('*').order('code')).then(sortCode),
     q(sb.from('v_item_price_stats').select('*')),
     q(sb.from('building_units').select('*').order('id')),
     q(sb.from('unit_warranties').select('*').order('end_date')),
