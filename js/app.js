@@ -30,6 +30,17 @@ const nm = (row, base = 'name') => (row ? (state.lang === 'ar' ? row[`${base}_ar
 const today = () => new Date().toISOString().slice(0, 10);
 // item codes in number order (1, 2, … 10, 11) instead of text order (1, 10, 11, … 2)
 const sortSku = (rows) => rows.sort((a, b) => String(a.sku ?? '').localeCompare(String(b.sku ?? ''), undefined, { numeric: true }));
+// item names compared loosely: spaces, tatweel, diacritics, أ/إ/آ→ا, ة→ه, ى→ي, Arabic digits, × → *
+const normName = (v) => String(v ?? '').toLowerCase()
+  .replace(/[\u064B-\u0652\u0640]/g, '').replace(/[أإآٱ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي')
+  .replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x660)).replace(/×/g, '*').replace(/(\d)\s*[xX]\s*(?=\d)/g, '$1*')
+  .replace(/\s*\*\s*/g, '*').replace(/\s+/g, ' ').trim();
+const dupNameItem = (name, exceptId = null) => { const k = normName(name); return k ? state.refs.items.find((i) => i.id !== exceptId && normName(i.name_ar) === k) : null; };
+const dupNameIds = () => {
+  const by = new Map();
+  state.refs.items.forEach((i) => { const k = normName(i.name_ar); if (k) by.set(k, [...(by.get(k) ?? []), i.id]); });
+  return new Set([...by.values()].filter((ids) => ids.length > 1).flat());
+};
 const sortCode = (rows) => rows.sort((a, b) => String(a.code ?? '').localeCompare(String(b.code ?? ''), undefined, { numeric: true }));
 // Plain sortable date-time for Excel: 2026-12-05 14:30
 const xlDate = (v) => { if (!v) return ''; const d = new Date(v); const p = (n) => String(n).padStart(2, '0');
@@ -819,7 +830,7 @@ async function crudPage(el, cfg) {
 
   const cell = (c, r) => (c.render ? c.render(r) : esc(r[c.k]));
   const draw = () => {
-    const list = rows.filter((r) => !term || cfg.columns.some((c) => String(c.text ? c.text(r) : r[c.k] ?? '').toLowerCase().includes(term)));
+    const list = rows.filter((r) => (!cfg.rowFilter || cfg.rowFilter(r)) && (!term || cfg.columns.some((c) => String(c.text ? c.text(r) : r[c.k] ?? '').toLowerCase().includes(term))));
     $('#tbody', el).innerHTML = list.length ? list.map((r) => `
       <tr>${cfg.columns.map((c) => `<td class="${colCls(c)}">${cell(c, r)}</td>`).join('')}
         ${canWrite || cfg.extra ? `<td class="act"><div class="act-btns">
@@ -833,6 +844,7 @@ async function crudPage(el, cfg) {
     rows = await fetchRows();
     await loadRefs();
     draw();
+    cfg.onReload?.();
   };
   const edit = async (row) => {
     const done = await openModal({
@@ -840,6 +852,8 @@ async function crudPage(el, cfg) {
       body: `<div class="form-grid">${cfg.fields.map((f) => fieldHtml(f, row?.[f.k])).join('')}</div>`,
       onSubmit: async (form) => {
         const data = readFields(form, cfg.fields);
+        const bad = cfg.validate?.(data, row);
+        if (bad) { toast(bad, true); return false; }
         if (row) await q(sb.from(cfg.table).update(data).eq('id', row.id));
         else await q(sb.from(cfg.table).insert(data));
         return true;
@@ -874,6 +888,7 @@ async function crudPage(el, cfg) {
       }
     };
   }
+  return { draw };
 }
 
 const yesNo = (v) => (v ? `<span class="badge ok">${esc(t('yes'))}</span>` : `<span class="badge">${esc(t('no'))}</span>`);
@@ -955,9 +970,19 @@ async function pageSuppliers(el) {
 
 async function pageItems(el) {
   const catName = (r) => nm(state.refs.categories.find((c) => c.id === r.category_id));
-  await crudPage(el, {
+  let dups = dupNameIds(); let onlyDups = false;
+  const dupBtn = () => {
+    const b = $('#dups', el); if (!b) return;
+    b.hidden = !dups.size && !onlyDups;
+    b.classList.toggle('primary', onlyDups);
+    b.textContent = onlyDups ? `✕ ${t('dup_show_all')}` : `⚠ ${t('dup_items')} (${dups.size})`;
+  };
+  const api = await crudPage(el, {
     table: 'items', title: 'items', perm: 'items', order: 'sku',
-    columns: [{ k: 'sku' }, { k: 'name_ar' }, { k: 'name_en' }, { k: 'category', render: (r) => esc(catName(r)), text: catName },
+    rowFilter: (r) => !onlyDups || dups.has(r.id),
+    validate: (data, row) => { if (row && normName(row.name_ar) === normName(data.name_ar)) return null; const d = dupNameItem(data.name_ar, row?.id); return d ? `${t('dup_name_err')}: ${d.sku} — ${d.name_ar}` : null; },
+    onReload: () => { dups = dupNameIds(); dupBtn(); },
+    columns: [{ k: 'sku' }, { k: 'name_ar', render: (r) => `${esc(r.name_ar)}${dups.has(r.id) ? ` <span class="badge danger" title="${esc(t('dup_name_err'))}">${esc(t('dup_badge'))}</span>` : ''}`, text: (r) => r.name_ar }, { k: 'name_en' }, { k: 'category', render: (r) => esc(catName(r)), text: catName },
       { k: 'unit' }, { k: 'reorder_level', num: true, render: (r) => num(r.reorder_level, 3) },
       { k: 'unit_cost', num: true, render: (r) => num(r.unit_cost) },
       { k: 'last_price', num: true, render: (r) => (pstat(r.id) ? `<span title="${esc(`${pstat(r.id).last_supplier ?? ''} — ${dt(pstat(r.id).last_date)}`)}">${num(pstat(r.id).last_price)}</span>` : '—'), text: (r) => pstat(r.id)?.last_price ?? '' },
@@ -971,6 +996,9 @@ async function pageItems(el) {
       { k: 'reorder_level', type: 'number', step: 'any', default: 0 },
       { k: 'unit_cost', type: 'number', step: '0.001', default: 0 }, { k: 'active', type: 'checkbox' }],
   });
+  $('.page-head h1', el).insertAdjacentHTML('afterend', '<button class="btn" id="dups" hidden></button>');
+  $('#dups', el).onclick = () => { onlyDups = !onlyDups; dupBtn(); api.draw(); };
+  dupBtn();
   if (can('items')) {
     $('.page-head h1', el).insertAdjacentHTML('afterend', `<button class="btn" id="xl-import">⤒ ${esc(t('upload_excel'))}</button>`);
     $('#xl-import', el).onclick = async () => { if (await importItems()) route(); };
@@ -1408,7 +1436,7 @@ function importItems() {
       const existing = new Map(state.refs.items.map((i) => [i.sku.toLowerCase(), i]));
       const cats = new Map();
       state.refs.categories.forEach((c) => { cats.set(normalizeHeader(c.name_ar), c); if (c.name_en) cats.set(normalizeHeader(c.name_en), c); });
-      const seen = new Map();
+      const seen = new Map(); const seenNames = new Map();
       const lines = h.data.map(({ r, line }) => {
         const sku = str(h.get(r, 'sku'));
         const name = str(h.get(r, 'name_ar')) || str(h.get(r, 'name_en'));
@@ -1421,6 +1449,11 @@ function importItems() {
         if (Number.isNaN(reorder) || (reorder !== null && reorder < 0)) return { ...L, status: 'error', msg: `${t('reorder_level')}: ${t('imp_bad_number')}` };
         const ex = existing.get(sku.toLowerCase());
         if (!ex && !name) return { ...L, status: 'error', msg: t('imp_no_name') };
+        const dn = name && (!ex || normName(ex.name_ar) !== normName(name)) && dupNameItem(name, ex?.id ?? null);
+        if (dn) return { ...L, status: 'error', msg: `${t('dup_name_err')}: ${dn.sku}` };
+        const nk = normName(name);
+        if (nk && seenNames.has(nk) && seenNames.get(nk) !== sku.toLowerCase()) return { ...L, status: 'error', msg: `${t('dup_name_file')}: ${seenNames.get(nk)}` };
+        if (nk) seenNames.set(nk, sku.toLowerCase());
         L.status = ex ? 'update' : 'new';
         L.existing = ex;
         if (cat && !cats.has(normalizeHeader(cat))) L.msg = t('imp_new_category');
