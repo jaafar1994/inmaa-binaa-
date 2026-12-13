@@ -976,6 +976,10 @@ async function pageSuppliers(el) {
 async function pageItems(el) {
   const catName = (r) => nm(state.refs.categories.find((c) => c.id === r.category_id));
   let dups = dupNameIds(); let onlyDups = false;
+  // current stock across all warehouses, coloured like the stock page
+  const loadQty = async () => new Map((await q(sb.from('v_item_totals').select('item_id, total_qty'))).map((x) => [x.item_id, Number(x.total_qty || 0)]));
+  let qty = await loadQty();
+  const qtyOf = (r) => qty.get(r.id) ?? 0;
   const dupBtn = () => {
     const b = $('#dups', el); if (!b) return;
     b.hidden = !dups.size && !onlyDups;
@@ -986,9 +990,10 @@ async function pageItems(el) {
     table: 'items', title: 'items', perm: 'items', order: 'sku',
     rowFilter: (r) => !onlyDups || dups.has(r.id),
     validate: (data, row) => { if (row && normName(row.name_ar) === normName(data.name_ar)) return null; const d = dupNameItem(data.name_ar, row?.id); return d ? `${t('dup_name_err')}: ${d.sku} — ${d.name_ar}` : null; },
-    onReload: () => { dups = dupNameIds(); dupBtn(); },
+    onReload: async () => { dups = dupNameIds(); dupBtn(); qty = await loadQty(); api.draw(); },
     columns: [{ k: 'sku' }, { k: 'name_ar', render: (r) => `${esc(r.name_ar)}${dups.has(r.id) ? ` <span class="badge danger" title="${esc(t('dup_name_err'))}">${esc(t('dup_badge'))}</span>` : ''}`, text: (r) => r.name_ar }, { k: 'name_en' }, { k: 'category', render: (r) => esc(catName(r)), text: catName },
-      { k: 'unit' }, { k: 'reorder_level', num: true, render: (r) => num(r.reorder_level, 3) },
+      { k: 'unit' }, { k: 'quantity', num: true, render: (r) => `<span class="qty ${qtyCls(qtyOf(r))}">${num(qtyOf(r), 3)}</span>`, text: qtyOf },
+      { k: 'reorder_level', num: true, render: (r) => num(r.reorder_level, 3) },
       { k: 'unit_cost', num: true, render: (r) => num(r.unit_cost) },
       { k: 'last_price', num: true, render: (r) => (pstat(r.id) ? `<span title="${esc(`${pstat(r.id).last_supplier ?? ''} — ${dt(pstat(r.id).last_date)}`)}">${num(pstat(r.id).last_price)}</span>` : '—'), text: (r) => pstat(r.id)?.last_price ?? '' },
       { k: 'max_price', num: true, render: (r) => (pstat(r.id) ? num(pstat(r.id).max_price) : '—'), text: (r) => pstat(r.id)?.max_price ?? '' },
