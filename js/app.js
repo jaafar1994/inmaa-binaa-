@@ -1132,9 +1132,19 @@ async function supplierLedgerForm(sup, kind, bal, row = null) {
         ${kind === 'deposit' ? `<label class="field"><span>${esc(t('pay_method'))}</span><select name="payment_method"><option value="">—</option>
           ${DEP_METHODS.map((m) => `<option value="${m}" ${row?.payment_method === m ? 'selected' : ''}>${esc(t(`pm_${m}`))}</option>`).join('')}</select></label>
           <label class="field req" data-cheque ${row?.payment_method === 'cheque' ? '' : 'hidden'}><span>${esc(t('cheque_no'))}</span><input name="cheque_no" value="${v('cheque_no')}"></label>` : ''}
+        <div class="field full"><span>${esc(t('pay_proof'))}</span>
+          <div class="inv-file">
+            ${row?.proof_path ? `<button type="button" class="btn sm" data-inv="${esc(row.proof_path)}">🧾 ${esc(row.proof_name || t('view_proof'))}</button>` : ''}
+            <label class="btn sm inv-pick">⤒ ${esc(t(row?.proof_path ? 'replace_proof' : 'upload_proof'))}
+              <input type="file" name="proof_file" accept=".pdf,image/*" hidden></label>
+            <span class="inv-chosen muted"></span>
+          </div>
+          <small class="muted">${esc(t('invoice_hint'))}</small>
+        </div>
         <label class="field full"><span>${esc(t('notes'))}</span><textarea name="notes" rows="2">${v('notes')}</textarea></label>
       </div>`,
     onOpen: (form) => {
+      bindInvoiceFields(form);
       const m = form.payment_method;
       if (m) m.onchange = () => { $('[data-cheque]', form).hidden = m.value !== 'cheque'; };
     },
@@ -1145,8 +1155,11 @@ async function supplierLedgerForm(sup, kind, bal, row = null) {
       if (form.payment_method?.value === 'cheque' && !form.cheque_no.value.trim()) { toast(t('err_NEED_CHEQUE'), true); return false; }
       const args = { p_amount: amount, p_date: form.entry_date.value || null,
         p_method: form.payment_method?.value || null, p_cheque: form.cheque_no?.value.trim() || null, p_notes: form.notes.value.trim() || null };
+      const proof = await uploadDoc(form.proof_file, `proof/sup/${sup.id}`); // first, so a failed upload saves nothing
+      let eid = row?.id;
       if (row) await q(sb.rpc('supplier_ledger_update', { p_id: row.id, ...args }));
-      else await q(sb.rpc('supplier_ledger_add', { p_supplier: sup.id, p_kind: kind, ...args }));
+      else eid = await q(sb.rpc('supplier_ledger_add', { p_supplier: sup.id, p_kind: kind, ...args }));
+      if (proof) await q(sb.rpc('supplier_ledger_set_proof', { p_id: eid, p_path: proof.path, p_name: proof.name }));
       return true;
     },
   });
@@ -1182,14 +1195,16 @@ async function pageSupplierBalance(el, id) {
     <div class="card"><div class="table-wrap"><table><thead><tr>
       <th class="ln-col">${esc(t('line_no'))}</th><th>${esc(t('date'))}</th><th>${esc(t('sb_kind'))}</th>
       <th class="num">${esc(t('sb_dep_col'))}</th><th class="num">${esc(t('sb_wd_col'))}</th><th class="num">${esc(t('sb_run'))}</th>
-      <th>${esc(t('po_doc'))}</th><th>${esc(t('pay_method'))}</th><th class="wrap">${esc(t('notes'))}</th><th>${esc(t('user'))}</th>
+      <th>${esc(t('po_doc'))}</th><th>${esc(t('pay_method'))}</th><th class="wrap">${esc(t('notes'))}</th><th class="no-print">${esc(t('pay_proof'))}</th><th>${esc(t('user'))}</th>
       ${write || isAdmin() ? '<th class="no-print"></th>' : ''}</tr></thead><tbody>
       ${rows.map((r, i) => `<tr><td class="ln">${i + 1}</td><td>${esc(dt(r.entry_date))}</td>
         <td><span class="badge ${r.kind === 'deposit' ? 'ok' : 'warn'}">${esc(t(r.kind === 'deposit' ? 'sb_dep_col' : 'sb_wd_col'))}</span></td>
         <td class="num">${r.kind === 'deposit' ? num(r.amount) : ''}</td><td class="num">${r.kind === 'withdraw' ? num(r.amount) : ''}</td>
         <td class="num"><strong>${num(r.run)}</strong></td>
         <td>${r.order_id ? `<a href="#/orders/${r.order_id}">${esc(r.purchase_orders?.number ?? '')}</a>` : '—'}</td>
-        <td>${esc(method(r) || '—')}</td><td class="wrap">${esc(r.notes ?? '')}</td><td>${esc(r.creator?.full_name ?? '')}</td>
+        <td>${esc(method(r) || '—')}</td><td class="wrap">${esc(r.notes ?? '')}</td>
+        <td class="no-print">${r.proof_path ? `<button class="btn sm" data-inv="${esc(r.proof_path)}" title="${esc(r.proof_name ?? '')}">🧾 ${esc(t('view'))}</button>` : '—'}</td>
+        <td>${esc(r.creator?.full_name ?? '')}</td>
         ${write || isAdmin() ? `<td class="no-print"><div class="act-btns">${write && !r.order_id ? `<button class="btn sm" data-sb-edit="${r.id}" title="${esc(t('edit'))}">✎ <span>${esc(t('edit'))}</span></button>` : ''}
           ${isAdmin() ? `<button class="btn sm danger" data-sb-del="${r.id}" title="${esc(t('delete'))}">✕</button>` : ''}</div></td>` : ''}</tr>`).join('')
         || `<tr><td colspan="99" class="empty">${esc(t('sb_empty'))}</td></tr>`}
@@ -1197,6 +1212,7 @@ async function pageSupplierBalance(el, id) {
       <td class="num">${esc(money(bal))}</td><td colspan="99"></td></tr></tfoot>` : ''}</table></div></div>
     <p class="hint no-print">${esc(t('sb_hint'))}</p>`;
   const refresh = () => pageSupplierBalance(el, id);
+  bindInvoiceLinks(el);
   $$('[data-sb]', el).forEach((b) => { b.onclick = async () => {
     if (await supplierLedgerForm(sup, b.dataset.sb, bal)) { toast(t('saved')); refresh(); }
   }; });
