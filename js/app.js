@@ -3989,6 +3989,21 @@ async function pageReturnDetail(el, id) {
 // =====================================================================
 //  Reports
 // =====================================================================
+// ---- Report period presets (ربع / نصف / ثلاثة أرباع / سنوي) ----
+const PERIODS = { q1: [1, 3], q2: [4, 6], q3: [7, 9], q4: [10, 12], h1: [1, 6], h2: [7, 12], '9m': [1, 9], year: [1, 12] };
+function periodRange(per, year) {
+  const m = PERIODS[per];
+  if (!m || !year) return null;
+  const pad = (n) => String(n).padStart(2, '0');
+  const lastDay = new Date(year, m[1], 0).getDate();
+  return [`${year}-${pad(m[0])}-01`, `${year}-${pad(m[1])}-${pad(lastDay)}`];
+}
+const periodYears = () => { const y = new Date().getFullYear(); return Array.from({ length: 8 }, (_, i) => y - i); };
+const periodOptions = () => `<option value="">${esc(t('per_custom'))}</option>
+  <optgroup label="${esc(t('per_g_quarter'))}">${['q1', 'q2', 'q3', 'q4'].map((k) => `<option value="${k}">${esc(t(`per_${k}`))}</option>`).join('')}</optgroup>
+  <optgroup label="${esc(t('per_g_half'))}">${['h1', 'h2'].map((k) => `<option value="${k}">${esc(t(`per_${k}`))}</option>`).join('')}</optgroup>
+  <optgroup label="${esc(t('per_g_other'))}">${['9m', 'year'].map((k) => `<option value="${k}">${esc(t(`per_${k}`))}</option>`).join('')}</optgroup>`;
+
 async function pageReports(el, tab = 'valuation') {
   const tabs = ['valuation', 'low', 'consumption', 'units', 'movements', 'purchases', 'returns'];
   if (!tabs.includes(tab)) tab = 'valuation';
@@ -4002,7 +4017,17 @@ async function pageReports(el, tab = 'valuation') {
 
   let csv = { headers: [], rows: [] };
   let csvTitle = '';
-  $('#csv', el).onclick = () => downloadExcel(`report_${tab}`, csv.headers, csv.rows, csvTitle || t(labels[tab]));
+  // chosen period as text, e.g. "الربع الأول 2026 (01/01/2026 – 31/03/2026)"
+  const periodText = () => {
+    const per = $('#per', el)?.value; const from = $('#from', el)?.value; const to = $('#to', el)?.value;
+    const range = from || to ? `${from ? dt(from) : '…'} – ${to ? dt(to) : '…'}` : '';
+    if (per) return `${t(`per_${per}`)} ${$('#pyear', el).value}${range ? ` (${range})` : ''}`;
+    return range;
+  };
+  $('#csv', el).onclick = () => {
+    const p = periodText();
+    downloadExcel(`report_${tab}`, csv.headers, csv.rows, (csvTitle || t(labels[tab])) + (p ? ` — ${p}` : ''));
+  };
   // PDF: the tables shown on screen, as displayed (same engine as the purchase order PDF)
   let pdfTabs = [];
   $('#pdf', el).onclick = async () => {
@@ -4010,11 +4035,11 @@ async function pageReports(el, tab = 'valuation') {
     const btn = $('#pdf', el); btn.disabled = true;
     try {
       const sub = $('#rep .rep-sub', el)?.textContent.trim();
-      const from = $('#from', el)?.value; const to = $('#to', el)?.value;
+      const per = $('#per', el)?.value ? `${t('period')}: ${t(`per_${$('#per', el).value}`)} ${$('#pyear', el).value}` : '';
       const wide = Math.max(...pdfTabs.map((x) => x.cols.length)) > 6;
       const file = await renderDocPdf({
         number: '', title: csvTitle || t(labels[tab]), fileName: `report_${tab}_${today()}.pdf`,
-        subtitle: sub || (from || to ? `${from ? dt(from) : '…'} – ${to ? dt(to) : '…'}` : ''),
+        subtitle: [per, sub || periodText()].filter(Boolean).join(' · '),
         meta: [[t('date'), dt(today())]],
         tables: pdfTabs, fontSize: wide ? 16 : 20,
       });
@@ -4054,6 +4079,8 @@ async function pageReports(el, tab = 'valuation') {
   $('#rep-filters', el).innerHTML = `<div class="toolbar">
     ${tab === 'units' ? `<select id="ubld">${options(state.refs.buildings, { label: (b) => `${b.code} — ${nm(b)}`, selected: preset.b, empty: `— ${t('choose_plot')} —` })}</select>
       <select id="unit"></select>` : ''}
+    <label>${esc(t('period'))}</label><select id="per">${periodOptions()}</select>
+    <select id="pyear">${periodYears().map((y) => `<option value="${y}" ${y === new Date().getFullYear() ? 'selected' : ''}>${y}</option>`).join('')}</select>
     <label>${esc(t('date_from'))}</label><input type="date" id="from" value="${tab === 'units' ? '' : first.toISOString().slice(0, 10)}">
     <label>${esc(t('date_to'))}</label><input type="date" id="to" value="${today()}">
     ${tab === 'movements' ? `<select id="wh">${whOptions({ all: true, empty: `${t('warehouse')}: ${t('all')}` })}</select>` : ''}
@@ -4285,6 +4312,18 @@ async function pageReports(el, tab = 'valuation') {
     $('#unit', el).onchange = () => run().catch((e) => toast(errMsg(e), true));
   }
   $('#run', el).onclick = () => run().catch((e) => toast(errMsg(e), true));
+  // period presets: quarter / half / nine months / year -> fill the dates and run
+  const applyPeriod = () => {
+    const r = periodRange($('#per', el).value, Number($('#pyear', el).value));
+    $('#pyear', el).disabled = !r;
+    if (!r) return;
+    $('#from', el).value = r[0]; $('#to', el).value = r[1];
+    run().catch((e) => toast(errMsg(e), true));
+  };
+  $('#per', el).onchange = applyPeriod;
+  $('#pyear', el).onchange = applyPeriod;
+  $('#pyear', el).disabled = true;
+  ['#from', '#to'].forEach((id) => $(id, el).addEventListener('change', () => { $('#per', el).value = ''; $('#pyear', el).disabled = true; }));
   $('#bld', el)?.addEventListener('change', () => run().catch((e) => toast(errMsg(e), true)));
   $('#rsup', el)?.addEventListener('change', () => run().catch((e) => toast(errMsg(e), true)));
   $('#rtype', el)?.addEventListener('change', () => run().catch((e) => toast(errMsg(e), true)));
