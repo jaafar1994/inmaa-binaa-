@@ -14,7 +14,7 @@ const state = {
   lang: localStorage.getItem('lang') || 'ar',
   session: null,
   profile: null,
-  refs: { warehouses: [], categories: [], items: [], suppliers: [], buildings: [], priceStats: {}, bunits: [], warranties: [], supplierItems: [] },
+  refs: { warehouses: [], categories: [], items: [], suppliers: [], buildings: [], priceStats: {}, bunits: [], warranties: [], unitItems: [], supplierItems: [] },
 };
 
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -608,7 +608,7 @@ function readFields(form, fields) {
 //  Reference data (cached lookups)
 // =====================================================================
 async function loadRefs() {
-  const [warehouses, categories, items, suppliers, buildings, priceRows, bunits, warranties, supplierItems, munits] = await Promise.all([
+  const [warehouses, categories, items, suppliers, buildings, priceRows, bunits, warranties, supplierItems, munits, unitItems] = await Promise.all([
     q(sb.from('warehouses').select('*').order('code')),
     q(sb.from('categories').select('*').order('name_ar')),
     q(sb.from('items').select('*').order('sku')).then(sortSku),
@@ -619,9 +619,10 @@ async function loadRefs() {
     q(sb.from('unit_warranties').select('*').order('end_date')),
     q(sb.from('supplier_items').select('supplier_id, item_id, last_price, last_date')),
     q(sb.from('measure_units').select('id, name_ar').order('id')).catch(() => []),
+    q(sb.from('unit_items').select('*').order('id')).catch(() => []),
   ]);
   const priceStats = Object.fromEntries(priceRows.map((r) => [r.item_id, r]));
-  Object.assign(state.refs, { warehouses, categories, items, suppliers, buildings, priceStats, bunits, warranties, supplierItems, munits });
+  Object.assign(state.refs, { warehouses, categories, items, suppliers, buildings, priceStats, bunits, warranties, supplierItems, munits, unitItems });
 }
 // items a supplier is known to sell
 const supplierItemIds = (sid) => new Set(state.refs.supplierItems.filter((x) => x.supplier_id === Number(sid)).map((x) => x.item_id));
@@ -630,6 +631,7 @@ const supplierItemIds = (sid) => new Set(state.refs.supplierItems.filter((x) => 
 const wState = (w, d = today()) => (d < w.start_date ? 'upcoming' : d > w.end_date ? 'expired' : 'active');
 const wBadge = (w) => `<span class="badge ${{ active: 'ok', upcoming: 'info', expired: 'danger' }[wState(w)]}">${esc(t(`w_${wState(w)}`))}</span>`;
 const unitWarranties = (unitId) => state.refs.warranties.filter((w) => w.unit_id === Number(unitId));
+const unitBasicItems = (unitId) => state.refs.unitItems.filter((x) => x.unit_id === Number(unitId));
 const activeWarranty = (unitId, itemId) => (unitId && itemId
   ? state.refs.warranties.find((w) => w.unit_id === Number(unitId) && w.item_id === Number(itemId) && wState(w) === 'active') : null);
 const itemById = (id) => state.refs.items.find((i) => i.id === Number(id));
@@ -1576,6 +1578,62 @@ function warrantyForm(u, w = null) {
   });
 }
 
+// List of a unit's basic items (سخان، كمبرسر...) — same flow as the warranties list
+async function unitItemsList(b, u) {
+  for (;;) {
+    const rows = unitBasicItems(u.id);
+    const canW = can('buildings');
+    let pick = null;
+    await openModal({
+      title: `${t('unit_items')} — ${nm(b)} · ${t('bunit')} ${unitLabel(u)}`, wide: true, footer: true,
+      body: `${canW ? `<button type="button" class="btn primary sm" id="ui-add">+ ${esc(t('add_unit_item'))}</button>` : ''}
+        <div class="table-wrap" style="margin-top:10px"><table><thead><tr>
+          <th class="ln">#</th><th>${esc(t('item'))}</th><th class="num">${esc(t('quantity'))}</th><th>${esc(t('unit'))}</th><th>${esc(t('warranties'))}</th><th>${esc(t('notes'))}</th><th></th></tr></thead><tbody>
+          ${rows.map((x, i) => { const it = itemById(x.item_id); return `<tr><td class="ln">${i + 1}</td><td>${esc(it ? itemLabel(it) : '')}</td>
+            <td class="num">${num(x.quantity, 3)}</td><td>${esc(it?.unit ?? '')}</td>
+            <td>${activeWarranty(u.id, x.item_id) ? `<span class="badge ok">${esc(t('w_active'))}</span>` : '<span class="muted">—</span>'}</td>
+            <td>${esc(x.notes ?? '')}</td>
+            <td class="actions">${canW ? `<button type="button" class="btn sm" data-uiedit="${x.id}">${esc(t('edit'))}</button>
+              <button type="button" class="btn sm danger" data-uidel="${x.id}">${esc(t('delete'))}</button>` : ''}</td></tr>`; }).join('')
+            || `<tr><td colspan="99" class="empty">${esc(t('ui_empty'))}</td></tr>`}
+        </tbody></table></div>`,
+      onOpen: (form, close) => {
+        $('#ui-add', form)?.addEventListener('click', () => { pick = { act: 'add' }; close(null); });
+        $$('[data-uiedit]', form).forEach((x) => { x.onclick = () => { pick = { act: 'edit', r: rows.find((r) => r.id === Number(x.dataset.uiedit)) }; close(null); }; });
+        $$('[data-uidel]', form).forEach((x) => { x.onclick = () => { pick = { act: 'del', id: Number(x.dataset.uidel) }; close(null); }; });
+      },
+    });
+    if (!pick) return;
+    try {
+      if (pick.act === 'del') {
+        if (await confirmBox(t('confirm_delete'))) { await q(sb.from('unit_items').delete().eq('id', pick.id)); await loadRefs(); toast(t('deleted')); }
+      } else await unitItemForm(u, pick.r);
+    } catch (e) { toast(errMsg(e), true); }
+  }
+}
+function unitItemForm(u, r = null) {
+  return openModal({
+    title: `${t(r ? 'edit' : 'add_unit_item')} — ${t('bunit')} ${unitLabel(u)}`,
+    body: `<label class="field req"><span>${esc(t('item'))}</span><select name="item_id" required>${options(state.refs.items, { label: itemLabel, selected: r?.item_id, empty: '—' })}</select></label>
+      <div class="form-grid">
+        <label class="field req"><span>${esc(t('quantity'))}</span><input type="number" name="quantity" min="0.001" step="any" value="${esc(r?.quantity ?? 1)}" required></label>
+        <label class="field"><span>${esc(t('notes'))}</span><input name="notes" value="${esc(r?.notes ?? '')}"></label>
+      </div>`,
+    onOpen: (form) => searchableSelect(form.item_id),
+    onSubmit: async (form) => {
+      const data = { item_id: Number(form.item_id.value), quantity: Number(form.quantity.value), notes: form.notes.value.trim() || null };
+      if (!data.item_id) { toast(t('ui_need_item'), true); return false; }
+      if (!(data.quantity > 0)) { toast(t('ui_need_qty'), true); return false; }
+      try {
+        if (r) await q(sb.from('unit_items').update(data).eq('id', r.id));
+        else await q(sb.from('unit_items').insert({ ...data, unit_id: u.id }));
+      } catch (e) { if (e?.code === '23505') throw new Error(t('ui_dup')); throw e; }
+      await loadRefs(); toast(t('saved'));
+      return true;
+    },
+  });
+}
+
 async function buildingForm(b = null) {
   const done = await openModal({
     title: `${t(b ? 'edit' : 'add')} — ${t('building')}`, wide: true,
@@ -1712,7 +1770,8 @@ async function pageBuildingDetail(el, id) {
         <td>${(() => { const ws = unitWarranties(u.id); const a = ws.filter((w) => wState(w) === 'active').length;
           return ws.length ? `<span class="badge ${a ? 'ok' : ''}">${a} ${esc(t('w_active'))}</span> <small class="muted">/ ${ws.length}</small>` : '<span class="muted">—</span>'; })()}</td>
         <td>${esc(u.notes || '')}</td>
-        <td class="actions no-print"><button class="btn sm" data-uwar="${u.id}">🛡 ${esc(t('warranties'))}</button>
+        <td class="actions no-print"><button class="btn sm" data-uitems="${u.id}">🔧 ${esc(t('unit_items'))}${unitBasicItems(u.id).length ? ` (${unitBasicItems(u.id).length})` : ''}</button>
+          <button class="btn sm" data-uwar="${u.id}">🛡 ${esc(t('warranties'))}</button>
           <button class="btn sm primary" data-urep="${u.id}">▤ ${esc(t('unit_report'))}</button>
           ${can('buildings') ? `<button class="btn sm" data-uedit="${u.id}">${esc(t('edit'))}</button>
           <button class="btn sm danger" data-udel="${u.id}">${esc(t('delete'))}</button>` : ''}</td></tr>`).join('')
@@ -1729,6 +1788,10 @@ async function pageBuildingDetail(el, id) {
   };
   $$('[data-uwar]', el).forEach((btn) => { btn.onclick = async () => {
     await warrantyList(b, units.find((x) => x.id === Number(btn.dataset.uwar)));
+    refresh('units');
+  }; });
+  $$('[data-uitems]', el).forEach((btn) => { btn.onclick = async () => {
+    await unitItemsList(b, units.find((x) => x.id === Number(btn.dataset.uitems)));
     refresh('units');
   }; });
   $$('[data-urep]', el).forEach((btn) => { btn.onclick = () => {
@@ -4643,7 +4706,7 @@ async function pageUsers(el) {
 //  Rows are written by the database trigger public.audit_row() (supabase/audit_log.sql)
 // =====================================================================
 const AUDIT_TABLES = ['purchase_requests', 'purchase_request_lines', 'purchase_orders', 'purchase_order_lines', 'purchase_returns', 'purchase_return_lines', 'rfqs', 'rfq_lines', 'rfq_suppliers', 'rfq_quotes',
-  'stock_movements', 'items', 'categories', 'warehouses', 'buildings', 'building_units', 'unit_warranties', 'suppliers', 'supplier_items', 'supplier_ledger', 'profiles', 'allowed_domains'];
+  'stock_movements', 'items', 'categories', 'warehouses', 'buildings', 'building_units', 'unit_warranties', 'unit_items', 'suppliers', 'supplier_items', 'supplier_ledger', 'profiles', 'allowed_domains'];
 const auditTable = (k) => t(`au_t_${k}`);
 const auditBadge = (a) => `<span class="badge ${{ insert: 'ok', update: 'info', delete: 'danger' }[a] ?? ''}">${esc(t(`au_${a}`))}</span>`;
 const auditField = (k) => t(k);
