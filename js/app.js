@@ -207,8 +207,7 @@ const invoiceMeta = (rec) => (rec.invoice_no || rec.invoice_path ? `<div><small>
 
 // ---- Payment (الدفع): method, cheque number, paid / not paid ----
 const PAY_METHODS = ['cash', 'knet', 'cheque', 'transfer', 'link', 'balance'];
-// "من رصيد المورد" works only on a purchase order (a request needs its PO first)
-const payMethodsFor = (rec, opts) => PAY_METHODS.filter((m) => m !== 'balance' || opts.balance || rec.po_id || rec.payment_method === 'balance');
+const payMethodsFor = () => PAY_METHODS;
 const paidBadge = (rec) => `<span class="badge ${rec.paid ? 'ok' : 'danger'}">${esc(t(rec.paid ? 'paid_yes' : 'paid_no'))}</span>`;
 function paymentFieldsHtml(rec = {}, opts = {}) {
   return `<div class="form-grid pay-grid">
@@ -1093,17 +1092,47 @@ async function supplierBalance(sid) {
   return Number(r?.balance || 0);
 }
 const DEP_METHODS = ['cash', 'knet', 'cheque', 'transfer', 'link'];
-async function supplierLedgerForm(sup, kind, bal) {
+// When a PO's supplier holds a balance: ask to pay it from the balance or by the other methods.
+// Returns 'balance' (paid from the balance), 'other', or null when there is nothing to ask.
+async function offerBalancePay(poId) {
+  if (!(can('po') || can('price')) || !canBalance()) return null;
+  try {
+    const po = await q(sb.from('purchase_orders').select('id, number, supplier_id, paid, suppliers(name), purchase_order_lines(quantity,unit_price)').eq('id', poId).single());
+    if (po.paid) return null;
+    const bal = await supplierBalance(po.supplier_id);
+    if (!(bal > 0)) return null;
+    const total = poTotal(po.purchase_order_lines);
+    const enough = bal + 1e-9 >= total;
+    const ok = await openModal({
+      title: `💰 ${t('sb_ask_title')} — ${po.number}`,
+      body: `<p>${esc(t('sb_ask').replace('{s}', po.suppliers?.name ?? '').replace('{b}', money(bal)))}</p>
+        <p>${esc(t('total'))}: <strong>${esc(money(total))}</strong></p>
+        ${enough ? `<p>${esc(t('sb_ask_q'))}</p>` : `<div class="notice">${esc(t('sb_ask_short'))}</div>`}`,
+      submitLabel: `💰 ${t('pm_balance')}`,
+      onOpen: (form) => {
+        $('[data-close]', form).textContent = t('sb_other_methods');
+        if (!enough) $('button[type=submit]', form).disabled = true;
+      },
+      onSubmit: async () => { await q(sb.rpc('set_payment', { p_kind: 'po', p_id: po.id, p_method: 'balance', p_cheque: null, p_paid: true })); return true; },
+    });
+    if (ok) { toast(t('sb_paid_from')); return 'balance'; }
+    return 'other';
+  } catch (e) { toast(errMsg(e), true); return null; }
+}
+async function supplierLedgerForm(sup, kind, bal, row = null) {
+  const v = (k) => esc(row?.[k] ?? '');
+  // when editing, the old amount of this entry is still part of the balance
+  const room = row?.kind === 'withdraw' ? bal + Number(row.amount) : bal;
   return openModal({
-    title: `${t(kind === 'deposit' ? 'sb_deposit' : 'sb_withdraw')} — ${sup.name}`,
+    title: `${row ? `✎ ${t('edit')}` : t(kind === 'deposit' ? 'sb_deposit' : 'sb_withdraw')} — ${sup.name}`,
     body: `<div class="hint">💰 ${esc(t('sb_balance'))}: <strong>${esc(money(bal))}</strong></div>
       <div class="form-grid">
-        <label class="field req"><span>${esc(t('sb_amount'))} (${esc(CURRENCY[state.lang])})</span><input name="amount" type="number" step="0.001" min="0.001" ${kind === 'withdraw' ? `max="${bal}"` : ''} required></label>
-        <label class="field req"><span>${esc(t('date'))}</span><input name="entry_date" type="date" value="${today()}" required></label>
+        <label class="field req"><span>${esc(t('sb_amount'))} (${esc(CURRENCY[state.lang])})</span><input name="amount" type="number" step="0.001" min="0.001" ${kind === 'withdraw' ? `max="${room}"` : ''} value="${v('amount')}" required></label>
+        <label class="field req"><span>${esc(t('date'))}</span><input name="entry_date" type="date" value="${row?.entry_date ?? today()}" required></label>
         ${kind === 'deposit' ? `<label class="field"><span>${esc(t('pay_method'))}</span><select name="payment_method"><option value="">—</option>
-          ${DEP_METHODS.map((m) => `<option value="${m}">${esc(t(`pm_${m}`))}</option>`).join('')}</select></label>
-          <label class="field req" data-cheque hidden><span>${esc(t('cheque_no'))}</span><input name="cheque_no"></label>` : ''}
-        <label class="field full"><span>${esc(t('notes'))}</span><textarea name="notes" rows="2"></textarea></label>
+          ${DEP_METHODS.map((m) => `<option value="${m}" ${row?.payment_method === m ? 'selected' : ''}>${esc(t(`pm_${m}`))}</option>`).join('')}</select></label>
+          <label class="field req" data-cheque ${row?.payment_method === 'cheque' ? '' : 'hidden'}><span>${esc(t('cheque_no'))}</span><input name="cheque_no" value="${v('cheque_no')}"></label>` : ''}
+        <label class="field full"><span>${esc(t('notes'))}</span><textarea name="notes" rows="2">${v('notes')}</textarea></label>
       </div>`,
     onOpen: (form) => {
       const m = form.payment_method;
@@ -1112,12 +1141,12 @@ async function supplierLedgerForm(sup, kind, bal) {
     onSubmit: async (form) => {
       const amount = Number(form.amount.value);
       if (!(amount > 0)) { toast(t('err_AMOUNT_POSITIVE'), true); return false; }
-      if (kind === 'withdraw' && amount > bal + 1e-9) { toast(t('err_INSUFFICIENT_BALANCE'), true); return false; }
+      if (kind === 'withdraw' && amount > room + 1e-9) { toast(t('err_INSUFFICIENT_BALANCE'), true); return false; }
       if (form.payment_method?.value === 'cheque' && !form.cheque_no.value.trim()) { toast(t('err_NEED_CHEQUE'), true); return false; }
-      await q(sb.rpc('supplier_ledger_add', {
-        p_supplier: sup.id, p_kind: kind, p_amount: amount, p_date: form.entry_date.value || null,
-        p_method: form.payment_method?.value || null, p_cheque: form.cheque_no?.value.trim() || null, p_notes: form.notes.value.trim() || null,
-      }));
+      const args = { p_amount: amount, p_date: form.entry_date.value || null,
+        p_method: form.payment_method?.value || null, p_cheque: form.cheque_no?.value.trim() || null, p_notes: form.notes.value.trim() || null };
+      if (row) await q(sb.rpc('supplier_ledger_update', { p_id: row.id, ...args }));
+      else await q(sb.rpc('supplier_ledger_add', { p_supplier: sup.id, p_kind: kind, ...args }));
       return true;
     },
   });
@@ -1154,14 +1183,15 @@ async function pageSupplierBalance(el, id) {
       <th class="ln-col">${esc(t('line_no'))}</th><th>${esc(t('date'))}</th><th>${esc(t('sb_kind'))}</th>
       <th class="num">${esc(t('sb_dep_col'))}</th><th class="num">${esc(t('sb_wd_col'))}</th><th class="num">${esc(t('sb_run'))}</th>
       <th>${esc(t('po_doc'))}</th><th>${esc(t('pay_method'))}</th><th class="wrap">${esc(t('notes'))}</th><th>${esc(t('user'))}</th>
-      ${isAdmin() ? '<th class="no-print"></th>' : ''}</tr></thead><tbody>
+      ${write || isAdmin() ? '<th class="no-print"></th>' : ''}</tr></thead><tbody>
       ${rows.map((r, i) => `<tr><td class="ln">${i + 1}</td><td>${esc(dt(r.entry_date))}</td>
         <td><span class="badge ${r.kind === 'deposit' ? 'ok' : 'warn'}">${esc(t(r.kind === 'deposit' ? 'sb_dep_col' : 'sb_wd_col'))}</span></td>
         <td class="num">${r.kind === 'deposit' ? num(r.amount) : ''}</td><td class="num">${r.kind === 'withdraw' ? num(r.amount) : ''}</td>
         <td class="num"><strong>${num(r.run)}</strong></td>
         <td>${r.order_id ? `<a href="#/orders/${r.order_id}">${esc(r.purchase_orders?.number ?? '')}</a>` : '—'}</td>
         <td>${esc(method(r) || '—')}</td><td class="wrap">${esc(r.notes ?? '')}</td><td>${esc(r.creator?.full_name ?? '')}</td>
-        ${isAdmin() ? `<td class="no-print"><button class="btn sm danger" data-sb-del="${r.id}" title="${esc(t('delete'))}">✕</button></td>` : ''}</tr>`).join('')
+        ${write || isAdmin() ? `<td class="no-print"><div class="act-btns">${write && !r.order_id ? `<button class="btn sm" data-sb-edit="${r.id}" title="${esc(t('edit'))}">✎ <span>${esc(t('edit'))}</span></button>` : ''}
+          ${isAdmin() ? `<button class="btn sm danger" data-sb-del="${r.id}" title="${esc(t('delete'))}">✕</button>` : ''}</div></td>` : ''}</tr>`).join('')
         || `<tr><td colspan="99" class="empty">${esc(t('sb_empty'))}</td></tr>`}
     </tbody>${rows.length ? `<tfoot><tr><td colspan="3">${esc(t('total'))}</td><td class="num">${num(dep)}</td><td class="num">${num(wd)}</td>
       <td class="num">${esc(money(bal))}</td><td colspan="99"></td></tr></tfoot>` : ''}</table></div></div>
@@ -1169,6 +1199,10 @@ async function pageSupplierBalance(el, id) {
   const refresh = () => pageSupplierBalance(el, id);
   $$('[data-sb]', el).forEach((b) => { b.onclick = async () => {
     if (await supplierLedgerForm(sup, b.dataset.sb, bal)) { toast(t('saved')); refresh(); }
+  }; });
+  $$('[data-sb-edit]', el).forEach((b) => { b.onclick = async () => {
+    const row = rows.find((r) => r.id === Number(b.dataset.sbEdit));
+    if (await supplierLedgerForm(sup, row.kind, bal, row)) { toast(t('saved')); refresh(); }
   }; });
   $$('[data-sb-del]', el).forEach((b) => { b.onclick = async () => {
     if (!await confirmBox(t('confirm_delete'))) return;
@@ -1545,7 +1579,7 @@ async function pageBuildingDetail(el, id) {
           `${t('site_stock')} — ${nm(b)}`);
         return;
       }
-      if (act === 'po') { const nid = await orderForm(null, { warehouse_id: wh }); if (nid) { toast(t('saved')); location.hash = `#/orders/${nid}`; } }
+      if (act === 'po') { const nid = await orderForm(null, { warehouse_id: wh }); if (nid) { toast(t('saved')); await offerBalancePay(nid); location.hash = `#/orders/${nid}`; } }
       if (act === 'unit' && await unitForm(b)) refresh('units');
       if (act === 'units-tpl') { const tp = unitsTemplate(b); downloadExcel(tp.name, tp.headers, tp.rows, `${t('bunits')} — ${nm(b)}`, tp.lists); return; }
       if (act === 'units-imp' && await importUnits(b)) refresh('units');
@@ -2986,7 +3020,7 @@ async function pageRequestDetail(el, id) {
   }; });
   $('#final-btn', el)?.addEventListener('click', async () => {
     if (!(await confirmBox(t('final_confirm')))) return;
-    try { const poId = await act('final_approve'); if (poId) location.hash = `#/orders/${poId}`; else refresh(); } catch (e) { toast(errMsg(e), true); }
+    try { const poId = await act('final_approve'); if (poId) await offerBalancePay(poId); if (poId) location.hash = `#/orders/${poId}`; else refresh(); } catch (e) { toast(errMsg(e), true); }
   });
   $('[data-act=cancel]', el)?.addEventListener('click', async () => {
     if (!(await confirmBox(`${t('cancel_request')}?`))) return;
@@ -3120,7 +3154,7 @@ async function pageOrders(el, id) {
       r.payment_method ? t(`pm_${r.payment_method}`) : '', r.cheque_no ?? '', t(r.paid ? 'paid_yes' : 'paid_no')]), t('orders'));
   $('#add', el)?.addEventListener('click', async () => {
     const newId = await orderForm();
-    if (newId) { toast(t('saved')); location.hash = `#/orders/${newId}`; }
+    if (newId) { toast(t('saved')); await offerBalancePay(newId); location.hash = `#/orders/${newId}`; }
   });
 }
 
@@ -3662,6 +3696,8 @@ async function pageOrderDetail(el, id) {
         return;
       }
       if (act === 'payment') {
+        const pick = po.paid ? null : await offerBalancePay(po.id);
+        if (pick === 'balance') { refresh(); return; }
         const avail = canBalance() ? await supplierBalance(po.supplier_id) : null;
         const ok = await openModal({
           title: `${t('payment')} — ${po.number}`,
