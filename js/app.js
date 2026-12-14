@@ -1246,7 +1246,7 @@ async function pageSuppliers(el, id) {
       onClick: (r) => { location.hash = `#/suppliers/${r.id}`; return false; },
     }] : [])],
     columns: [{ k: 'name' }, { k: 'contact_person' }, { k: 'phone' }, { k: 'email' }, { k: 'address' },
-      ...(showBal ? [{ k: 'sup_balance', num: true, render: (r) => { const v = bal.get(r.id) ?? 0; return v ? `<strong class="pos">${esc(money(v))}</strong>` : '<span class="muted">—</span>'; },
+      ...(showBal ? [{ k: 'sup_balance', num: true, render: (r) => { const v = bal.get(r.id) ?? 0; return v ? `<strong class="pos">${esc(money(v))}</strong>` : `<span class="muted">${esc(money(0))}</span>`; },
         text: (r) => bal.get(r.id) ?? 0 }] : []),
       { k: 'active', render: (r) => yesNo(r.active), text: (r) => (r.active ? t('yes') : t('no')) }],
     fields: [{ k: 'name', req: true, full: true }, { k: 'contact_person' }, { k: 'phone' }, { k: 'email', type: 'email' },
