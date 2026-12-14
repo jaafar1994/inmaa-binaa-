@@ -96,7 +96,7 @@ function toast(msg, isError = false) {
 function errMsg(e) {
   const m = e?.message || String(e);
   for (const code of ['INSUFFICIENT_STOCK', 'NOT_ALLOWED', 'OVER_RECEIPT', 'SAME_WAREHOUSE', 'LAST_ADMIN',
-    'PR_NOT_APPROVED', 'INVALID_STATUS', 'PO_NOT_RECEIVABLE', 'NEED_SUPPLIER', 'NEED_PRICES', 'NEED_LINES', 'RFQ_EMPTY', 'NEED_COMMENT', 'NEED_CHEQUE', 'UNIT_MISMATCH', 'PR_HAS_PO', 'LINE_RECEIVED', 'QTY_BELOW_RECEIVED', 'PO_RECEIVED_WH', 'OLD_XLS', 'NOT_XLSX', 'NO_HEADER', 'EMAIL_DOMAIN_NOT_ALLOWED']) {
+    'PR_NOT_APPROVED', 'INVALID_STATUS', 'PO_NOT_RECEIVABLE', 'NEED_SUPPLIER', 'NEED_PRICES', 'NEED_LINES', 'RFQ_EMPTY', 'NEED_COMMENT', 'NEED_CHEQUE', 'UNIT_MISMATCH', 'PR_HAS_PO', 'LINE_RECEIVED', 'QTY_BELOW_RECEIVED', 'PO_RECEIVED_WH', 'OVER_RETURN', 'NO_LINES', 'OLD_XLS', 'NOT_XLSX', 'NO_HEADER', 'EMAIL_DOMAIN_NOT_ALLOWED']) {
     if (m.includes(code)) return t(`err_${code}`);
   }
   if (e?.code === '23505') return t('err_duplicate');
@@ -2140,7 +2140,7 @@ async function pageMovements(el) {
     <div class="card">
       <div class="toolbar">
         <select id="f-type"><option value="">${esc(t('type'))}: ${esc(t('all'))}</option>
-          ${['receipt', 'issue', 'transfer_in', 'transfer_out', 'adjustment'].map((k) => `<option value="${k}">${esc(t(`mv_${k}`))}</option>`).join('')}</select>
+          ${['receipt', 'issue', 'transfer_in', 'transfer_out', 'adjustment', 'return_out'].map((k) => `<option value="${k}">${esc(t(`mv_${k}`))}</option>`).join('')}</select>
         <select id="f-wh">${whOptions({ all: true, empty: `${t('warehouse')}: ${t('all')}` })}</select>
         <select id="f-item">${options(state.refs.items, { label: itemLabel, empty: `${t('item')}: ${t('all')}` })}</select>
         <input type="date" id="f-from" title="${esc(t('date_from'))}"><input type="date" id="f-to" title="${esc(t('date_to'))}">
@@ -3446,6 +3446,12 @@ async function pageOrderDetail(el, id) {
     .select('*, suppliers(*), warehouses(code,name_ar,name_en), purchase_requests(number), creator:profiles!purchase_orders_created_by_fkey(full_name, signature), approver:profiles!purchase_orders_approved_by_fkey(full_name, signature), purchase_order_lines(*, items(sku,name_ar,name_en,unit))')
     .eq('id', id).single());
   po.purchase_order_lines.sort((a, b) => a.id - b.id);
+  const returns = await q(sb.from('purchase_returns')
+    .select('*, creator:profiles!purchase_returns_created_by_fkey(full_name), purchase_return_lines(*, items(sku,name_ar,name_en,unit))')
+    .eq('order_id', po.id).order('created_at'));
+  const returnedOf = (lineId) => returns.reduce((s2, r) => s2 + r.purchase_return_lines.filter((x) => x.po_line_id === lineId).reduce((s3, x) => s3 + Number(x.quantity), 0), 0);
+  const canReturn = po.status !== 'cancelled' && (can('po') || can('receive'))
+    && po.purchase_order_lines.some((l) => Number(l.received_qty) - returnedOf(l.id) > 0);
   const receivable = ['approved', 'sent', 'partially_received'].includes(po.status) && can('receive');
   const s = po.status;
   el.innerHTML = `
@@ -3462,6 +3468,7 @@ async function pageOrderDetail(el, id) {
         ${s === 'draft' && can('po') ? `<button class="btn danger" data-act="delete">${esc(t('delete'))}</button>` : ''}
         <button class="btn wa-main" data-act="wa">📲 ${esc(t('whatsapp'))}</button>
         ${can('po') && s !== 'cancelled' ? `<button class="btn" data-act="payment">💳 ${esc(t('payment'))}</button>` : ''}
+        ${canReturn ? `<button class="btn" data-act="return">↩ ${esc(t('ret_new'))}</button>` : ''}
         ${s !== 'draft' && isAdmin() ? `<button class="btn" data-act="admin-edit">✎ ${esc(t('admin_edit'))}</button>
           <button class="btn danger" data-act="admin-del">✕ ${esc(t('admin_delete'))}</button>` : ''}
         <button class="btn" data-act="excel">⤓ ${esc(t('export_excel'))}</button>
@@ -3493,7 +3500,22 @@ async function pageOrderDetail(el, id) {
     </table></div></div>
     <div class="card card-pad" style="margin-top:16px"><h3>${esc(t('approvals'))}</h3>${po.request_id ? await approvalSignatures(po.request_id)
       : sigGrid([{ label: t('sig_created'), name: po.creator?.full_name, sig: po.creator?.signature, at: po.created_at },
-        { label: t('sig_gm'), name: po.approver?.full_name, sig: po.approver?.signature, noPrint: true }])}</div>`;
+        { label: t('sig_gm'), name: po.approver?.full_name, sig: po.approver?.signature, noPrint: true }])}</div>
+    ${returns.length ? `<div class="card card-pad" style="margin-top:16px"><h3>↩ ${esc(t('ret_docs'))}</h3>
+      ${returns.map((r) => `<div class="ret-doc" style="margin-top:12px">
+        <div class="meta">
+          <div><small>${esc(t('ret_doc'))}</small><strong>${esc(r.number)}</strong></div>
+          <div><small>${esc(t('date'))}</small>${esc(dt(r.return_date))}</div>
+          <div><small>${esc(t('invoice_no'))}</small><strong>${esc(r.invoice_no ?? '—')}</strong></div>
+          <div><small>${esc(t('user'))}</small>${esc(r.creator?.full_name ?? '')}</div>
+          ${r.notes ? `<div><small>${esc(t('notes'))}</small>${esc(r.notes)}</div>` : ''}
+        </div>
+        <div class="table-wrap"><table><thead><tr><th class="ln-col">${esc(t('line_no'))}</th><th>${esc(t('item'))}</th><th class="num">${esc(t('ret_qty'))}</th><th>${esc(t('unit'))}</th>
+          <th class="num">${esc(t('unit_price'))}</th><th class="num">${esc(t('total'))}</th></tr></thead><tbody>
+          ${r.purchase_return_lines.sort((a, b) => a.id - b.id).map((x, i) => `<tr><td class="ln">${i + 1}</td><td>${esc(x.items?.sku)} — ${esc(nm(x.items))}</td>
+            <td class="num">${num(x.quantity, 3)}</td><td>${esc(x.unit || x.items?.unit || '')}</td><td class="num">${num(x.unit_price)}</td><td class="num">${num(x.quantity * x.unit_price)}</td></tr>`).join('')}
+        </tbody><tfoot><tr><td colspan="5">${esc(t('total'))}</td><td class="num">${esc(money(poTotal(r.purchase_return_lines)))}</td></tr></tfoot></table></div>
+      </div>`).join('')}</div>` : ''}`;
 
   bindInvoiceLinks($('.meta', el));
   const refresh = () => pageOrderDetail(el, id);
@@ -3544,8 +3566,41 @@ async function pageOrderDetail(el, id) {
         if (ok) { toast(t('saved')); refresh(); }
         return;
       }
+      if (act === 'return') {
+        const open = po.purchase_order_lines.map((l) => ({ l, max: Number(l.received_qty) - returnedOf(l.id) })).filter((x) => x.max > 0);
+        const ok = await openModal({
+          title: `${t('ret_new')} — ${po.number}`, wide: true,
+          body: `<div class="meta" style="margin-bottom:12px">
+              <div><small>${esc(t('po_doc'))}</small><strong>${esc(po.number)}</strong></div>
+              <div><small>${esc(t('supplier'))}</small>${esc(po.suppliers?.name ?? '')}</div>
+              <div><small>${esc(t('invoice_no'))}</small><strong>${esc(po.invoice_no ?? '—')}</strong></div></div>
+            <label class="field req"><span>${esc(t('ret_date'))}</span><input name="rdate" type="date" value="${today()}" required></label>
+            <div class="table-wrap"><table><thead><tr><th>${esc(t('item'))}</th><th class="num">${esc(t('received'))}</th><th class="num">${esc(t('ret_prev'))}</th>
+              <th class="num">${esc(t('ret_qty'))}</th></tr></thead><tbody>
+              ${open.map(({ l, max }) => `<tr><td>${esc(l.items.sku)} — ${esc(nm(l.items))} <small class="muted">${esc(l.unit || l.items.unit || '')}</small></td>
+                <td class="num">${num(l.received_qty, 3)}</td><td class="num">${num(Number(l.received_qty) - max, 3)}</td>
+                <td class="num"><input type="number" step="any" min="0" max="${max}" data-ret="${l.id}" placeholder="0" style="width:90px"></td></tr>`).join('')}
+            </tbody></table></div>
+            <label class="field"><span>${esc(t('notes'))}</span><textarea name="rnotes" rows="2"></textarea></label>`,
+          submitLabel: t('ret_save'),
+          onSubmit: async (f) => {
+            const lines = [];
+            for (const inp of $$('[data-ret]', f)) {
+              const v = Number(inp.value || 0);
+              if (!v) continue;
+              if (v < 0 || v > Number(inp.max)) { toast(t('err_OVER_RETURN'), true); inp.focus(); return false; }
+              lines.push({ line_id: Number(inp.dataset.ret), qty: v });
+            }
+            if (!lines.length) { toast(t('err_NO_LINES'), true); return false; }
+            await q(sb.rpc('create_purchase_return', { p_order: po.id, p_date: f.rdate.value, p_notes: f.rnotes.value.trim() || null, p_lines: lines }));
+            return true;
+          },
+        });
+        if (ok) { toast(t('saved')); refresh(); }
+        return;
+      }
       if (act === 'admin-del') {
-        const recv = po.purchase_order_lines.some((l) => Number(l.received_qty) > 0);
+        const recv = po.purchase_order_lines.some((l) => Number(l.received_qty) > 0) || returns.length > 0;
         const msg = `${t('admin_delete')} — ${po.number}؟${recv ? ` ${t('admin_del_po_recv')}` : ''}${po.request_id ? ` ${t('admin_del_po_pr')}` : ''}`;
         if (!(await confirmBox(msg))) return;
         await q(sb.rpc('admin_delete_po', { p_id: po.id }));
@@ -3584,9 +3639,9 @@ async function pageOrderDetail(el, id) {
 //  Reports
 // =====================================================================
 async function pageReports(el, tab = 'valuation') {
-  const tabs = ['valuation', 'low', 'consumption', 'units', 'movements', 'purchases'];
+  const tabs = ['valuation', 'low', 'consumption', 'units', 'movements', 'purchases', 'returns'];
   if (!tabs.includes(tab)) tab = 'valuation';
-  const labels = { valuation: 'rep_valuation', low: 'rep_low', consumption: 'rep_consumption', units: 'rep_units', movements: 'rep_movements', purchases: 'rep_purchases' };
+  const labels = { valuation: 'rep_valuation', low: 'rep_low', consumption: 'rep_consumption', units: 'rep_units', movements: 'rep_movements', purchases: 'rep_purchases', returns: 'rep_returns' };
   el.innerHTML = `
     <div class="page-head"><h1>${esc(t('reports'))}</h1>
       <button class="btn" id="csv">${'⤓ ' + esc(t('export_excel'))}</button><button class="btn" id="pdf">${'⤓ ' + esc(t('export_pdf'))}</button><button class="btn" onclick="window.print()">${esc(t('print'))}</button></div>
@@ -3651,6 +3706,7 @@ async function pageReports(el, tab = 'valuation') {
     <label>${esc(t('date_from'))}</label><input type="date" id="from" value="${tab === 'units' ? '' : first.toISOString().slice(0, 10)}">
     <label>${esc(t('date_to'))}</label><input type="date" id="to" value="${today()}">
     ${tab === 'movements' ? `<select id="wh">${whOptions({ all: true, empty: `${t('warehouse')}: ${t('all')}` })}</select>` : ''}
+    ${tab === 'returns' ? `<select id="rsup">${options(state.refs.suppliers, { label: (x) => x.name, empty: `${t('supplier')}: ${t('all')}` })}</select>` : ''}
     ${['units', 'purchases'].includes(tab) ? `<select id="rtype"><option value="">${esc(t('req_type'))}: ${esc(t('all'))}</option>
       ${REQ_TYPES.map((x) => `<option value="${x}">${esc(t(`rt_${x}`))}</option>`).join('')}</select>` : ''}
     ${tab === 'consumption' ? `<select id="bld">${options(state.refs.buildings, { label: (b) => `${b.code} — ${nm(b)}`, empty: `${t('building')}: ${t('all')}` })}</select>` : ''}
@@ -3660,6 +3716,21 @@ async function pageReports(el, tab = 'valuation') {
     const from = $('#from', el).value;
     const to = $('#to', el).value;
     if (tab === 'units') return runUnits(from, to);
+    if (tab === 'returns') {
+      let qry = sb.from('purchase_returns').select('id, number, return_date, invoice_no, order_id, supplier_id, purchase_orders(number), suppliers(name), purchase_return_lines(id, quantity, unit_price, unit, items(sku,name_ar,name_en,unit))')
+        .gte('return_date', from).lte('return_date', to).order('return_date').order('id');
+      if ($('#rsup', el).value) qry = qry.eq('supplier_id', $('#rsup', el).value);
+      const rets = await q(qry);
+      const lines = rets.flatMap((r) => r.purchase_return_lines.sort((a, b) => a.id - b.id).map((x) => ({ r, x })));
+      const total = lines.reduce((s2, { x }) => s2 + Number(x.quantity) * Number(x.unit_price), 0);
+      $('#rep', el).innerHTML = `<div class="rep-sub">${esc(t('ret_count'))}: <strong>${num(rets.length, 0)}</strong> · ${esc(t('total'))}: <strong>${esc(money(total))}</strong></div>`
+        + table([t('ret_doc'), t('date'), t('po_doc'), t('invoice_no'), t('supplier'), t('sku'), t('item'), t('ret_qty'), t('unit'), t('unit_price'), t('value')],
+          lines.map(({ r, x }) => [r.number, { v: xlDate(r.return_date), d: dt(r.return_date) }, r.purchase_orders?.number ?? '', r.invoice_no ?? '', r.suppliers?.name ?? '',
+            x.items?.sku, nm(x.items), N(x.quantity, 3), x.unit || x.items?.unit || '', N(x.unit_price), N(Number(x.quantity) * Number(x.unit_price))]),
+          [7, 9, 10], [t('total'), '', '', '', '', '', '', '', '', '', money(total)]);
+      $$('#rep tbody tr', el).forEach((tr, i) => { if (!lines[i]) return; tr.style.cursor = 'pointer'; tr.onclick = () => { location.hash = `#/orders/${lines[i].r.order_id}`; }; });
+      return;
+    }
     if (tab === 'movements') {
       let qry = sb.from('stock_movements').select('*, items(sku,name_ar,name_en,unit), warehouses(code), profiles(full_name)')
         .gte('created_at', from).lt('created_at', new Date(new Date(to).getTime() + 864e5).toISOString()).order('created_at');
@@ -3864,6 +3935,7 @@ async function pageReports(el, tab = 'valuation') {
   }
   $('#run', el).onclick = () => run().catch((e) => toast(errMsg(e), true));
   $('#bld', el)?.addEventListener('change', () => run().catch((e) => toast(errMsg(e), true)));
+  $('#rsup', el)?.addEventListener('change', () => run().catch((e) => toast(errMsg(e), true)));
   $('#rtype', el)?.addEventListener('change', () => run().catch((e) => toast(errMsg(e), true)));
   await run();
 }
@@ -4013,7 +4085,7 @@ async function pageUsers(el) {
 //  Activity log (سجل النشاط): every add / edit / delete by any user — admin only
 //  Rows are written by the database trigger public.audit_row() (supabase/audit_log.sql)
 // =====================================================================
-const AUDIT_TABLES = ['purchase_requests', 'purchase_request_lines', 'purchase_orders', 'purchase_order_lines', 'rfqs', 'rfq_lines', 'rfq_suppliers', 'rfq_quotes',
+const AUDIT_TABLES = ['purchase_requests', 'purchase_request_lines', 'purchase_orders', 'purchase_order_lines', 'purchase_returns', 'purchase_return_lines', 'rfqs', 'rfq_lines', 'rfq_suppliers', 'rfq_quotes',
   'stock_movements', 'items', 'categories', 'warehouses', 'buildings', 'building_units', 'unit_warranties', 'suppliers', 'supplier_items', 'profiles', 'allowed_domains'];
 const auditTable = (k) => t(`au_t_${k}`);
 const auditBadge = (a) => `<span class="badge ${{ insert: 'ok', update: 'info', delete: 'danger' }[a] ?? ''}">${esc(t(`au_${a}`))}</span>`;
