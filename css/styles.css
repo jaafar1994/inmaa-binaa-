@@ -882,3 +882,8 @@ html[data-theme="dark"] .dash-ok span { color: #7ee2a2; }
   .dv-ring { width: 160px; height: 160px; }
 }
 @media print { .dv-tip { display: none !important; } }
+/* إضافة صنف جديد من داخل البنود */
+.modal-back.stack { z-index: 55; }
+.ss-add { padding: 8px 10px; margin-top: 4px; border-top: 1px dashed var(--border); color: var(--primary); font-weight: 700; cursor: pointer; border-radius: 8px; }
+.ss-add:hover { background: rgba(var(--primary-rgb), .1); }
+.qa-warn { color: var(--kw-red); font-weight: 700; margin-bottom: 8px; }
