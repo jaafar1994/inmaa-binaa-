@@ -60,6 +60,8 @@ export const dict = {
     ret_new: 'فاتورة مرتجع', ret_doc: 'فاتورة مرتجع', ret_docs: 'فواتير المرتجع', ret_qty: 'الكمية المرتجعة', ret_prev: 'سبق إرجاعه',
     ret_date: 'تاريخ المرتجع', ret_save: 'حفظ المرتجع', ret_count: 'عدد فواتير المرتجع', ret_by: 'أعدّها',
     err_OVER_RETURN: 'الكمية المرتجعة أكبر من المستلم', err_NO_LINES: 'أدخل كمية مرتجعة لصنف واحد على الأقل', date_from: 'من تاريخ', date_to: 'إلى تاريخ', run: 'عرض',
+    period: 'الفترة', year: 'السنة', per_custom: 'فترة مخصصة', per_q1: 'الربع الأول', per_q2: 'الربع الثاني', per_q3: 'الربع الثالث', per_q4: 'الربع الرابع', per_h1: 'النصف الأول', per_h2: 'النصف الثاني', per_9m: 'ثلاثة أرباع السنة (9 أشهر)', per_year: 'السنة كاملة',
+    per_g_quarter: 'ربع سنوي', per_g_half: 'نصف سنوي', per_g_other: 'ثلاثة أرباع وسنوي',
     po_count: 'عدد الأوامر', po_total: 'إجمالي القيمة',
     // errors
     err_INSUFFICIENT_STOCK: 'الكمية المتاحة في المخزن غير كافية',
@@ -268,6 +270,8 @@ export const dict = {
     ret_new: 'Return invoice', ret_doc: 'Return invoice', ret_docs: 'Return invoices', ret_qty: 'Returned qty', ret_prev: 'Already returned',
     ret_date: 'Return date', ret_save: 'Save return', ret_count: 'Return invoices', ret_by: 'Prepared by',
     err_OVER_RETURN: 'Returned quantity exceeds what was received', err_NO_LINES: 'Enter a return quantity for at least one item', date_from: 'From', date_to: 'To', run: 'Run',
+    period: 'Period', year: 'Year', per_custom: 'Custom range', per_q1: 'Q1', per_q2: 'Q2', per_q3: 'Q3', per_q4: 'Q4', per_h1: 'First half (H1)', per_h2: 'Second half (H2)', per_9m: 'Three quarters (9 months)', per_year: 'Full year',
+    per_g_quarter: 'Quarterly', per_g_half: 'Half-yearly', per_g_other: 'Nine months & annual',
     po_count: 'Orders', po_total: 'Total value',
     err_INSUFFICIENT_STOCK: 'Not enough stock available in this warehouse',
     err_NOT_ALLOWED: "You don't have permission for this action",
