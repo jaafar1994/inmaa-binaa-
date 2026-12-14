@@ -722,7 +722,40 @@ async function pageSettings(el) {
         </div>
       </div>
       <div class="set-foot">${esc(t('set_hint'))}</div>
-    </div>`;
+    </div>
+    ${state.profile?.role === 'admin' ? `
+    <div class="set-panel" style="margin-top:14px">
+      <div class="set-row">
+        <div class="set-label"><b>${esc(t('bk_title'))}</b><small>${esc(t('bk_hint'))}</small><small id="bk-last"></small></div>
+        <button type="button" class="btn primary" id="bk-send">${esc(t('bk_send'))}</button>
+      </div>
+    </div>` : ''}`;
+  if (state.profile?.role === 'admin') {
+    const showLast = async () => {
+      const { data } = await sb.from('app_settings').select('value').eq('key', 'weekly_backup').maybeSingle();
+      const v = data?.value;
+      const box = $('#bk-last', el);
+      if (!box || !v?.at) return;
+      const when = new Date(v.at).toLocaleString(state.lang === 'en' ? 'en-GB' : 'ar-KW-u-nu-latn', { dateStyle: 'medium', timeStyle: 'short' });
+      box.textContent = `${t('bk_last')}: ${when} — ${v.ok ? t('bk_ok') : `${t('bk_fail')} (${v.error || ''})`}`;
+      box.style.color = v.ok ? '' : 'var(--danger, #c0392b)';
+    };
+    showLast();
+    $('#bk-send', el).onclick = async (e) => {
+      const b = e.currentTarget;
+      b.disabled = true;
+      const old = b.textContent;
+      b.textContent = t('bk_sending');
+      const { data, error } = await sb.functions.invoke('weekly-backup', { body: {} });
+      let res = data;
+      if (error && error.context?.json) { try { res = await error.context.json(); } catch { /* ignore */ } }
+      if (res?.ok) toast(`${t('bk_done')} ${(res.to || []).join('، ')}`);
+      else toast(`${t('bk_fail')}: ${res?.error || error?.message || ''}`, true);
+      b.disabled = false;
+      b.textContent = old;
+      showLast();
+    };
+  }
   const pick = $('#acc-pick', el);
   // تحديث الحالة بدون إعادة رسم الصفحة (حركة أنعم)
   const sync = () => {
