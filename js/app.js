@@ -635,26 +635,63 @@ function toggleLang() {
 }
 
 // =====================================================================
-//  الإعدادات: الثيمات وحجم الخط (تُحفظ على هذا الجهاز)
+//  الإعدادات: الوضع، اللون، حجم الخط (تُحفظ على هذا الجهاز)
+//  والخلفية المتحركة (يضبطها المدير وتظهر لكل المستخدمين)
 // =====================================================================
 const THEMES = [
   { k: 'default', sw: ['#04284f', '#f4eee2', '#0b3a75'] },
   { k: 'light', sw: ['#04284f', '#f2f4f7', '#0b3a75'] },
   { k: 'dark', sw: ['#0b1320', '#0f1621', '#3b82d6'] },
-  { k: 'green', sw: ['#063a24', '#f4eee2', '#00703a'] },
+];
+const DEFAULT_ACCENT = '#0b3a75';
+const ACCENTS = [
+  ['#0b3a75', 'كحلي (الافتراضي)', 'Navy (default)'], ['#1d6fd6', 'أزرق', 'Blue'], ['#0891b2', 'سماوي', 'Sky'],
+  ['#0f766e', 'فيروزي', 'Teal'], ['#00703a', 'أخضر', 'Green'], ['#4d7c0f', 'زيتي', 'Olive'],
+  ['#a16207', 'ذهبي', 'Gold'], ['#c2410c', 'برتقالي', 'Orange'], ['#b91c1c', 'أحمر', 'Red'],
+  ['#7f1d3a', 'عنابي', 'Maroon'], ['#be185d', 'وردي', 'Pink'], ['#7e22ce', 'بنفسجي', 'Purple'],
+  ['#4338ca', 'نيلي', 'Indigo'], ['#7c4a1e', 'بني', 'Brown'], ['#475569', 'رمادي', 'Gray'], ['#1f2937', 'أسود', 'Black'],
 ];
 const FS_MIN = 0.85, FS_MAX = 1.4, FS_STEP = 0.05;
+const isHex = (v) => /^#[0-9a-f]{6}$/i.test(v || '');
 const prefs = {
   get theme() { const v = localStorage.getItem('theme'); return THEMES.some((x) => x.k === v) ? v : 'default'; },
+  get accent() { const v = localStorage.getItem('accent'); return isHex(v) ? v.toLowerCase() : DEFAULT_ACCENT; },
   get fs() { const v = parseFloat(localStorage.getItem('fontScale')); return v >= FS_MIN && v <= FS_MAX ? v : 1; },
 };
+// الثيم الأخضر القديم صار لوناً
+if (localStorage.getItem('theme') === 'green') { localStorage.setItem('theme', 'default'); if (!localStorage.getItem('accent')) localStorage.setItem('accent', '#00703a'); }
+
+const hexRgb = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
+const rgbHex = (c) => `#${c.map((v) => Math.round(Math.max(0, Math.min(255, v))).toString(16).padStart(2, '0')).join('')}`;
+const mix = (a, b, w) => { const x = hexRgb(a), y = hexRgb(b); return rgbHex(x.map((v, i) => v * w + y[i] * (1 - w))); };
+const lum = (h) => { const [r, g, b] = hexRgb(h).map((v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
+// يحسب متغيّرات الألوان من اللون المختار حسب الوضع (فاتح/داكن)
+function accentVars(c, dark) {
+  if (dark) {
+    let p = c; for (let w = 0.95; lum(p) < 0.2 && w > 0.2; w -= 0.05) p = mix(c, '#ffffff', w);
+    return { '--primary': p, '--primary-dark': mix(p, '#000000', 0.8), '--primary-rgb': hexRgb(p).join(', '),
+      '--sidebar': mix(c, '#05080d', 0.22), '--sidebar-2': mix(c, '#03050a', 0.1), '--brand-navy': mix(c, '#05080d', 0.22),
+      '--tint': mix(p, '#111a26', 0.22), '--tint-border': mix(p, '#111a26', 0.4), '--tint-text': mix(p, '#ffffff', 0.55) };
+  }
+  const pd = mix(c, '#000000', 0.72);
+  return { '--primary': c, '--primary-dark': pd, '--primary-rgb': hexRgb(c).join(', '),
+    '--sidebar': mix(c, '#000000', 0.62), '--sidebar-2': mix(c, '#000000', 0.36), '--brand-navy': mix(c, '#000000', 0.62),
+    '--tint': mix(c, '#ffffff', 0.1), '--tint-border': mix(c, '#ffffff', 0.25), '--tint-text': pd };
+}
 function applyPrefs() {
-  const root = document.documentElement;
-  if (prefs.theme === 'default') root.removeAttribute('data-theme'); else root.setAttribute('data-theme', prefs.theme);
+  const root = document.documentElement, th = prefs.theme, ac = prefs.accent;
+  if (th === 'default') root.removeAttribute('data-theme'); else root.setAttribute('data-theme', th);
+  const old = JSON.parse(localStorage.getItem('themeVars') || '{}');
+  Object.keys(old).forEach((k) => root.style.removeProperty(k));
+  let vars = {};
+  if (ac !== DEFAULT_ACCENT) { vars = accentVars(ac, th === 'dark'); root.setAttribute('data-accent', ''); } else root.removeAttribute('data-accent');
+  Object.entries(vars).forEach(([k, v]) => root.style.setProperty(k, v));
+  if (Object.keys(vars).length) localStorage.setItem('themeVars', JSON.stringify(vars)); else localStorage.removeItem('themeVars');
   root.style.setProperty('--fs', String(prefs.fs));
-  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', prefs.theme === 'dark' ? '#0b1320' : prefs.theme === 'green' ? '#063a24' : '#03234a');
+  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', vars['--sidebar'] || (th === 'dark' ? '#0b1320' : '#03234a'));
 }
 function setTheme(k) { localStorage.setItem('theme', k); applyPrefs(); }
+function setAccent(c) { if (c === DEFAULT_ACCENT) localStorage.removeItem('accent'); else localStorage.setItem('accent', c); applyPrefs(); }
 function setFontScale(v) {
   v = Math.round(Math.min(FS_MAX, Math.max(FS_MIN, v)) * 100) / 100;
   if (v === 1) localStorage.removeItem('fontScale'); else localStorage.setItem('fontScale', String(v));
@@ -662,9 +699,83 @@ function setFontScale(v) {
 }
 applyPrefs();
 
+// ---------- الخلفية المتحركة ----------
+const BG_BUCKET = 'backgrounds';
+const BG_DEFAULTS = { enabled: false, interval: 10, strength: 0.35 };
+const bg = { cfg: { ...BG_DEFAULTS }, files: [], urls: [], timer: null, idx: 0 };
+async function loadBackground() {
+  try {
+    const row = await q(sb.from('app_settings').select('value').eq('key', 'background').maybeSingle());
+    bg.cfg = { ...BG_DEFAULTS, ...(row?.value || {}) };
+    const { data, error } = await sb.storage.from(BG_BUCKET).list('', { limit: 100, sortBy: { column: 'created_at', order: 'asc' } });
+    if (error) throw error;
+    bg.files = (data || []).filter((f) => f.id && /\.(jpe?g|png|webp)$/i.test(f.name)).map((f) => f.name);
+    bg.urls = [];
+    if (bg.files.length) {
+      const { data: s, error: e2 } = await sb.storage.from(BG_BUCKET).createSignedUrls(bg.files, 60 * 60 * 24);
+      if (e2) throw e2;
+      bg.urls = (s || []).map((x) => x.signedUrl).filter(Boolean);
+    }
+  } catch (e) { console.warn('background', e); bg.files = []; bg.urls = []; }
+  startBackground();
+}
+function stopBackground() {
+  clearInterval(bg.timer); bg.timer = null;
+  $('#bg-anim')?.remove();
+}
+function startBackground() {
+  stopBackground();
+  if (!state.profile || !bg.cfg.enabled || !bg.urls.length) return;
+  const box = document.createElement('div');
+  box.id = 'bg-anim'; box.setAttribute('aria-hidden', 'true');
+  box.innerHTML = '<div class="bg-slide"></div><div class="bg-slide"></div><div class="bg-veil"></div>';
+  document.body.prepend(box);
+  box.style.setProperty('--bg-strength', String(Math.min(0.9, Math.max(0.1, Number(bg.cfg.strength) || 0.35))));
+  const secs = Math.min(120, Math.max(4, Number(bg.cfg.interval) || 10));
+  box.style.setProperty('--bg-secs', `${secs + 2}s`);
+  const slides = $$('.bg-slide', box);
+  let front = 0;
+  const show = () => {
+    const url = bg.urls[bg.idx % bg.urls.length];
+    const next = slides[1 - front];
+    const img = new Image();
+    img.onload = () => {
+      next.style.backgroundImage = `url("${url}")`;
+      next.classList.remove('on'); void next.offsetWidth; // إعادة تشغيل الحركة
+      next.classList.add('on'); slides[front].classList.remove('on');
+      front = 1 - front;
+    };
+    img.src = url;
+    bg.idx++;
+  };
+  show();
+  if (bg.urls.length > 1) bg.timer = setInterval(show, secs * 1000);
+}
+// تصغير الصورة قبل الرفع (أقصى عرض 1920 بكسل، بصيغة webp)
+function shrinkImage(file) {
+  return new Promise((resolve) => {
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      const k = Math.min(1, 1920 / Math.max(img.width, img.height));
+      const c = document.createElement('canvas');
+      c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+      URL.revokeObjectURL(url);
+      c.toBlob((b) => resolve(b && b.size < file.size ? { blob: b, ext: 'webp', type: 'image/webp' } : { blob: file, ext: (file.type.split('/')[1] || 'jpg').replace('jpeg', 'jpg'), type: file.type }), 'image/webp', 0.82);
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); resolve(null); };
+    img.src = url;
+  });
+}
+
 async function pageSettings(el) {
+  const isAdmin = state.profile.role === 'admin';
+  const L = state.lang === 'ar' ? 1 : 2;
   const draw = () => {
-    const fs = prefs.fs, th = prefs.theme;
+    const fs = prefs.fs, th = prefs.theme, ac = prefs.accent;
+    const isPreset = ACCENTS.some(([c]) => c === ac);
+    const c = bg.cfg;
     el.innerHTML = `
       <div class="page-head"><h1>${esc(t('settings'))}</h1>
         <p class="hint" style="flex-basis:100%;margin:0">${esc(t('set_hint'))}</p></div>
@@ -672,11 +783,21 @@ async function pageSettings(el) {
         <h3>${esc(t('set_theme'))}</h3>
         <div class="set-grid">
           ${THEMES.map((x) => `<button type="button" class="theme-opt ${x.k === th ? 'on' : ''}" data-theme-k="${x.k}">
-            <span class="theme-sw">${x.sw.map((c) => `<i style="background:${c}"></i>`).join('')}</span>
+            <span class="theme-sw">${x.sw.map((s) => `<i style="background:${s}"></i>`).join('')}</span>
             <b>${x.k === th ? '✓ ' : ''}${esc(t(`theme_${x.k}`))}</b></button>`).join('')}
         </div>
       </div>
-      <div class="card" style="padding:18px">
+      <div class="card" style="padding:18px;margin-bottom:16px">
+        <h3>${esc(t('set_color'))}</h3>
+        <div class="acc-grid">
+          ${ACCENTS.map((a) => `<button type="button" class="acc-opt ${a[0] === ac ? 'on' : ''}" data-acc="${a[0]}" title="${esc(a[L])}">
+            <i style="background:${a[0]}">${a[0] === ac ? '✓' : ''}</i><span>${esc(a[L])}</span></button>`).join('')}
+          <label class="acc-opt ${isPreset ? '' : 'on'}" title="${esc(t('color_custom'))}">
+            <i class="acc-custom" style="${isPreset ? '' : `background:${ac}`}">${isPreset ? '+' : '✓'}</i><span>${esc(t('color_custom'))}</span>
+            <input type="color" id="acc-pick" value="${ac}"></label>
+        </div>
+      </div>
+      <div class="card" style="padding:18px;margin-bottom:16px">
         <h3>${esc(t('set_font'))}</h3>
         <div class="fs-ctrl">
           <button type="button" class="btn big" id="fs-down" ${fs <= FS_MIN ? 'disabled' : ''} title="${esc(t('font_smaller'))}">A−</button>
@@ -685,11 +806,71 @@ async function pageSettings(el) {
           <button type="button" class="btn" id="fs-reset" ${fs === 1 ? 'disabled' : ''}>↺ ${esc(t('font_reset'))}</button>
         </div>
         <div class="fs-preview">${esc(t('font_preview'))}</div>
-      </div>`;
-    el.querySelectorAll('[data-theme-k]').forEach((b) => { b.onclick = () => { setTheme(b.dataset.themeK); draw(); }; });
-    el.querySelector('#fs-down').onclick = () => { setFontScale(prefs.fs - FS_STEP); draw(); };
-    el.querySelector('#fs-up').onclick = () => { setFontScale(prefs.fs + FS_STEP); draw(); };
-    el.querySelector('#fs-reset').onclick = () => { setFontScale(1); draw(); };
+      </div>
+      ${isAdmin ? `<div class="card" style="padding:18px">
+        <h3>${esc(t('set_bg'))}</h3>
+        <p class="hint" style="margin:0 0 12px">${esc(t('bg_hint'))}</p>
+        <div class="bg-form">
+          <label class="check"><input type="checkbox" id="bg-on" ${c.enabled ? 'checked' : ''}> ${esc(t('bg_enable'))}</label>
+          <label class="field"><span>${esc(t('bg_interval'))}</span>
+            <select id="bg-int">${[5, 8, 10, 15, 20, 30, 60].map((s) => `<option value="${s}" ${Number(c.interval) === s ? 'selected' : ''}>${s} ${esc(t('bg_seconds'))}</option>`).join('')}</select></label>
+          <label class="field"><span>${esc(t('bg_strength'))}</span>
+            <input type="range" id="bg-str" min="0.1" max="0.9" step="0.05" value="${c.strength}"></label>
+        </div>
+        <div class="bg-thumbs">
+          ${bg.files.map((f, i) => `<div class="bg-thumb"><img src="${esc(bg.urls[i] || '')}" alt="" loading="lazy">
+            <button type="button" class="btn sm danger" data-bg-del="${esc(f)}" title="${esc(t('delete'))}">🗑</button></div>`).join('')}
+          <label class="bg-add">＋<span>${esc(t('bg_add'))}</span><input type="file" id="bg-file" accept="image/jpeg,image/png,image/webp" multiple hidden></label>
+        </div>
+        ${bg.files.length ? '' : `<div class="hint" style="margin:8px 0 0">${esc(t('bg_none'))}</div>`}
+      </div>` : ''}`;
+    $$('[data-theme-k]', el).forEach((b) => { b.onclick = () => { setTheme(b.dataset.themeK); draw(); }; });
+    $$('[data-acc]', el).forEach((b) => { b.onclick = () => { setAccent(b.dataset.acc); draw(); }; });
+    const pick = $('#acc-pick', el);
+    pick.oninput = () => setAccent(pick.value.toLowerCase());
+    pick.onchange = () => { setAccent(pick.value.toLowerCase()); draw(); };
+    $('#fs-down', el).onclick = () => { setFontScale(prefs.fs - FS_STEP); draw(); };
+    $('#fs-up', el).onclick = () => { setFontScale(prefs.fs + FS_STEP); draw(); };
+    $('#fs-reset', el).onclick = () => { setFontScale(1); draw(); };
+    if (!isAdmin) return;
+    const saveCfg = async () => {
+      const value = { enabled: $('#bg-on', el).checked, interval: Number($('#bg-int', el).value), strength: Number($('#bg-str', el).value) };
+      try {
+        await q(sb.from('app_settings').upsert({ key: 'background', value, updated_at: new Date().toISOString() }));
+        bg.cfg = { ...BG_DEFAULTS, ...value }; startBackground(); toast(t('saved'));
+      } catch (e) { toast(errMsg(e), true); }
+    };
+    $('#bg-on', el).onchange = saveCfg;
+    $('#bg-int', el).onchange = saveCfg;
+    $('#bg-str', el).onchange = saveCfg;
+    $('#bg-str', el).oninput = (e) => $('#bg-anim')?.style.setProperty('--bg-strength', e.target.value);
+    $('#bg-file', el).onchange = async (e) => {
+      const files = [...e.target.files];
+      if (!files.length) return;
+      toast(t('bg_uploading'));
+      try {
+        for (const f of files) {
+          const s = await shrinkImage(f);
+          if (!s) continue;
+          const name = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}.${s.ext}`;
+          const { error } = await sb.storage.from(BG_BUCKET).upload(name, s.blob, { contentType: s.type, upsert: false });
+          if (error) throw error;
+        }
+        if (!bg.cfg.enabled) { $('#bg-on', el).checked = true; await saveCfg(); }
+        await loadBackground(); toast(t('saved'));
+      } catch (err) { toast(errMsg(err), true); }
+      draw();
+    };
+    $$('[data-bg-del]', el).forEach((b) => {
+      b.onclick = async () => {
+        if (!(await confirmBox(t('bg_del_confirm')))) return;
+        try {
+          const { error } = await sb.storage.from(BG_BUCKET).remove([b.dataset.bgDel]);
+          if (error) throw error;
+          await loadBackground(); draw(); toast(t('deleted'));
+        } catch (err) { toast(errMsg(err), true); }
+      };
+    });
   };
   draw();
 }
@@ -847,6 +1028,7 @@ async function onSession(session) {
     } catch (e) { toast(errMsg(e), true); }
   }
   render();
+  if (state.profile) loadBackground(); else stopBackground();
 }
 
 // ---- Presence (آخر ظهور): ping every minute while the site is open and visible ----

@@ -20,8 +20,11 @@
     // تطبيق الثيم وحجم الخط المحفوظين قبل ظهور الصفحة
     try {
       var th = localStorage.getItem('theme'), fs = parseFloat(localStorage.getItem('fontScale'));
-      if (th && th !== 'default') document.documentElement.dataset.theme = th;
       if (fs > 0) document.documentElement.style.setProperty('--fs', fs);
+      if (th === 'green') th = 'default';
+      if (th && th !== 'default') document.documentElement.dataset.theme = th;
+      var tv = JSON.parse(localStorage.getItem('themeVars') || 'null');
+      if (tv) { document.documentElement.setAttribute('data-accent', ''); for (var k in tv) document.documentElement.style.setProperty(k, tv[k]); }
     } catch (e) {}
   </script>
 </head>
