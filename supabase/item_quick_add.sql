@@ -28,7 +28,7 @@ begin
   select * into v_dup from public.items where public.item_norm_name(name_ar) = public.item_norm_name(v_name) limit 1;
   if found then raise exception 'DUP_ITEM_NAME:%', v_dup.sku; end if;
   if v_sku is null then
-    select (coalesce(max(sku::bigint) filter (where sku ~ '^\d+$'), 0) + 1)::text into v_sku from public.items;
+    select (coalesce(max(case when sku ~ '^\d+$' then sku::bigint end), 0) + 1)::text into v_sku from public.items;
   elsif exists (select 1 from public.items where lower(sku) = lower(v_sku)) then
     raise exception 'DUP_ITEM_SKU';
   end if;
