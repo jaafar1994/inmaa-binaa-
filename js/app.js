@@ -96,7 +96,7 @@ function toast(msg, isError = false) {
 function errMsg(e) {
   const m = e?.message || String(e);
   for (const code of ['INSUFFICIENT_STOCK', 'NOT_ALLOWED', 'OVER_RECEIPT', 'SAME_WAREHOUSE', 'LAST_ADMIN',
-    'PR_NOT_APPROVED', 'INVALID_STATUS', 'PO_NOT_RECEIVABLE', 'NEED_SUPPLIER', 'NEED_PRICES', 'NEED_LINES', 'RFQ_EMPTY', 'NEED_COMMENT', 'NEED_CHEQUE', 'UNIT_MISMATCH', 'PR_HAS_PO', 'LINE_RECEIVED', 'QTY_BELOW_RECEIVED', 'PO_RECEIVED_WH', 'OVER_RETURN', 'NO_LINES', 'OLD_XLS', 'NOT_XLSX', 'NO_HEADER', 'EMAIL_DOMAIN_NOT_ALLOWED']) {
+    'PR_NOT_APPROVED', 'INVALID_STATUS', 'PO_NOT_RECEIVABLE', 'NEED_SUPPLIER', 'NEED_PRICES', 'NEED_LINES', 'RFQ_EMPTY', 'NEED_COMMENT', 'NEED_CHEQUE', 'UNIT_MISMATCH', 'PR_HAS_PO', 'LINE_RECEIVED', 'QTY_BELOW_RECEIVED', 'PO_RECEIVED_WH', 'OVER_RETURN', 'NO_LINES', 'INSUFFICIENT_BALANCE', 'BALANCE_NEED_PO', 'AMOUNT_POSITIVE', 'OLD_XLS', 'NOT_XLSX', 'NO_HEADER', 'EMAIL_DOMAIN_NOT_ALLOWED']) {
     if (m.includes(code)) return t(`err_${code}`);
   }
   if (e?.code === '23505') return t('err_duplicate');
@@ -206,12 +206,14 @@ const invoiceMeta = (rec) => (rec.invoice_no || rec.invoice_path ? `<div><small>
   ${rec.invoice_path ? `<button type="button" class="btn sm no-print" data-inv="${esc(rec.invoice_path)}">📄 ${esc(t('view_invoice'))}</button>` : ''}</div>` : '');
 
 // ---- Payment (الدفع): method, cheque number, paid / not paid ----
-const PAY_METHODS = ['cash', 'knet', 'cheque', 'transfer', 'link'];
+const PAY_METHODS = ['cash', 'knet', 'cheque', 'transfer', 'link', 'balance'];
+// "من رصيد المورد" works only on a purchase order (a request needs its PO first)
+const payMethodsFor = (rec, opts) => PAY_METHODS.filter((m) => m !== 'balance' || opts.balance || rec.po_id || rec.payment_method === 'balance');
 const paidBadge = (rec) => `<span class="badge ${rec.paid ? 'ok' : 'danger'}">${esc(t(rec.paid ? 'paid_yes' : 'paid_no'))}</span>`;
-function paymentFieldsHtml(rec = {}) {
+function paymentFieldsHtml(rec = {}, opts = {}) {
   return `<div class="form-grid pay-grid">
     <label class="field"><span>${esc(t('pay_method'))}</span><select name="payment_method"><option value="">—</option>
-      ${PAY_METHODS.map((m) => `<option value="${m}" ${m === rec.payment_method ? 'selected' : ''}>${esc(t(`pm_${m}`))}</option>`).join('')}</select></label>
+      ${payMethodsFor(rec, opts).map((m) => `<option value="${m}" ${m === rec.payment_method ? 'selected' : ''}>${esc(t(`pm_${m}`))}</option>`).join('')}</select></label>
     <label class="field req" data-cheque ${rec.payment_method === 'cheque' ? '' : 'hidden'}><span>${esc(t('cheque_no'))}</span><input name="cheque_no" value="${esc(rec.cheque_no ?? '')}"></label>
     <label class="field"><span>${esc(t('pay_status'))}</span><select name="paid">
       <option value="0" ${rec.paid ? '' : 'selected'}>${esc(t('paid_no'))}</option>
@@ -957,12 +959,13 @@ async function crudPage(el, cfg) {
     </div>`;
 
   const cell = (c, r) => (c.render ? c.render(r) : esc(r[c.k]));
+  const extras = cfg.extra ? [].concat(cfg.extra) : [];
   const draw = () => {
     const list = rows.filter((r) => (!cfg.rowFilter || cfg.rowFilter(r)) && (!term || cfg.columns.some((c) => String(c.text ? c.text(r) : r[c.k] ?? '').toLowerCase().includes(term))));
     $('#tbody', el).innerHTML = list.length ? list.map((r) => `
       <tr>${cfg.columns.map((c) => `<td class="${colCls(c)}">${cell(c, r)}</td>`).join('')}
         ${canWrite || cfg.extra ? `<td class="act"><div class="act-btns">
-          ${cfg.extra ? `<button class="btn sm" data-extra="${r.id}">${cfg.extra.label(r)}</button>` : ''}
+          ${extras.map((x, i) => (x.show && !x.show(r) ? '' : `<button class="btn sm" data-extra="${i}:${r.id}">${x.label(r)}</button>`)).join('')}
           ${canWrite ? `<button class="btn sm" data-edit="${r.id}" title="${esc(t('edit'))}">✎ <span>${esc(t('edit'))}</span></button>` : ''}
           ${canWrite && can('delete') ? `<button class="btn sm danger" data-del="${r.id}" title="${esc(t('delete'))}">✕ <span>${esc(t('delete'))}</span></button>` : ''}
         </div></td>` : ''}
@@ -998,8 +1001,9 @@ async function crudPage(el, cfg) {
     $('#tbody', el).addEventListener('click', async (e) => {
       const b = e.target.closest('[data-extra]');
       if (!b) return;
-      const row = rows.find((r) => String(r.id) === b.dataset.extra);
-      if (await cfg.extra.onClick(row)) await reload();
+      const [i, rid] = b.dataset.extra.split(':');
+      const row = rows.find((r) => String(r.id) === rid);
+      if (await extras[Number(i)].onClick(row)) await reload();
     });
   }
   if (canWrite) {
@@ -1078,14 +1082,122 @@ async function supplierItemsDialog(sup) {
   return true;
 }
 
-async function pageSuppliers(el) {
+// ---- رصيدنا لدى المورد: deposits (prepayments) and withdrawals; never below zero ----
+const canBalance = () => can('suppliers') || can('po') || can('finance');
+async function supplierBalances() {
+  if (!canBalance()) return new Map();
+  return new Map((await q(sb.from('v_supplier_balance').select('supplier_id, balance'))).map((x) => [x.supplier_id, Number(x.balance || 0)]));
+}
+async function supplierBalance(sid) {
+  const r = await q(sb.from('v_supplier_balance').select('balance').eq('supplier_id', sid).maybeSingle());
+  return Number(r?.balance || 0);
+}
+const DEP_METHODS = ['cash', 'knet', 'cheque', 'transfer', 'link'];
+async function supplierLedgerForm(sup, kind, bal) {
+  return openModal({
+    title: `${t(kind === 'deposit' ? 'sb_deposit' : 'sb_withdraw')} — ${sup.name}`,
+    body: `<div class="hint">💰 ${esc(t('sb_balance'))}: <strong>${esc(money(bal))}</strong></div>
+      <div class="form-grid">
+        <label class="field req"><span>${esc(t('sb_amount'))} (${esc(CURRENCY[state.lang])})</span><input name="amount" type="number" step="0.001" min="0.001" ${kind === 'withdraw' ? `max="${bal}"` : ''} required></label>
+        <label class="field req"><span>${esc(t('date'))}</span><input name="entry_date" type="date" value="${today()}" required></label>
+        ${kind === 'deposit' ? `<label class="field"><span>${esc(t('pay_method'))}</span><select name="payment_method"><option value="">—</option>
+          ${DEP_METHODS.map((m) => `<option value="${m}">${esc(t(`pm_${m}`))}</option>`).join('')}</select></label>
+          <label class="field req" data-cheque hidden><span>${esc(t('cheque_no'))}</span><input name="cheque_no"></label>` : ''}
+        <label class="field full"><span>${esc(t('notes'))}</span><textarea name="notes" rows="2"></textarea></label>
+      </div>`,
+    onOpen: (form) => {
+      const m = form.payment_method;
+      if (m) m.onchange = () => { $('[data-cheque]', form).hidden = m.value !== 'cheque'; };
+    },
+    onSubmit: async (form) => {
+      const amount = Number(form.amount.value);
+      if (!(amount > 0)) { toast(t('err_AMOUNT_POSITIVE'), true); return false; }
+      if (kind === 'withdraw' && amount > bal + 1e-9) { toast(t('err_INSUFFICIENT_BALANCE'), true); return false; }
+      if (form.payment_method?.value === 'cheque' && !form.cheque_no.value.trim()) { toast(t('err_NEED_CHEQUE'), true); return false; }
+      await q(sb.rpc('supplier_ledger_add', {
+        p_supplier: sup.id, p_kind: kind, p_amount: amount, p_date: form.entry_date.value || null,
+        p_method: form.payment_method?.value || null, p_cheque: form.cheque_no?.value.trim() || null, p_notes: form.notes.value.trim() || null,
+      }));
+      return true;
+    },
+  });
+}
+
+// كشف حساب رصيد المورد: #/suppliers/<id>
+async function pageSupplierBalance(el, id) {
+  const sup = await q(sb.from('suppliers').select('*').eq('id', id).single());
+  const rows = await q(sb.from('supplier_ledger').select('*, purchase_orders(number), creator:profiles!supplier_ledger_created_by_fkey(full_name)')
+    .eq('supplier_id', sup.id).order('entry_date').order('id'));
+  let run = 0;
+  rows.forEach((r) => { run += (r.kind === 'deposit' ? 1 : -1) * Number(r.amount); r.run = run; });
+  const dep = rows.filter((r) => r.kind === 'deposit').reduce((a, r) => a + Number(r.amount), 0);
+  const wd = rows.filter((r) => r.kind === 'withdraw').reduce((a, r) => a + Number(r.amount), 0);
+  const bal = dep - wd;
+  const write = canBalance();
+  const method = (r) => (r.payment_method ? `${t(`pm_${r.payment_method}`)}${r.cheque_no ? ` — ${r.cheque_no}` : ''}` : '');
+  el.innerHTML = `
+    <div class="page-head"><a class="btn no-print" href="#/suppliers">${state.lang === 'ar' ? '→' : '←'} ${esc(t('back'))}</a>
+      <h1>💰 ${esc(t('sb_statement'))} — ${esc(sup.name)}</h1>
+      <div class="btn-row no-print">
+        ${write ? `<button class="btn primary" data-sb="deposit">+ ${esc(t('sb_deposit'))}</button>
+          <button class="btn" data-sb="withdraw" ${bal > 0 ? '' : 'disabled'}>− ${esc(t('sb_withdraw'))}</button>` : ''}
+        <button class="btn" id="sb-xl">⤓ ${esc(t('export_excel'))}</button>
+        <button class="btn" onclick="window.print()">${esc(t('print'))}</button>
+      </div></div>
+    <div class="card card-pad" style="margin-bottom:16px"><div class="meta">
+      <div><small>${esc(t('supplier'))}</small><strong>${esc(sup.name)}</strong><br>${esc(sup.phone ?? '')}</div>
+      <div><small>${esc(t('sb_total_dep'))}</small><strong>${esc(money(dep))}</strong></div>
+      <div><small>${esc(t('sb_total_wd'))}</small><strong>${esc(money(wd))}</strong></div>
+      <div><small>${esc(t('sb_balance'))}</small><strong class="${bal > 0 ? 'pos' : ''}">${esc(money(bal))}</strong></div>
+    </div></div>
+    <div class="card"><div class="table-wrap"><table><thead><tr>
+      <th class="ln-col">${esc(t('line_no'))}</th><th>${esc(t('date'))}</th><th>${esc(t('sb_kind'))}</th>
+      <th class="num">${esc(t('sb_dep_col'))}</th><th class="num">${esc(t('sb_wd_col'))}</th><th class="num">${esc(t('sb_run'))}</th>
+      <th>${esc(t('po_doc'))}</th><th>${esc(t('pay_method'))}</th><th class="wrap">${esc(t('notes'))}</th><th>${esc(t('user'))}</th>
+      ${isAdmin() ? '<th class="no-print"></th>' : ''}</tr></thead><tbody>
+      ${rows.map((r, i) => `<tr><td class="ln">${i + 1}</td><td>${esc(dt(r.entry_date))}</td>
+        <td><span class="badge ${r.kind === 'deposit' ? 'ok' : 'warn'}">${esc(t(r.kind === 'deposit' ? 'sb_dep_col' : 'sb_wd_col'))}</span></td>
+        <td class="num">${r.kind === 'deposit' ? num(r.amount) : ''}</td><td class="num">${r.kind === 'withdraw' ? num(r.amount) : ''}</td>
+        <td class="num"><strong>${num(r.run)}</strong></td>
+        <td>${r.order_id ? `<a href="#/orders/${r.order_id}">${esc(r.purchase_orders?.number ?? '')}</a>` : '—'}</td>
+        <td>${esc(method(r) || '—')}</td><td class="wrap">${esc(r.notes ?? '')}</td><td>${esc(r.creator?.full_name ?? '')}</td>
+        ${isAdmin() ? `<td class="no-print"><button class="btn sm danger" data-sb-del="${r.id}" title="${esc(t('delete'))}">✕</button></td>` : ''}</tr>`).join('')
+        || `<tr><td colspan="99" class="empty">${esc(t('sb_empty'))}</td></tr>`}
+    </tbody>${rows.length ? `<tfoot><tr><td colspan="3">${esc(t('total'))}</td><td class="num">${num(dep)}</td><td class="num">${num(wd)}</td>
+      <td class="num">${esc(money(bal))}</td><td colspan="99"></td></tr></tfoot>` : ''}</table></div></div>
+    <p class="hint no-print">${esc(t('sb_hint'))}</p>`;
+  const refresh = () => pageSupplierBalance(el, id);
+  $$('[data-sb]', el).forEach((b) => { b.onclick = async () => {
+    if (await supplierLedgerForm(sup, b.dataset.sb, bal)) { toast(t('saved')); refresh(); }
+  }; });
+  $$('[data-sb-del]', el).forEach((b) => { b.onclick = async () => {
+    if (!await confirmBox(t('confirm_delete'))) return;
+    try { await q(sb.rpc('supplier_ledger_delete', { p_id: Number(b.dataset.sbDel) })); toast(t('deleted')); refresh(); }
+    catch (e) { toast(errMsg(e), true); }
+  }; });
+  $('#sb-xl', el).onclick = () => downloadExcel(`supplier_balance_${sup.id}`,
+    [t('line_no'), t('date'), t('sb_kind'), t('sb_dep_col'), t('sb_wd_col'), t('sb_run'), t('po_doc'), t('pay_method'), t('notes'), t('user')],
+    rows.map((r, i) => [i + 1, r.entry_date, t(r.kind === 'deposit' ? 'sb_dep_col' : 'sb_wd_col'), r.kind === 'deposit' ? Number(r.amount) : '',
+      r.kind === 'withdraw' ? Number(r.amount) : '', Number(r.run.toFixed(3)), r.purchase_orders?.number ?? '', method(r), r.notes ?? '', r.creator?.full_name ?? '']),
+    `${t('sb_statement')} — ${sup.name}`);
+}
+
+async function pageSuppliers(el, id) {
+  if (id && canBalance()) return pageSupplierBalance(el, id);
+  let bal = await supplierBalances();
+  const showBal = canBalance();
   await crudPage(el, {
     table: 'suppliers', title: 'suppliers', perm: 'suppliers', order: 'name',
-    extra: {
+    extra: [{
       label: (r) => `📦 <span>${esc(t('sup_items'))}</span> <b class="si-count">${state.refs.supplierItems.filter((x) => x.supplier_id === r.id).length}</b>`,
       onClick: (r) => supplierItemsDialog(r),
-    },
+    }, ...(showBal ? [{
+      label: () => `💰 <span>${esc(t('sb_btn'))}</span>`,
+      onClick: (r) => { location.hash = `#/suppliers/${r.id}`; return false; },
+    }] : [])],
     columns: [{ k: 'name' }, { k: 'contact_person' }, { k: 'phone' }, { k: 'email' }, { k: 'address' },
+      ...(showBal ? [{ k: 'sup_balance', num: true, render: (r) => { const v = bal.get(r.id) ?? 0; return v ? `<strong class="pos">${esc(money(v))}</strong>` : '<span class="muted">—</span>'; },
+        text: (r) => bal.get(r.id) ?? 0 }] : []),
       { k: 'active', render: (r) => yesNo(r.active), text: (r) => (r.active ? t('yes') : t('no')) }],
     fields: [{ k: 'name', req: true, full: true }, { k: 'contact_person' }, { k: 'phone' }, { k: 'email', type: 'email' },
       { k: 'address', type: 'textarea', full: true }, { k: 'active', type: 'checkbox' }],
@@ -3550,9 +3662,11 @@ async function pageOrderDetail(el, id) {
         return;
       }
       if (act === 'payment') {
+        const avail = canBalance() ? await supplierBalance(po.supplier_id) : null;
         const ok = await openModal({
           title: `${t('payment')} — ${po.number}`,
-          body: paymentFieldsHtml(po),
+          body: `${avail != null ? `<div class="hint">💰 ${esc(t('sb_available'))}: <strong>${esc(money(avail))}</strong> — ${esc(t('total'))}: <strong>${esc(money(poTotal(po.purchase_order_lines)))}</strong></div>` : ''}
+            ${paymentFieldsHtml(po, { balance: true })}`,
           onOpen: (form) => bindPaymentFields(form),
           onSubmit: async (form) => { if (!checkPayment(form)) return false; await savePayment(form, 'po', po.id, po); return true; },
         });
@@ -4143,7 +4257,7 @@ async function pageUsers(el) {
 //  Rows are written by the database trigger public.audit_row() (supabase/audit_log.sql)
 // =====================================================================
 const AUDIT_TABLES = ['purchase_requests', 'purchase_request_lines', 'purchase_orders', 'purchase_order_lines', 'purchase_returns', 'purchase_return_lines', 'rfqs', 'rfq_lines', 'rfq_suppliers', 'rfq_quotes',
-  'stock_movements', 'items', 'categories', 'warehouses', 'buildings', 'building_units', 'unit_warranties', 'suppliers', 'supplier_items', 'profiles', 'allowed_domains'];
+  'stock_movements', 'items', 'categories', 'warehouses', 'buildings', 'building_units', 'unit_warranties', 'suppliers', 'supplier_items', 'supplier_ledger', 'profiles', 'allowed_domains'];
 const auditTable = (k) => t(`au_t_${k}`);
 const auditBadge = (a) => `<span class="badge ${{ insert: 'ok', update: 'info', delete: 'danger' }[a] ?? ''}">${esc(t(`au_${a}`))}</span>`;
 const auditField = (k) => t(k);
