@@ -700,50 +700,66 @@ applyPrefs();
 
 async function pageSettings(el) {
   const L = state.lang === 'ar' ? 1 : 2;
-  const draw = () => {
-    const fs = prefs.fs, th = prefs.theme, ac = prefs.accent;
-    const isPreset = ACCENTS.some(([c]) => c === ac);
-    el.innerHTML = `
-      <div class="page-head"><h1>${esc(t('settings'))}</h1>
-        <p class="hint" style="flex-basis:100%;margin:0">${esc(t('set_hint'))}</p></div>
-      <div class="card" style="padding:18px;margin-bottom:16px">
-        <h3>${esc(t('set_theme'))}</h3>
-        <div class="set-grid">
-          ${THEMES.map((x) => `<button type="button" class="theme-opt ${x.k === th ? 'on' : ''}" data-theme-k="${x.k}">
-            <span class="theme-sw">${x.sw.map((s) => `<i style="background:${s}"></i>`).join('')}</span>
-            <b>${x.k === th ? '✓ ' : ''}${esc(t(`theme_${x.k}`))}</b></button>`).join('')}
+  const DOTS = { default: '#e9dcc0', light: '#ffffff', dark: '#0f1621' };
+  el.innerHTML = `
+    <div class="page-head"><h1>${esc(t('settings'))}</h1></div>
+    <div class="set-panel">
+      <div class="set-row">
+        <div class="set-label"><b>${esc(t('set_theme'))}</b></div>
+        <div class="seg" role="radiogroup">
+          ${THEMES.map((x) => `<button type="button" role="radio" data-theme-k="${x.k}"><i class="seg-dot" style="background:${DOTS[x.k]}"></i>${esc(t(`theme_${x.k}`))}</button>`).join('')}
         </div>
       </div>
-      <div class="card" style="padding:18px;margin-bottom:16px">
-        <h3>${esc(t('set_color'))}</h3>
-        <div class="acc-grid">
-          ${ACCENTS.map((a) => `<button type="button" class="acc-opt ${a[0] === ac ? 'on' : ''}" data-acc="${a[0]}" title="${esc(a[L])}">
-            <i style="background:${a[0]}">${a[0] === ac ? '✓' : ''}</i><span>${esc(a[L])}</span></button>`).join('')}
-          <label class="acc-opt ${isPreset ? '' : 'on'}" title="${esc(t('color_custom'))}">
-            <i class="acc-custom" style="${isPreset ? '' : `background:${ac}`}">${isPreset ? '+' : '✓'}</i><span>${esc(t('color_custom'))}</span>
-            <input type="color" id="acc-pick" value="${ac}"></label>
+      <div class="set-row">
+        <div class="set-label"><b>${esc(t('set_color'))}</b><small id="acc-name"></small></div>
+        <div class="sw-row">
+          ${ACCENTS.map((a) => `<button type="button" class="sw" data-acc="${a[0]}" data-name="${esc(a[L])}" title="${esc(a[L])}" style="--c:${a[0]}"></button>`).join('')}
+          <label class="sw sw-custom" title="${esc(t('color_custom'))}" data-name="${esc(t('color_custom'))}"><input type="color" id="acc-pick"></label>
         </div>
       </div>
-      <div class="card" style="padding:18px;margin-bottom:16px">
-        <h3>${esc(t('set_font'))}</h3>
+      <div class="set-row">
+        <div class="set-label"><b>${esc(t('set_font'))}</b></div>
         <div class="fs-ctrl">
-          <button type="button" class="btn big" id="fs-down" ${fs <= FS_MIN ? 'disabled' : ''} title="${esc(t('font_smaller'))}">A−</button>
-          <span class="fs-val">${Math.round(fs * 100)}%</span>
-          <button type="button" class="btn big" id="fs-up" ${fs >= FS_MAX ? 'disabled' : ''} title="${esc(t('font_bigger'))}">A+</button>
-          <button type="button" class="btn" id="fs-reset" ${fs === 1 ? 'disabled' : ''}>↺ ${esc(t('font_reset'))}</button>
+          <div class="stepper-pill">
+            <button type="button" id="fs-down" title="${esc(t('font_smaller'))}">A−</button>
+            <span class="fs-val" id="fs-val"></span>
+            <button type="button" id="fs-up" title="${esc(t('font_bigger'))}">A+</button>
+          </div>
+          <button type="button" class="icon-btn" id="fs-reset" title="${esc(t('font_reset'))}">↺</button>
         </div>
-        <div class="fs-preview">${esc(t('font_preview'))}</div>
-      </div>`;
-    $$('[data-theme-k]', el).forEach((b) => { b.onclick = () => { setTheme(b.dataset.themeK); draw(); }; });
-    $$('[data-acc]', el).forEach((b) => { b.onclick = () => { setAccent(b.dataset.acc); draw(); }; });
-    const pick = $('#acc-pick', el);
-    pick.oninput = () => setAccent(pick.value.toLowerCase());
-    pick.onchange = () => { setAccent(pick.value.toLowerCase()); draw(); };
-    $('#fs-down', el).onclick = () => { setFontScale(prefs.fs - FS_STEP); draw(); };
-    $('#fs-up', el).onclick = () => { setFontScale(prefs.fs + FS_STEP); draw(); };
-    $('#fs-reset', el).onclick = () => { setFontScale(1); draw(); };
+      </div>
+      <div class="set-foot">${esc(t('set_hint'))}</div>
+    </div>`;
+  const pick = $('#acc-pick', el);
+  // تحديث الحالة بدون إعادة رسم الصفحة (حركة أنعم)
+  const sync = () => {
+    const th = prefs.theme, ac = prefs.accent, fs = prefs.fs;
+    $$('[data-theme-k]', el).forEach((b) => { const on = b.dataset.themeK === th; b.classList.toggle('on', on); b.setAttribute('aria-checked', on); });
+    const preset = ACCENTS.find(([c]) => c === ac);
+    $$('[data-acc]', el).forEach((b) => b.classList.toggle('on', b.dataset.acc === ac));
+    const cu = $('.sw-custom', el);
+    cu.classList.toggle('on', !preset);
+    cu.style.setProperty('--c', preset ? 'transparent' : ac);
+    pick.value = ac;
+    $('#acc-name', el).textContent = preset ? preset[L] : ac.toUpperCase();
+    $('#fs-val', el).textContent = `${Math.round(fs * 100)}%`;
+    $('#fs-down', el).disabled = fs <= FS_MIN;
+    $('#fs-up', el).disabled = fs >= FS_MAX;
+    $('#fs-reset', el).disabled = fs === 1;
   };
-  draw();
+  const smooth = (fn) => {
+    const root = document.documentElement;
+    root.classList.add('theming');
+    fn(); sync();
+    clearTimeout(smooth.t); smooth.t = setTimeout(() => root.classList.remove('theming'), 400);
+  };
+  $$('[data-theme-k]', el).forEach((b) => { b.onclick = () => smooth(() => setTheme(b.dataset.themeK)); });
+  $$('[data-acc]', el).forEach((b) => { b.onclick = () => smooth(() => setAccent(b.dataset.acc)); });
+  pick.oninput = () => smooth(() => setAccent(pick.value.toLowerCase()));
+  $('#fs-down', el).onclick = () => { setFontScale(prefs.fs - FS_STEP); sync(); };
+  $('#fs-up', el).onclick = () => { setFontScale(prefs.fs + FS_STEP); sync(); };
+  $('#fs-reset', el).onclick = () => { setFontScale(1); sync(); };
+  sync();
 }
 
 function renderLayout() {
