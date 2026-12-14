@@ -645,16 +645,44 @@ function warrantyNoticeHtml(hits, unitId, withAck = false) {
     <div>${esc(t('w_warn_text'))}</div>
     ${withAck ? `<label class="check w-ack"><input type="checkbox" name="w_ack"> ${esc(t('w_ack'))}</label>` : ''}</div>`;
 }
-// Live warning inside a form; returns check() → false when a warned item was not acknowledged
-function bindWarrantyWarn(form, getUnit) {
+// ---- Repeat request (تكرار طلب الصنف لنفس الوحدة خلال آخر REPEAT_DAYS يوماً) ----
+const REPEAT_DAYS = 90;
+async function repeatHits(unitId, itemIds, skip = {}) {
+  const ids = [...new Set(itemIds.map(Number).filter(Boolean))];
+  if (!unitId || !ids.length) return [];
+  return q(sb.rpc('unit_item_history', { p_unit: Number(unitId), p_items: ids, p_days: REPEAT_DAYS,
+    p_skip_pr: skip.pr ?? null, p_skip_po: skip.po ?? null })).catch(() => []);
+}
+function repeatNoticeHtml(hits, unitId) {
+  if (!hits.length) return '';
+  const u = unitById(unitId);
+  return `<div class="notice repeat-warn"><strong>⚠ ${esc(t('rp_warn_title'))}</strong>
+    <ul>${hits.map((h) => `<li><b>${esc(nm(itemById(h.item_id)))}</b> — ${esc(t('bunit'))} ${esc(u?.unit_no ?? '')}:
+      ${esc(t(h.kind === 'po' ? 'rp_in_po' : 'rp_in_pr'))}
+      <a href="#/${h.kind === 'po' ? 'orders' : 'requests'}/${h.doc_id}" target="_blank">${esc(h.number ?? '')}</a>
+      ${esc(t('rp_on'))} ${esc(dt(h.doc_date))} · ${esc(t('quantity'))} ${esc(num(h.quantity))}</li>`).join('')}</ul>
+    <div>${esc(t('rp_warn_text').replace('{n}', REPEAT_DAYS))}</div></div>`;
+}
+// Live warnings inside a form (warranty + repeat request);
+// returns check() → false when a warranty item was not acknowledged
+function bindWarrantyWarn(form, getUnit, _getLines, skip = {}) {
   const box = document.createElement('div');
   box.className = 'w-box';
-  ($('.lines-table', form)?.closest('.table-wrap') || form).before(box);
+  const rbox = document.createElement('div');
+  rbox.className = 'w-box';
+  ($('.lines-table', form)?.closest('.table-wrap') || form).before(box, rbox);
   let key = '';
+  let rkey = '';
   const draw = () => {
     const unitId = getUnit();
     // every chosen item counts, even before a quantity is typed
-    const hits = warrantyHits(unitId, $$('[name=litem]', form).map((x) => x.value).filter(Boolean));
+    const itemIds = $$('[name=litem]', form).map((x) => x.value).filter(Boolean);
+    const rk = `${unitId}|${[...new Set(itemIds)].sort().join(',')}`;
+    if (rk !== rkey) {
+      rkey = rk;
+      repeatHits(unitId, itemIds, skip).then((hits) => { if (rkey === rk) rbox.innerHTML = repeatNoticeHtml(hits, unitId); });
+    }
+    const hits = warrantyHits(unitId, itemIds);
     const k = `${unitId}|${hits.map((w) => w.id).join(',')}`;
     if (k === key) return;
     key = k;
@@ -3187,6 +3215,7 @@ async function pageRequestDetail(el, id) {
       </div></div>
     ${prStepper(r)}
     ${PR_OPEN.includes(s) && r.unit_id ? warrantyNoticeHtml(warrantyHits(r.unit_id, lines.map((l) => l.item_id)), r.unit_id) : ''}
+    ${PR_OPEN.includes(s) && r.unit_id ? '<div class="w-box" id="pr-repeat"></div>' : ''}
     ${r.last_comment && ['returned', 'rejected'].includes(s) ? `<div class="notice ${s === 'rejected' ? 'danger' : ''}"><strong>${esc(t('gm_comment'))}:</strong> ${esc(r.last_comment)}</div>` : ''}
     <div class="card card-pad" style="margin-bottom:16px"><div class="meta">
       <div><small>${esc(t('requested_by'))}</small>${esc(r.requester?.full_name)}</div>
@@ -3262,12 +3291,16 @@ async function pageRequestDetail(el, id) {
     return res;
   };
 
+  // repeat-request warning for the reviewers (the pricing form shows its own)
+  const rpBox = $('#pr-repeat', el);
+  if (rpBox && !canPrice) repeatHits(r.unit_id, lines.map((l) => l.item_id), { pr: r.id }).then((h) => { rpBox.innerHTML = repeatNoticeHtml(h, r.unit_id); });
+
   if (canPrice) {
     const form = $('#price-form', el);
     const getLines = initLinesEditor(form, true, lines);
     bindInvoiceFields(form);
     bindPaymentFields(form);
-    const wCheck = r.unit_id ? bindWarrantyWarn(form, () => r.unit_id, () => getLines()) : () => true;
+    const wCheck = r.unit_id ? bindWarrantyWarn(form, () => r.unit_id, () => getLines(), { pr: r.id }) : () => true;
     $$('[data-save]', form).forEach((b) => { b.onclick = async () => {
       if (b.dataset.save === 'send' && !wCheck()) return;
       if (!checkPayment(form)) return;
@@ -3347,7 +3380,7 @@ function adminPrForm(r) {
       getLines = initLinesEditor(form, true, r.purchase_request_lines); bindUnitField(form, 'warehouse_id', r.unit_id);
       bindInvoiceFields(form);
       bindPaymentFields(form);
-      bindWarrantyWarn(form, () => form.unit_id.value, () => getLines());
+      bindWarrantyWarn(form, () => form.unit_id.value, () => getLines(), { pr: r.id });
     },
     onSubmit: async (form) => {
       const lines = getLines();
@@ -3456,7 +3489,7 @@ function orderForm(po = null, preset = {}) {
       <h3>${esc(t('lines'))}</h3>${linesEditorHtml(true)}`,
     onOpen: (form) => {
       getLines = initLinesEditor(form, true, po?.purchase_order_lines ?? [], { keepIds: admin }); bindUnitField(form, 'warehouse_id', po?.unit_id ?? preset.unit_id);
-      wCheck = bindWarrantyWarn(form, () => form.unit_id.value, () => getLines());
+      wCheck = bindWarrantyWarn(form, () => form.unit_id.value, () => getLines(), { po: po?.id, pr: po?.request_id });
       bindInvoiceFields(form);
       bindPaymentFields(form);
     },
