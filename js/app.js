@@ -3918,9 +3918,9 @@ async function pageAudit(el) {
   if (state.profile.role !== 'admin') { location.hash = '#/dashboard'; return; }
   const users = await q(sb.from('profiles').select('id, full_name, email').order('full_name'));
   el.innerHTML = `
-    <div class="page-head"><h1>${esc(t('audit'))}</h1></div>
+    <div class="page-head"><h1>${esc(t('audit'))}</h1>
+      <p class="hint" style="flex-basis:100%;margin:0">${esc(t('au_hint'))}</p></div>
     <div class="card">
-      <p class="hint">${esc(t('au_hint'))}</p>
       <div class="toolbar">
         <select id="f-user"><option value="">${esc(t('user'))}: ${esc(t('all'))}</option>
           ${users.map((u) => `<option value="${u.id}">${esc(u.full_name || u.email)}</option>`).join('')}</select>
@@ -3931,7 +3931,7 @@ async function pageAudit(el) {
         <input type="date" id="f-from" title="${esc(t('date_from'))}"><input type="date" id="f-to" title="${esc(t('date_to'))}">
         <input type="search" id="f-q" placeholder="${esc(t('search'))}">
         <button class="btn" id="csv">${'⤓ ' + esc(t('export_excel'))}</button>
-        <button class="btn danger" id="au-clear">🗑 ${esc(t('au_clear'))}</button>
+        <button class="btn sm danger" id="au-clear">🗑 ${esc(t('au_clear'))}</button>
       </div>
       <div id="list"></div>
     </div>`;
