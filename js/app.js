@@ -636,7 +636,6 @@ function toggleLang() {
 
 // =====================================================================
 //  الإعدادات: الوضع، اللون، حجم الخط (تُحفظ على هذا الجهاز)
-//  والخلفية المتحركة (يضبطها المدير وتظهر لكل المستخدمين)
 // =====================================================================
 const THEMES = [
   { k: 'default', sw: ['#04284f', '#f4eee2', '#0b3a75'] },
@@ -699,83 +698,11 @@ function setFontScale(v) {
 }
 applyPrefs();
 
-// ---------- الخلفية المتحركة ----------
-const BG_BUCKET = 'backgrounds';
-const BG_DEFAULTS = { enabled: false, interval: 10, strength: 0.35 };
-const bg = { cfg: { ...BG_DEFAULTS }, files: [], urls: [], timer: null, idx: 0 };
-async function loadBackground() {
-  try {
-    const row = await q(sb.from('app_settings').select('value').eq('key', 'background').maybeSingle());
-    bg.cfg = { ...BG_DEFAULTS, ...(row?.value || {}) };
-    const { data, error } = await sb.storage.from(BG_BUCKET).list('', { limit: 100, sortBy: { column: 'created_at', order: 'asc' } });
-    if (error) throw error;
-    bg.files = (data || []).filter((f) => f.id && /\.(jpe?g|png|webp)$/i.test(f.name)).map((f) => f.name);
-    bg.urls = [];
-    if (bg.files.length) {
-      const { data: s, error: e2 } = await sb.storage.from(BG_BUCKET).createSignedUrls(bg.files, 60 * 60 * 24);
-      if (e2) throw e2;
-      bg.urls = (s || []).map((x) => x.signedUrl).filter(Boolean);
-    }
-  } catch (e) { console.warn('background', e); bg.files = []; bg.urls = []; }
-  startBackground();
-}
-function stopBackground() {
-  clearInterval(bg.timer); bg.timer = null;
-  $('#bg-anim')?.remove();
-}
-function startBackground() {
-  stopBackground();
-  if (!state.profile || !bg.cfg.enabled || !bg.urls.length) return;
-  const box = document.createElement('div');
-  box.id = 'bg-anim'; box.setAttribute('aria-hidden', 'true');
-  box.innerHTML = '<div class="bg-slide"></div><div class="bg-slide"></div><div class="bg-veil"></div>';
-  document.body.prepend(box);
-  box.style.setProperty('--bg-strength', String(Math.min(0.9, Math.max(0.1, Number(bg.cfg.strength) || 0.35))));
-  const secs = Math.min(120, Math.max(4, Number(bg.cfg.interval) || 10));
-  box.style.setProperty('--bg-secs', `${secs + 2}s`);
-  const slides = $$('.bg-slide', box);
-  let front = 0;
-  const show = () => {
-    const url = bg.urls[bg.idx % bg.urls.length];
-    const next = slides[1 - front];
-    const img = new Image();
-    img.onload = () => {
-      next.style.backgroundImage = `url("${url}")`;
-      next.classList.remove('on'); void next.offsetWidth; // إعادة تشغيل الحركة
-      next.classList.add('on'); slides[front].classList.remove('on');
-      front = 1 - front;
-    };
-    img.src = url;
-    bg.idx++;
-  };
-  show();
-  if (bg.urls.length > 1) bg.timer = setInterval(show, secs * 1000);
-}
-// تصغير الصورة قبل الرفع (أقصى عرض 1920 بكسل، بصيغة webp)
-function shrinkImage(file) {
-  return new Promise((resolve) => {
-    const url = URL.createObjectURL(file);
-    const img = new Image();
-    img.onload = () => {
-      const k = Math.min(1, 1920 / Math.max(img.width, img.height));
-      const c = document.createElement('canvas');
-      c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
-      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
-      URL.revokeObjectURL(url);
-      c.toBlob((b) => resolve(b && b.size < file.size ? { blob: b, ext: 'webp', type: 'image/webp' } : { blob: file, ext: (file.type.split('/')[1] || 'jpg').replace('jpeg', 'jpg'), type: file.type }), 'image/webp', 0.82);
-    };
-    img.onerror = () => { URL.revokeObjectURL(url); resolve(null); };
-    img.src = url;
-  });
-}
-
 async function pageSettings(el) {
-  const isAdmin = state.profile.role === 'admin';
   const L = state.lang === 'ar' ? 1 : 2;
   const draw = () => {
     const fs = prefs.fs, th = prefs.theme, ac = prefs.accent;
     const isPreset = ACCENTS.some(([c]) => c === ac);
-    const c = bg.cfg;
     el.innerHTML = `
       <div class="page-head"><h1>${esc(t('settings'))}</h1>
         <p class="hint" style="flex-basis:100%;margin:0">${esc(t('set_hint'))}</p></div>
@@ -806,24 +733,7 @@ async function pageSettings(el) {
           <button type="button" class="btn" id="fs-reset" ${fs === 1 ? 'disabled' : ''}>↺ ${esc(t('font_reset'))}</button>
         </div>
         <div class="fs-preview">${esc(t('font_preview'))}</div>
-      </div>
-      ${isAdmin ? `<div class="card" style="padding:18px">
-        <h3>${esc(t('set_bg'))}</h3>
-        <p class="hint" style="margin:0 0 12px">${esc(t('bg_hint'))}</p>
-        <div class="bg-form">
-          <label class="check"><input type="checkbox" id="bg-on" ${c.enabled ? 'checked' : ''}> ${esc(t('bg_enable'))}</label>
-          <label class="field"><span>${esc(t('bg_interval'))}</span>
-            <select id="bg-int">${[5, 8, 10, 15, 20, 30, 60].map((s) => `<option value="${s}" ${Number(c.interval) === s ? 'selected' : ''}>${s} ${esc(t('bg_seconds'))}</option>`).join('')}</select></label>
-          <label class="field"><span>${esc(t('bg_strength'))}</span>
-            <input type="range" id="bg-str" min="0.1" max="0.9" step="0.05" value="${c.strength}"></label>
-        </div>
-        <div class="bg-thumbs">
-          ${bg.files.map((f, i) => `<div class="bg-thumb"><img src="${esc(bg.urls[i] || '')}" alt="" loading="lazy">
-            <button type="button" class="btn sm danger" data-bg-del="${esc(f)}" title="${esc(t('delete'))}">🗑</button></div>`).join('')}
-          <label class="bg-add">＋<span>${esc(t('bg_add'))}</span><input type="file" id="bg-file" accept="image/jpeg,image/png,image/webp" multiple hidden></label>
-        </div>
-        ${bg.files.length ? '' : `<div class="hint" style="margin:8px 0 0">${esc(t('bg_none'))}</div>`}
-      </div>` : ''}`;
+      </div>`;
     $$('[data-theme-k]', el).forEach((b) => { b.onclick = () => { setTheme(b.dataset.themeK); draw(); }; });
     $$('[data-acc]', el).forEach((b) => { b.onclick = () => { setAccent(b.dataset.acc); draw(); }; });
     const pick = $('#acc-pick', el);
@@ -832,45 +742,6 @@ async function pageSettings(el) {
     $('#fs-down', el).onclick = () => { setFontScale(prefs.fs - FS_STEP); draw(); };
     $('#fs-up', el).onclick = () => { setFontScale(prefs.fs + FS_STEP); draw(); };
     $('#fs-reset', el).onclick = () => { setFontScale(1); draw(); };
-    if (!isAdmin) return;
-    const saveCfg = async () => {
-      const value = { enabled: $('#bg-on', el).checked, interval: Number($('#bg-int', el).value), strength: Number($('#bg-str', el).value) };
-      try {
-        await q(sb.from('app_settings').upsert({ key: 'background', value, updated_at: new Date().toISOString() }));
-        bg.cfg = { ...BG_DEFAULTS, ...value }; startBackground(); toast(t('saved'));
-      } catch (e) { toast(errMsg(e), true); }
-    };
-    $('#bg-on', el).onchange = saveCfg;
-    $('#bg-int', el).onchange = saveCfg;
-    $('#bg-str', el).onchange = saveCfg;
-    $('#bg-str', el).oninput = (e) => $('#bg-anim')?.style.setProperty('--bg-strength', e.target.value);
-    $('#bg-file', el).onchange = async (e) => {
-      const files = [...e.target.files];
-      if (!files.length) return;
-      toast(t('bg_uploading'));
-      try {
-        for (const f of files) {
-          const s = await shrinkImage(f);
-          if (!s) continue;
-          const name = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}.${s.ext}`;
-          const { error } = await sb.storage.from(BG_BUCKET).upload(name, s.blob, { contentType: s.type, upsert: false });
-          if (error) throw error;
-        }
-        if (!bg.cfg.enabled) { $('#bg-on', el).checked = true; await saveCfg(); }
-        await loadBackground(); toast(t('saved'));
-      } catch (err) { toast(errMsg(err), true); }
-      draw();
-    };
-    $$('[data-bg-del]', el).forEach((b) => {
-      b.onclick = async () => {
-        if (!(await confirmBox(t('bg_del_confirm')))) return;
-        try {
-          const { error } = await sb.storage.from(BG_BUCKET).remove([b.dataset.bgDel]);
-          if (error) throw error;
-          await loadBackground(); draw(); toast(t('deleted'));
-        } catch (err) { toast(errMsg(err), true); }
-      };
-    });
   };
   draw();
 }
@@ -1028,7 +899,6 @@ async function onSession(session) {
     } catch (e) { toast(errMsg(e), true); }
   }
   render();
-  if (state.profile) loadBackground(); else stopBackground();
 }
 
 // ---- Presence (آخر ظهور): ping every minute while the site is open and visible ----
