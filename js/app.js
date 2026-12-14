@@ -643,13 +643,6 @@ const THEMES = [
   { k: 'dark', sw: ['#0b1320', '#0f1621', '#3b82d6'] },
 ];
 const DEFAULT_ACCENT = '#0b3a75';
-const ACCENTS = [
-  ['#0b3a75', 'كحلي (الافتراضي)', 'Navy (default)'], ['#1d6fd6', 'أزرق', 'Blue'], ['#0891b2', 'سماوي', 'Sky'],
-  ['#0f766e', 'فيروزي', 'Teal'], ['#00703a', 'أخضر', 'Green'], ['#4d7c0f', 'زيتي', 'Olive'],
-  ['#a16207', 'ذهبي', 'Gold'], ['#c2410c', 'برتقالي', 'Orange'], ['#b91c1c', 'أحمر', 'Red'],
-  ['#7f1d3a', 'عنابي', 'Maroon'], ['#be185d', 'وردي', 'Pink'], ['#7e22ce', 'بنفسجي', 'Purple'],
-  ['#4338ca', 'نيلي', 'Indigo'], ['#7c4a1e', 'بني', 'Brown'], ['#475569', 'رمادي', 'Gray'], ['#1f2937', 'أسود', 'Black'],
-];
 const FS_MIN = 0.85, FS_MAX = 1.4, FS_STEP = 0.05;
 const isHex = (v) => /^#[0-9a-f]{6}$/i.test(v || '');
 const prefs = {
@@ -699,7 +692,6 @@ function setFontScale(v) {
 applyPrefs();
 
 async function pageSettings(el) {
-  const L = state.lang === 'ar' ? 1 : 2;
   const DOTS = { default: '#e9dcc0', light: '#ffffff', dark: '#0f1621' };
   el.innerHTML = `
     <div class="page-head"><h1>${esc(t('settings'))}</h1></div>
@@ -713,8 +705,8 @@ async function pageSettings(el) {
       <div class="set-row">
         <div class="set-label"><b>${esc(t('set_color'))}</b><small id="acc-name"></small></div>
         <div class="sw-row">
-          ${ACCENTS.map((a) => `<button type="button" class="sw" data-acc="${a[0]}" data-name="${esc(a[L])}" title="${esc(a[L])}" style="--c:${a[0]}"></button>`).join('')}
-          <label class="sw sw-custom" title="${esc(t('color_custom'))}" data-name="${esc(t('color_custom'))}"><input type="color" id="acc-pick"></label>
+          <label class="sw sw-custom" title="${esc(t('color_custom'))}"><input type="color" id="acc-pick"></label>
+          <button type="button" class="icon-btn" id="acc-reset" title="${esc(t('color_reset'))}">↺</button>
         </div>
       </div>
       <div class="set-row">
@@ -735,13 +727,13 @@ async function pageSettings(el) {
   const sync = () => {
     const th = prefs.theme, ac = prefs.accent, fs = prefs.fs;
     $$('[data-theme-k]', el).forEach((b) => { const on = b.dataset.themeK === th; b.classList.toggle('on', on); b.setAttribute('aria-checked', on); });
-    const preset = ACCENTS.find(([c]) => c === ac);
-    $$('[data-acc]', el).forEach((b) => b.classList.toggle('on', b.dataset.acc === ac));
+    const isDef = ac === DEFAULT_ACCENT;
     const cu = $('.sw-custom', el);
-    cu.classList.toggle('on', !preset);
-    cu.style.setProperty('--c', preset ? 'transparent' : ac);
+    cu.classList.toggle('on', !isDef);
+    cu.style.setProperty('--c', isDef ? 'transparent' : ac);
     pick.value = ac;
-    $('#acc-name', el).textContent = preset ? preset[L] : ac.toUpperCase();
+    $('#acc-name', el).textContent = isDef ? t('color_default') : ac.toUpperCase();
+    $('#acc-reset', el).disabled = isDef;
     $('#fs-val', el).textContent = `${Math.round(fs * 100)}%`;
     $('#fs-down', el).disabled = fs <= FS_MIN;
     $('#fs-up', el).disabled = fs >= FS_MAX;
@@ -754,7 +746,7 @@ async function pageSettings(el) {
     clearTimeout(smooth.t); smooth.t = setTimeout(() => root.classList.remove('theming'), 400);
   };
   $$('[data-theme-k]', el).forEach((b) => { b.onclick = () => smooth(() => setTheme(b.dataset.themeK)); });
-  $$('[data-acc]', el).forEach((b) => { b.onclick = () => smooth(() => setAccent(b.dataset.acc)); });
+  $('#acc-reset', el).onclick = () => smooth(() => setAccent(DEFAULT_ACCENT));
   pick.oninput = () => smooth(() => setAccent(pick.value.toLowerCase()));
   $('#fs-down', el).onclick = () => { setFontScale(prefs.fs - FS_STEP); sync(); };
   $('#fs-up', el).onclick = () => { setFontScale(prefs.fs + FS_STEP); sync(); };
