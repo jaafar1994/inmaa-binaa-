@@ -83,7 +83,7 @@ const can = (p) => {
   const o = pr.perms?.[p];
   return typeof o === 'boolean' ? o : permDefault(pr.role, p);
 };
-const canView = (page) => page === 'dashboard' || (page === 'users' ? can('users') : can(`view_${page === 'rfq' ? 'requests' : page}`));
+const canView = (page) => page === 'dashboard' || (page === 'audit' ? state.profile?.role === 'admin' : page === 'users' ? can('users') : can(`view_${page === 'rfq' ? 'requests' : page}`));
 
 function toast(msg, isError = false) {
   const el = document.createElement('div');
@@ -618,6 +618,7 @@ const NAV = [
   { sec: 'sec_admin' },
   { k: 'reports', ico: '▥' },
   { k: 'users', ico: '☺', perm: 'users' },
+  { k: 'audit', ico: '☷' },
 ];
 
 function applyLang() {
@@ -682,7 +683,7 @@ function renderLayout() {
 const ROUTES = {
   dashboard: pageDashboard, buildings: pageBuildings, stock: pageStock, movements: pageMovements, items: pageItems,
   categories: pageCategories, warehouses: pageWarehouses, suppliers: pageSuppliers,
-  requests: pageRequests, orders: pageOrders, reports: pageReports, users: pageUsers, rfq: pageRfq,
+  requests: pageRequests, orders: pageOrders, reports: pageReports, users: pageUsers, rfq: pageRfq, audit: pageAudit,
 };
 
 async function route() {
@@ -3885,6 +3886,91 @@ async function pageUsers(el) {
     } catch (e) { toast(errMsg(e), true); }
   }; });
 }
+
+// =====================================================================
+//  Activity log (سجل النشاط): every add / edit / delete by any user — admin only
+//  Rows are written by the database trigger public.audit_row() (supabase/audit_log.sql)
+// =====================================================================
+const AUDIT_TABLES = ['purchase_requests', 'purchase_request_lines', 'purchase_orders', 'purchase_order_lines', 'rfqs', 'rfq_lines', 'rfq_suppliers', 'rfq_quotes',
+  'stock_movements', 'items', 'categories', 'warehouses', 'buildings', 'building_units', 'unit_warranties', 'suppliers', 'supplier_items', 'profiles', 'allowed_domains'];
+const auditTable = (k) => t(`au_t_${k}`);
+const auditBadge = (a) => `<span class="badge ${{ insert: 'ok', update: 'info', delete: 'danger' }[a] ?? ''}">${esc(t(`au_${a}`))}</span>`;
+const auditField = (k) => t(k);
+const auditVal = (v) => (v == null || v === '' ? '—' : typeof v === 'object' ? JSON.stringify(v) : String(v));
+
+function auditDetails(r) {
+  const two = r.action === 'update';
+  const keys = two ? (r.changed ?? []) : Object.keys(r.new_data ?? r.old_data ?? {});
+  return openModal({
+    title: `${t(`au_${r.action}`)} · ${auditTable(r.table_name)}${r.label ? ` · ${r.label}` : ''}`,
+    wide: true,
+    body: `<p class="hint">${esc(r.user_name || t('au_system'))} · ${esc(dt(r.created_at, true))}</p>
+      <div class="table-wrap"><table><thead><tr><th>${esc(t('au_field'))}</th>
+        ${two ? `<th>${esc(t('au_before'))}</th><th>${esc(t('au_after'))}</th>` : `<th>${esc(t('au_value'))}</th>`}</tr></thead><tbody>
+        ${keys.map((k) => `<tr><td>${esc(auditField(k))}</td>
+          ${two ? `<td>${esc(auditVal(r.old_data?.[k]))}</td><td><strong>${esc(auditVal(r.new_data?.[k]))}</strong></td>`
+            : `<td>${esc(auditVal((r.new_data ?? r.old_data)?.[k]))}</td>`}</tr>`).join('')}
+      </tbody></table></div>`,
+  });
+}
+
+async function pageAudit(el) {
+  if (state.profile.role !== 'admin') { location.hash = '#/dashboard'; return; }
+  const users = await q(sb.from('profiles').select('id, full_name, email').order('full_name'));
+  el.innerHTML = `
+    <div class="page-head"><h1>${esc(t('audit'))}</h1></div>
+    <div class="card">
+      <p class="hint">${esc(t('au_hint'))}</p>
+      <div class="toolbar">
+        <select id="f-user"><option value="">${esc(t('user'))}: ${esc(t('all'))}</option>
+          ${users.map((u) => `<option value="${u.id}">${esc(u.full_name || u.email)}</option>`).join('')}</select>
+        <select id="f-act"><option value="">${esc(t('au_action'))}: ${esc(t('all'))}</option>
+          ${['insert', 'update', 'delete'].map((a) => `<option value="${a}">${esc(t(`au_${a}`))}</option>`).join('')}</select>
+        <select id="f-tbl"><option value="">${esc(t('au_section'))}: ${esc(t('all'))}</option>
+          ${AUDIT_TABLES.map((k) => `<option value="${k}">${esc(auditTable(k))}</option>`).join('')}</select>
+        <input type="date" id="f-from" title="${esc(t('date_from'))}"><input type="date" id="f-to" title="${esc(t('date_to'))}">
+        <input type="search" id="f-q" placeholder="${esc(t('search'))}">
+        <button class="btn" id="csv">${'⤓ ' + esc(t('export_excel'))}</button>
+      </div>
+      <div id="list"></div>
+    </div>`;
+  let rows = [];
+  const v = (id) => $(id, el).value;
+  const load = async () => {
+    let qry = sb.from('audit_log').select('id, created_at, user_id, user_name, action, table_name, record_id, label, changed, old_data, new_data')
+      .order('created_at', { ascending: false }).limit(500);
+    if (v('#f-user')) qry = qry.eq('user_id', v('#f-user'));
+    if (v('#f-act')) qry = qry.eq('action', v('#f-act'));
+    if (v('#f-tbl')) qry = qry.eq('table_name', v('#f-tbl'));
+    if (v('#f-from')) qry = qry.gte('created_at', v('#f-from'));
+    if (v('#f-to')) qry = qry.lt('created_at', new Date(new Date(v('#f-to')).getTime() + 864e5).toISOString());
+    const term = v('#f-q').trim().replace(/[%_,()]/g, ' ');
+    if (term) qry = qry.ilike('label', `%${term}%`);
+    rows = await q(qry);
+    $('#list', el).innerHTML = rows.length ? `<div class="table-wrap"><table><thead><tr>
+        <th>${esc(t('date'))}</th><th>${esc(t('user'))}</th><th>${esc(t('au_action'))}</th><th>${esc(t('au_section'))}</th><th>${esc(t('au_record'))}</th><th>${esc(t('au_changes'))}</th><th></th>
+      </tr></thead><tbody>
+      ${rows.map((r) => `<tr>
+        <td style="white-space:nowrap">${esc(dt(r.created_at, true))}</td>
+        <td>${esc(r.user_name || t('au_system'))}</td>
+        <td>${auditBadge(r.action)}</td>
+        <td>${esc(auditTable(r.table_name))}</td>
+        <td>${esc(r.label ?? '')}</td>
+        <td><small class="muted">${esc((r.changed ?? []).map(auditField).join('، '))}</small></td>
+        <td><button class="btn sm" data-au="${r.id}">${esc(t('au_details'))}</button></td></tr>`).join('')}
+      </tbody></table></div>${rows.length === 500 ? `<p class="hint">${esc(t('au_limit'))}</p>` : ''}` : `<div class="empty">${esc(t('no_data'))}</div>`;
+    $$('[data-au]', el).forEach((b) => { b.onclick = () => auditDetails(rows.find((r) => String(r.id) === b.dataset.au)); });
+  };
+  const reload = () => load().catch((e) => toast(errMsg(e), true));
+  $$('.toolbar select, .toolbar input[type=date]', el).forEach((i) => { i.onchange = reload; });
+  let tm;
+  $('#f-q', el).oninput = () => { clearTimeout(tm); tm = setTimeout(reload, 350); };
+  $('#csv', el).onclick = () => downloadExcel('activity-log',
+    [t('date'), t('user'), t('au_action'), t('au_section'), t('au_record'), t('au_changes')],
+    rows.map((r) => [xlDate(r.created_at), r.user_name || t('au_system'), t(`au_${r.action}`), auditTable(r.table_name), r.label, (r.changed ?? []).map(auditField).join('، ')]), t('audit'));
+  await load();
+}
+
 
 // =====================================================================
 //  E-signature (التوقيع الإلكتروني): draw or upload, stored on the profile
