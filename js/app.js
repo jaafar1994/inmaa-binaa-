@@ -2193,15 +2193,15 @@ const DASH_ICO = {
 const dashIco = (k) => `<span class="kpi-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${DASH_ICO[k]}</svg></span>`;
 
 // Horizontal ranked bars: [{ label, v, tip, href }]
-function dashBars(rows, { empty = t('no_data') } = {}) {
+function dashBars(rows, { empty = t('no_data'), fmt = money } = {}) {
   if (!rows.length || rows.every((r) => !r.v)) return `<div class="empty">${esc(empty)}</div>`;
   const max = Math.max(1, ...rows.map((r) => Math.abs(r.v)));
   return `<div class="dv-bars">${rows.map((r, i) => {
     const tag = r.href ? 'a' : 'div';
-    return `<${tag} class="dv-row${r.muted ? ' muted' : ''}" ${r.href ? `href="${esc(r.href)}"` : ''} data-tip="${esc(r.tip || `${r.label}: ${money(r.v)}`)}" style="--i:${i}">
+    return `<${tag} class="dv-row${r.muted ? ' muted' : ''}" ${r.href ? `href="${esc(r.href)}"` : ''} data-tip="${esc(r.tip || `${r.label}: ${fmt(r.v)}`)}" style="--i:${i}">
       <span class="dv-lbl" title="${esc(r.label)}">${esc(r.label)}</span>
       <span class="dv-track"><i style="width:${Math.max(1.5, (Math.abs(r.v) / max) * 100)}%"></i></span>
-      <span class="dv-val">${esc(money(r.v))}</span></${tag}>`;
+      <span class="dv-val">${esc(fmt(r.v))}</span></${tag}>`;
   }).join('')}</div>`;
 }
 
@@ -2245,7 +2245,7 @@ function dashTips(el) {
 
 async function pageDashboard(el) {
   const safe = (p, fb) => p.catch(() => fb);
-  const [totals, stockRows, openPO, pendingPR, recent, poRows, balances] = await Promise.all([
+  const [totals, stockRows, openPO, pendingPR, recent, poRows, balances, prRows] = await Promise.all([
     q(sb.from('v_item_totals').select('*').eq('active', true)),
     q(sb.from('v_stock').select('warehouse_id, stock_value')),
     q(sb.from('purchase_orders').select('id', { count: 'exact', head: true }).in('status', ['draft', 'approved', 'sent', 'partially_received'])),
@@ -2253,6 +2253,7 @@ async function pageDashboard(el) {
     q(sb.from('stock_movements').select('*, items(sku,name_ar,name_en,unit), warehouses(code)').order('created_at', { ascending: false }).limit(8)),
     canView('orders') ? safe(q(sb.from('purchase_orders').select('supplier_id, purchase_order_lines(quantity,unit_price)').not('status', 'in', '(draft,cancelled)')), []) : Promise.resolve([]),
     safe(supplierBalances(), new Map()),
+    canView('requests') ? safe(q(sb.from('purchase_requests').select('warehouse_id').neq('status', 'cancelled')), []) : Promise.resolve([]),
   ]);
   const low = totals.filter((r) => r.below_reorder && Number(r.reorder_level) > 0);
   const totalValue = totals.reduce((s, r) => s + Number(r.total_value || 0), 0);
@@ -2280,6 +2281,12 @@ async function pageDashboard(el) {
   const spendRows = topN([...spendAgg].map(([id, a]) => ({ label: supName(id), v: a.v, tip: `${supName(id)}: ${money(a.v)} · ${num(a.n, 0)} ${t('dash_orders_n')}` })));
   const balRows = topN([...balances].map(([id, v]) => ({ label: supName(id), v })));
   const showSpend = canView('orders'), showBal = canBalance();
+  // most ordered-from suppliers (by number of POs) & most requested plots (by number of PRs)
+  const cnt = (n, u) => `${num(n, 0)} ${t(u)}`;
+  const topCount = (rows, u, n = 6) => rows.filter((r) => r.v).sort((a, b) => b.v - a.v).slice(0, n).map((r) => ({ ...r, tip: `${r.label}: ${cnt(r.v, u)}` }));
+  const supCount = topCount([...spendAgg].map(([id, a]) => ({ label: supName(id), v: a.n })), 'dash_orders_n');
+  const prByWh = new Map();
+  prRows.forEach((r) => { if (r.warehouse_id) prByWh.set(r.warehouse_id, (prByWh.get(r.warehouse_id) || 0) + 1); });
 
   // ---- plots: status donut & stock value per plot ----
   const ST = [
@@ -2287,6 +2294,7 @@ async function pageDashboard(el) {
     { k: 'on_hold', color: 'var(--kw-red)' }, { k: 'completed', color: 'var(--kw-green)' },
   ];
   const stParts = ST.map((s) => ({ label: t(`bst_${s.k}`), n: blds.filter((b) => b.status === s.k).length, color: s.color }));
+  const bldCount = topCount(blds.filter((b) => b.warehouse_id).map((b) => ({ label: `${b.code} — ${nm(b)}`, v: prByWh.get(b.warehouse_id) || 0, href: canView('buildings') ? `#/buildings/${b.id}` : '' })), 'dash_requests_n');
   const bldStock = topN(blds.filter((b) => b.warehouse_id).map((b) => ({ label: `${b.code} — ${nm(b)}`, v: valOf([b.warehouse_id]), href: canView('buildings') ? `#/buildings/${b.id}` : '' })), 8);
 
   const kpi = (k, label, value, href, extra = '') => `<${href ? `a href="${href}"` : 'div'} class="card kpi kpi-${k} ${extra}">${dashIco(k)}
@@ -2323,6 +2331,12 @@ async function pageDashboard(el) {
         ${dashDonut(stParts, blds.length, t('dash_bld_total'))}
       </div>
     </div>
+    ${showSpend || canView('requests') ? `<div class="grid dash-row dash-row-c">
+      ${showSpend ? `<div class="card card-pad dash-card"><div class="dash-head"><div><h3>${esc(t('dash_top_sup'))}</h3><small class="dash-sub">${esc(t('dash_top_sup_sub'))}</small></div></div>
+        ${dashBars(supCount, { fmt: (v) => num(v, 0) })}</div>` : ''}
+      ${canView('requests') ? `<div class="card card-pad dash-card"><div class="dash-head"><div><h3>${esc(t('dash_top_bld'))}</h3><small class="dash-sub">${esc(t('dash_top_bld_sub'))}</small></div></div>
+        ${dashBars(bldCount, { fmt: (v) => num(v, 0) })}</div>` : ''}
+    </div>` : ''}
     <div class="grid dash-row dash-row-b">
       <div class="card card-pad dash-card"><div class="dash-head"><h3>${esc(t('dash_bld_stock'))}</h3></div>${dashBars(bldStock)}</div>
       <div class="card card-pad dash-card"><div class="dash-head"><h3>${esc(t('stock_by_wh'))}</h3></div>${dashBars(byWh.map(({ w, v }) => ({ label: nm(w), v })))}</div>
