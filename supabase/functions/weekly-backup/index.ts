@@ -17,38 +17,6 @@ const CORS = {
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { ...CORS, 'Content-Type': 'application/json' } });
 
-// الجداول بالترتيب مع اسم الورقة بالعربي
-const TABLES: [string, string][] = [
-  ['items', 'الأصناف'],
-  ['categories', 'التصنيفات'],
-  ['warehouses', 'المخازن'],
-  ['stock', 'المخزون'],
-  ['stock_movements', 'حركات المخزن'],
-  ['buildings', 'القسائم'],
-  ['building_units', 'الوحدات'],
-  ['unit_warranties', 'الكفالات'],
-  ['suppliers', 'الموردون'],
-  ['supplier_items', 'أصناف الموردين'],
-  ['supplier_ledger', 'رصيد الموردين'],
-  ['purchase_requests', 'طلبات الشراء'],
-  ['purchase_request_lines', 'بنود طلبات الشراء'],
-  ['purchase_request_events', 'مراحل طلبات الشراء'],
-  ['purchase_orders', 'أوامر الشراء'],
-  ['purchase_order_lines', 'بنود أوامر الشراء'],
-  ['purchase_returns', 'المرتجعات'],
-  ['purchase_return_lines', 'بنود المرتجعات'],
-  ['rfqs', 'طلبات عرض السعر'],
-  ['rfq_lines', 'بنود عرض السعر'],
-  ['rfq_suppliers', 'موردو عرض السعر'],
-  ['rfq_quotes', 'عروض الأسعار'],
-  ['profiles', 'المستخدمون'],
-  ['allowed_domains', 'النطاقات المسموحة'],
-  ['notifications', 'الإشعارات'],
-  ['audit_log', 'سجل النشاط'],
-  ['app_settings', 'إعدادات النظام'],
-];
-// أعمدة كبيرة (صور مرمّزة) لا فائدة منها في Excel
-const SKIP_COLS = new Set(['signature']);
 const MAX_CELL = 32000; // حد Excel للخلية 32767 حرفاً
 
 // ---------- Excel writer (multi-sheet, RTL) ----------
@@ -165,13 +133,6 @@ function toCell(v: unknown): Cell {
   return s.length > MAX_CELL ? s.slice(0, MAX_CELL) + '…' : s;
 }
 
-// deno-lint-ignore no-explicit-any
-async function fetchAll(admin: any, table: string): Promise<Record<string, unknown>[]> {
-  const { data, error } = await admin.rpc('backup_table', { p_table: table });
-  if (error) throw new Error(`${table}: ${error.message}`);
-  return (data ?? []) as Record<string, unknown>[];
-}
-
 const b64 = (bytes: Uint8Array) => {
   let s = ''; const chunk = 0x8000;
   for (let i = 0; i < bytes.length; i += chunk) s += String.fromCharCode(...bytes.subarray(i, i + chunk));
@@ -211,24 +172,21 @@ Deno.serve(async (req) => {
     const to: string[] = (admins ?? []).filter(Boolean);
     if (!to.length) throw new Error('NO_ADMIN_EMAIL');
 
-    const sheets: Sheet[] = [];
-    const summary: Cell[][] = [];
-    for (const [table, title] of TABLES) {
-      let rows: Record<string, unknown>[] = [];
-      try { rows = await fetchAll(admin, table); } catch (e) { summary.push([title, table, `خطأ: ${(e as Error).message}`]); continue; }
-      const headers = [...new Set(rows.flatMap((r) => Object.keys(r)))].filter((h) => !SKIP_COLS.has(h));
-      sheets.push({ name: title, headers, rows: rows.map((r) => headers.map((h) => toCell(r[h]))) });
-      summary.push([title, table, rows.length]);
-    }
-    sheets.unshift({ name: 'الملخص', headers: ['الورقة', 'الجدول', 'عدد السجلات'], rows: [['تاريخ النسخة', day, null], ...summary] });
+    // كل الأوراق جاهزة بعناوين عربية وأسماء بدل الأرقام (backup_sheets في قاعدة البيانات)
+    const { data: raw, error: sErr } = await admin.rpc('backup_sheets');
+    if (sErr) throw new Error(sErr.message);
+    const sheets: Sheet[] = (raw as { name: string; headers: string[]; rows: unknown[][] }[])
+      .map((x) => ({ name: x.name, headers: x.headers, rows: x.rows.map((r) => r.map(toCell)) }));
+    const summary: Cell[][] = sheets.map((x) => [x.name, x.rows.length]);
+    sheets.unshift({ name: 'الملخص', headers: ['الورقة', 'عدد السجلات'], rows: [['تاريخ النسخة', day], ...summary] });
 
     const file = await buildWorkbook(sheets);
     const filename = `backup-${day}.xlsx`;
-    const total = summary.reduce((s, r) => s + (typeof r[2] === 'number' ? r[2] : 0), 0);
+    const total = summary.reduce((s, r) => s + (typeof r[1] === 'number' ? r[1] : 0), 0);
     const html = `<div dir="rtl" style="font-family:Tahoma,Arial,sans-serif;font-size:14px;color:#03234A">
 <h2 style="color:#0B3A75;margin:0 0 8px">النسخة الأسبوعية من بيانات نظام المشتريات والمخازن</h2>
 <p>مرفق ملف Excel بجميع بيانات النظام بتاريخ <b>${day}</b> (${sheets.length - 1} جدولاً، ${total} سجلاً).</p>
-<table style="border-collapse:collapse;font-size:13px">${summary.map((r) => `<tr><td style="border:1px solid #D9CBB0;padding:4px 10px">${xml(r[0])}</td><td style="border:1px solid #D9CBB0;padding:4px 10px;text-align:center">${xml(r[2])}</td></tr>`).join('')}</table>
+<table style="border-collapse:collapse;font-size:13px">${summary.map((r) => `<tr><td style="border:1px solid #D9CBB0;padding:4px 10px">${xml(r[0])}</td><td style="border:1px solid #D9CBB0;padding:4px 10px;text-align:center">${xml(r[1])}</td></tr>`).join('')}</table>
 <p style="color:#777;font-size:12px">رسالة تلقائية — الإنماء والبناء</p></div>`;
 
     const res = await fetch('https://api.resend.com/emails', {
