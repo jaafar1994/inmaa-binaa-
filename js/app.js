@@ -83,7 +83,7 @@ const can = (p) => {
   const o = pr.perms?.[p];
   return typeof o === 'boolean' ? o : permDefault(pr.role, p);
 };
-const canView = (page) => page === 'dashboard' || (page === 'audit' ? state.profile?.role === 'admin' : page === 'users' ? can('users') : can(`view_${page === 'rfq' ? 'requests' : page}`));
+const canView = (page) => page === 'dashboard' || page === 'settings' || (page === 'audit' ? state.profile?.role === 'admin' : page === 'users' ? can('users') : can(`view_${page === 'rfq' ? 'requests' : page}`));
 
 function toast(msg, isError = false) {
   const el = document.createElement('div');
@@ -619,6 +619,7 @@ const NAV = [
   { k: 'reports', ico: '▥' },
   { k: 'users', ico: '☺', perm: 'users' },
   { k: 'audit', ico: '☷' },
+  { k: 'settings', ico: '⚙' },
 ];
 
 function applyLang() {
@@ -631,6 +632,66 @@ function toggleLang() {
   localStorage.setItem('lang', state.lang);
   applyLang();
   render();
+}
+
+// =====================================================================
+//  الإعدادات: الثيمات وحجم الخط (تُحفظ على هذا الجهاز)
+// =====================================================================
+const THEMES = [
+  { k: 'default', sw: ['#04284f', '#f4eee2', '#0b3a75'] },
+  { k: 'light', sw: ['#04284f', '#f2f4f7', '#0b3a75'] },
+  { k: 'dark', sw: ['#0b1320', '#0f1621', '#3b82d6'] },
+  { k: 'green', sw: ['#063a24', '#f4eee2', '#00703a'] },
+];
+const FS_MIN = 0.85, FS_MAX = 1.4, FS_STEP = 0.05;
+const prefs = {
+  get theme() { const v = localStorage.getItem('theme'); return THEMES.some((x) => x.k === v) ? v : 'default'; },
+  get fs() { const v = parseFloat(localStorage.getItem('fontScale')); return v >= FS_MIN && v <= FS_MAX ? v : 1; },
+};
+function applyPrefs() {
+  const root = document.documentElement;
+  if (prefs.theme === 'default') root.removeAttribute('data-theme'); else root.setAttribute('data-theme', prefs.theme);
+  root.style.setProperty('--fs', String(prefs.fs));
+  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', prefs.theme === 'dark' ? '#0b1320' : prefs.theme === 'green' ? '#063a24' : '#03234a');
+}
+function setTheme(k) { localStorage.setItem('theme', k); applyPrefs(); }
+function setFontScale(v) {
+  v = Math.round(Math.min(FS_MAX, Math.max(FS_MIN, v)) * 100) / 100;
+  if (v === 1) localStorage.removeItem('fontScale'); else localStorage.setItem('fontScale', String(v));
+  applyPrefs();
+}
+applyPrefs();
+
+async function pageSettings(el) {
+  const draw = () => {
+    const fs = prefs.fs, th = prefs.theme;
+    el.innerHTML = `
+      <div class="page-head"><h1>${esc(t('settings'))}</h1>
+        <p class="hint" style="flex-basis:100%;margin:0">${esc(t('set_hint'))}</p></div>
+      <div class="card" style="padding:18px;margin-bottom:16px">
+        <h3>${esc(t('set_theme'))}</h3>
+        <div class="set-grid">
+          ${THEMES.map((x) => `<button type="button" class="theme-opt ${x.k === th ? 'on' : ''}" data-theme-k="${x.k}">
+            <span class="theme-sw">${x.sw.map((c) => `<i style="background:${c}"></i>`).join('')}</span>
+            <b>${x.k === th ? '✓ ' : ''}${esc(t(`theme_${x.k}`))}</b></button>`).join('')}
+        </div>
+      </div>
+      <div class="card" style="padding:18px">
+        <h3>${esc(t('set_font'))}</h3>
+        <div class="fs-ctrl">
+          <button type="button" class="btn big" id="fs-down" ${fs <= FS_MIN ? 'disabled' : ''} title="${esc(t('font_smaller'))}">A−</button>
+          <span class="fs-val">${Math.round(fs * 100)}%</span>
+          <button type="button" class="btn big" id="fs-up" ${fs >= FS_MAX ? 'disabled' : ''} title="${esc(t('font_bigger'))}">A+</button>
+          <button type="button" class="btn" id="fs-reset" ${fs === 1 ? 'disabled' : ''}>↺ ${esc(t('font_reset'))}</button>
+        </div>
+        <div class="fs-preview">${esc(t('font_preview'))}</div>
+      </div>`;
+    el.querySelectorAll('[data-theme-k]').forEach((b) => { b.onclick = () => { setTheme(b.dataset.themeK); draw(); }; });
+    el.querySelector('#fs-down').onclick = () => { setFontScale(prefs.fs - FS_STEP); draw(); };
+    el.querySelector('#fs-up').onclick = () => { setFontScale(prefs.fs + FS_STEP); draw(); };
+    el.querySelector('#fs-reset').onclick = () => { setFontScale(1); draw(); };
+  };
+  draw();
 }
 
 function renderLayout() {
@@ -684,6 +745,7 @@ const ROUTES = {
   dashboard: pageDashboard, buildings: pageBuildings, stock: pageStock, movements: pageMovements, items: pageItems,
   categories: pageCategories, warehouses: pageWarehouses, suppliers: pageSuppliers,
   requests: pageRequests, orders: pageOrders, reports: pageReports, users: pageUsers, rfq: pageRfq, audit: pageAudit,
+  settings: pageSettings,
 };
 
 async function route() {

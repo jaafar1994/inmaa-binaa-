@@ -16,6 +16,14 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Noto+Kufi+Arabic:wght@500;700;800&family=Tajawal:wght@400;500;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="css/styles.css">
+  <script>
+    // تطبيق الثيم وحجم الخط المحفوظين قبل ظهور الصفحة
+    try {
+      var th = localStorage.getItem('theme'), fs = parseFloat(localStorage.getItem('fontScale'));
+      if (th && th !== 'default') document.documentElement.dataset.theme = th;
+      if (fs > 0) document.documentElement.style.setProperty('--fs', fs);
+    } catch (e) {}
+  </script>
 </head>
 <body>
   <div id="app"><div class="boot">…</div></div>
