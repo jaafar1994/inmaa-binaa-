@@ -3,7 +3,8 @@
 //  ويرسله بالإيميل (Resend) إلى كل مدير نظام فعّال.
 //  يُشغَّل: تلقائياً كل أحد 8 صباحاً بتوقيت الكويت (pg_cron)،
 //           أو يدوياً من زر "أرسل الآن" في الإعدادات (للمدير فقط).
-//  السر المطلوب: RESEND_API_KEY (سر الجدولة محفوظ في Vault ويُتحقق منه عبر backup_secret_ok)
+//  مفتاح Resend: من سر الدالة RESEND_API_KEY أو من Vault باسم resend_api_key
+//  (سر الجدولة محفوظ في Vault ويُتحقق منه عبر backup_secret_ok)
 //  اختياري: BACKUP_FROM (مثال: "النظام <backup@grc2000.com>" بعد توثيق النطاق في Resend)
 // =====================================================================
 import { createClient } from 'npm:@supabase/supabase-js@2';
@@ -166,15 +167,9 @@ function toCell(v: unknown): Cell {
 
 // deno-lint-ignore no-explicit-any
 async function fetchAll(admin: any, table: string): Promise<Record<string, unknown>[]> {
-  const out: Record<string, unknown>[] = [];
-  const page = 1000;
-  for (let from = 0; ; from += page) {
-    const { data, error } = await admin.from(table).select('*').range(from, from + page - 1);
-    if (error) throw new Error(`${table}: ${error.message}`);
-    out.push(...(data ?? []));
-    if (!data || data.length < page) break;
-  }
-  return out;
+  const { data, error } = await admin.rpc('backup_table', { p_table: table });
+  if (error) throw new Error(`${table}: ${error.message}`);
+  return (data ?? []) as Record<string, unknown>[];
 }
 
 const b64 = (bytes: Uint8Array) => {
@@ -197,8 +192,8 @@ Deno.serve(async (req) => {
     const jwt = (req.headers.get('Authorization') ?? '').replace(/^Bearer\s+/i, '');
     const { data: u } = jwt ? await admin.auth.getUser(jwt) : { data: { user: null } };
     if (!u?.user) return json({ ok: false, error: 'UNAUTHORIZED' }, 401);
-    const { data: me } = await admin.from('profiles').select('role, active').eq('id', u.user.id).maybeSingle();
-    if (!me || me.role !== 'admin' || !me.active) return json({ ok: false, error: 'NOT_ALLOWED' }, 403);
+    const { data: isAdmin } = await admin.rpc('backup_is_admin', { p_uid: u.user.id });
+    if (!isAdmin) return json({ ok: false, error: 'NOT_ALLOWED' }, 403);
     trigger = 'manual';
   }
 
@@ -207,12 +202,13 @@ Deno.serve(async (req) => {
   const day = kw.toISOString().slice(0, 10);
   const status: Record<string, unknown> = { at: now.toISOString(), trigger };
   try {
-    const apiKey = Deno.env.get('RESEND_API_KEY');
+    let apiKey = Deno.env.get('RESEND_API_KEY');
+    if (!apiKey) apiKey = (await admin.rpc('backup_resend_key')).data ?? undefined;
     if (!apiKey) throw new Error('RESEND_API_KEY_MISSING');
 
-    const { data: admins, error: aErr } = await admin.from('profiles').select('email').eq('role', 'admin').eq('active', true);
+    const { data: admins, error: aErr } = await admin.rpc('backup_admin_emails');
     if (aErr) throw new Error(aErr.message);
-    const to = [...new Set((admins ?? []).map((a: { email: string }) => a.email).filter(Boolean))];
+    const to: string[] = (admins ?? []).filter(Boolean);
     if (!to.length) throw new Error('NO_ADMIN_EMAIL');
 
     const sheets: Sheet[] = [];
@@ -252,6 +248,6 @@ Deno.serve(async (req) => {
   } catch (e) {
     Object.assign(status, { ok: false, error: (e as Error).message });
   }
-  await admin.from('app_settings').upsert({ key: 'weekly_backup', value: status, updated_at: now.toISOString() });
+  await admin.rpc('backup_save_status', { p_value: status });
   return json(status, status.ok ? 200 : 500);
 });
