@@ -102,6 +102,8 @@ function errMsg(e) {
   const dupName = m.match(/DUP_ITEM_NAME:(\S*)/);
   if (dupName) return `${t('dup_name_err')}: ${dupName[1]}`;
   if (m.includes('DUP_ITEM_SKU')) return t('err_DUP_ITEM_SKU');
+  if (m.includes('DUP_UNIT') || m.includes('measure_units_name_uq')) return t('err_DUP_UNIT');
+  if (m.includes('UNIT_NAME_REQUIRED')) return t('err_required');
   if (m.includes('ITEM_NAME_REQUIRED')) return t('err_required');
   if (e?.code === '23505') return t('err_duplicate');
   if (e?.code === '23503') return t('err_fk');
@@ -444,10 +446,51 @@ async function quickAddItem(name = '') {
 // Units of measure (الوحدات) — stored in Arabic
 const UNITS = [['حبة', 'Piece'], ['كيس', 'Bag'], ['متر', 'Meter'], ['كرتون', 'Carton'], ['علبة', 'Box'],
   ['ربطة', 'Bundle'], ['لفة', 'Roll'], ['برميل', 'Barrel'], ['درام', 'Drum'], ['طبلية', 'Pallet'], ['درب', 'Darb'], ['طن', 'Ton'], ['كيلو', 'Kilo'], ['نساف', 'Truckload']];
+// fixed units + units added by users (measure_units)
+const allUnits = () => [...UNITS, ...(state.refs.munits ?? []).map((u) => [u.name_ar, u.name_ar])];
 function unitOptions(current) {
   const v = current || 'حبة';
-  const list = UNITS.some(([ar]) => ar === v) ? UNITS : [...UNITS, [v, v]]; // keep an older unit when editing
+  const all = allUnits();
+  const list = all.some(([ar]) => ar === v) ? all : [...all, [v, v]]; // keep an older unit when editing
   return list.map(([ar, en]) => `<option value="${esc(ar)}" ${ar === v ? 'selected' : ''}>${esc(state.lang === 'ar' || ar === en ? ar : `${ar} (${en})`)}</option>`).join('');
+}
+// unit list in the lines, with "➕ add new unit" at the end
+const ADD_UNIT = '__add_unit__';
+const lineUnitOptions = (current) => unitOptions(current) + (canQuickAddItem() ? `<option value="${ADD_UNIT}">➕ ${esc(t('qa_add_unit'))}</option>` : '');
+async function quickAddUnit() {
+  return openModal({
+    title: t('qa_add_unit'), stack: true,
+    body: `<label class="field req"><span>${esc(t('unit'))}</span><input name="qu_name" required></label><div class="qa-warn" hidden></div>`,
+    onOpen: (form) => {
+      const warn = $('.qa-warn', form);
+      form.qu_check = () => {
+        const k = normName(form.elements.qu_name.value);
+        const d = k && allUnits().find(([ar, en]) => normName(ar) === k || normName(en) === k);
+        warn.textContent = d ? `⚠ ${t('err_DUP_UNIT')}: ${d[0]}` : ''; warn.hidden = !d;
+        return !d;
+      };
+      form.elements.qu_name.oninput = form.qu_check;
+    },
+    onSubmit: async (form) => {
+      if (!form.qu_check()) { toast($('.qa-warn', form).textContent, true); return false; }
+      const u = await q(sb.rpc('add_measure_unit', { p_name: form.elements.qu_name.value }));
+      state.refs.munits = [...(state.refs.munits ?? []).filter((x) => x.id !== u.id), u];
+      toast(`${t('qa_unit_added')}: ${u.name_ar}`);
+      return u;
+    },
+  });
+}
+// wire a line's unit <select>: picking "add new unit" opens the dialog, then the new unit is chosen
+function bindLineUnit(sel) {
+  sel.dataset.prev = sel.value;
+  sel.addEventListener('change', async () => {
+    if (sel.value !== ADD_UNIT) { sel.dataset.prev = sel.value; return; }
+    sel.value = sel.dataset.prev;
+    const u = await quickAddUnit();
+    if (!u) return;
+    // refresh every line's unit list on the screen, keeping what each line had
+    $$('select[name=lunit]').forEach((s2) => { const v = s2 === sel ? u.name_ar : s2.value; s2.innerHTML = lineUnitOptions(v); s2.value = v; s2.dataset.prev = v; });
+  });
 }
 // Purchase price history per item: last / min / max / average
 const pstat = (itemId) => state.refs.priceStats[itemId];
@@ -565,7 +608,7 @@ function readFields(form, fields) {
 //  Reference data (cached lookups)
 // =====================================================================
 async function loadRefs() {
-  const [warehouses, categories, items, suppliers, buildings, priceRows, bunits, warranties, supplierItems] = await Promise.all([
+  const [warehouses, categories, items, suppliers, buildings, priceRows, bunits, warranties, supplierItems, munits] = await Promise.all([
     q(sb.from('warehouses').select('*').order('code')),
     q(sb.from('categories').select('*').order('name_ar')),
     q(sb.from('items').select('*').order('sku')).then(sortSku),
@@ -575,9 +618,10 @@ async function loadRefs() {
     q(sb.from('building_units').select('*').order('id')),
     q(sb.from('unit_warranties').select('*').order('end_date')),
     q(sb.from('supplier_items').select('supplier_id, item_id, last_price, last_date')),
+    q(sb.from('measure_units').select('id, name_ar').order('id')).catch(() => []),
   ]);
   const priceStats = Object.fromEntries(priceRows.map((r) => [r.item_id, r]));
-  Object.assign(state.refs, { warehouses, categories, items, suppliers, buildings, priceStats, bunits, warranties, supplierItems });
+  Object.assign(state.refs, { warehouses, categories, items, suppliers, buildings, priceStats, bunits, warranties, supplierItems, munits });
 }
 // items a supplier is known to sell
 const supplierItemIds = (sid) => new Set(state.refs.supplierItems.filter((x) => x.supplier_id === Number(sid)).map((x) => x.item_id));
@@ -1813,7 +1857,7 @@ function importItems() {
       headers: [t('sku'), t('name_ar'), t('name_en'), t('category'), t('unit'), t('reorder_level'), t('unit_cost')],
       rows: [['C-001', 'إسمنت بورتلاندي', 'Portland cement', 'مواد بناء', 'كيس', 50, 1.25],
         ['R-012', 'حديد تسليح 12 مم', 'Rebar 12mm', 'حديد', 'ربطة', 2, 285]],
-      lists: { 4: UNITS.map(([ar]) => ar) },
+      lists: { 4: allUnits().map(([ar]) => ar) },
     },
     analyze: async (rows) => {
       const h = findHeader(rows, ITEM_FIELDS, ['sku']);
@@ -2646,7 +2690,7 @@ function initLinesEditor(form, withPrice, initial = [], { keepIds = false } = {}
       <td class="ln"></td>
       <td><select name="litem">${options(activeI(), { label: itemLabel, selected: l.item_id, empty: '—' })}</select></td>
       <td><input name="lqty" type="number" step="any" min="0" placeholder="${esc(t('quantity'))}" value="${esc(l.quantity ?? '')}"></td>
-      <td class="lunit"><select name="lunit">${unitOptions(l.unit || state.refs.items.find((i) => i.id === l.item_id)?.unit)}</select></td>
+      <td class="lunit"><select name="lunit">${lineUnitOptions(l.unit || state.refs.items.find((i) => i.id === l.item_id)?.unit)}</select></td>
       ${withPrice ? `<td><input name="lprice" type="number" step="0.001" min="0" placeholder="${esc(t('unit_price'))}" value="${esc(l.unit_price ?? '')}"></td><td class="lhist"></td><td class="num ltotal"></td>` : ''}
       <td><button type="button" class="btn sm danger" data-rm>✕</button></td>`;
     body.appendChild(tr);
@@ -2661,10 +2705,11 @@ function initLinesEditor(form, withPrice, initial = [], { keepIds = false } = {}
     }
     $('[data-rm]', tr).onclick = () => { tr.remove(); recalc(); };
     searchableSelect($('[name=litem]', tr));
+    bindLineUnit($('[name=lunit]', tr));
     // when the item changes, the unit list jumps to that item's unit (still changeable)
     const showUnit = () => {
       const it = state.refs.items.find((i) => String(i.id) === $('[name=litem]', tr).value);
-      if (it) $('[name=lunit]', tr).innerHTML = unitOptions(it.unit);
+      if (it) { $('[name=lunit]', tr).innerHTML = lineUnitOptions(it.unit); $('[name=lunit]', tr).dataset.prev = $('[name=lunit]', tr).value; }
     };
     if (withPrice) $('.lhist', tr).onclick = (e) => { if (e.target.dataset.use) { $('[name=lprice]', tr).value = e.target.dataset.use; recalc(); } };
     $('[name=litem]', tr).onchange = (e) => {
