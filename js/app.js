@@ -99,6 +99,10 @@ function errMsg(e) {
     'PR_NOT_APPROVED', 'INVALID_STATUS', 'PO_NOT_RECEIVABLE', 'NEED_SUPPLIER', 'NEED_PRICES', 'NEED_LINES', 'RFQ_EMPTY', 'NEED_COMMENT', 'NEED_CHEQUE', 'UNIT_MISMATCH', 'PR_HAS_PO', 'LINE_RECEIVED', 'QTY_BELOW_RECEIVED', 'PO_RECEIVED_WH', 'OVER_RETURN', 'NO_LINES', 'INSUFFICIENT_BALANCE', 'BALANCE_NEED_PO', 'AMOUNT_POSITIVE', 'OLD_XLS', 'NOT_XLSX', 'NO_HEADER', 'EMAIL_DOMAIN_NOT_ALLOWED']) {
     if (m.includes(code)) return t(`err_${code}`);
   }
+  const dupName = m.match(/DUP_ITEM_NAME:(\S*)/);
+  if (dupName) return `${t('dup_name_err')}: ${dupName[1]}`;
+  if (m.includes('DUP_ITEM_SKU')) return t('err_DUP_ITEM_SKU');
+  if (m.includes('ITEM_NAME_REQUIRED')) return t('err_required');
   if (e?.code === '23505') return t('err_duplicate');
   if (e?.code === '23503') return t('err_fk');
   if (e?.code === '42501' || m.includes('row-level security')) return t('err_NOT_ALLOWED');
@@ -328,6 +332,7 @@ function searchableSelect(sel) {
   let shown = [];
   let active = 0;
   let allItems = false;                 // false → only the chosen supplier's items (when it has some)
+  const quickAdd = sel.name === 'litem' && canQuickAddItem();   // "➕ add new item" at the end of the list
   const supSel = sel.form?.elements?.supplier_id;
   const preferred = () => (supSel && supSel.value && sel.name === 'litem' ? supplierItemIds(supSel.value) : null);
   const place = () => {
@@ -350,7 +355,8 @@ function searchableSelect(sel) {
     list.innerHTML = toggle + (shown.length
       ? shown.slice(0, 80).map((o, i) => `<div class="ss-opt ${i === active ? 'on' : ''} ${o.value === sel.value ? 'sel' : ''}" data-v="${esc(o.value)}">${esc(o.textContent)}</div>`).join('')
         + (shown.length > 80 ? `<div class="ss-more">+${shown.length - 80}</div>` : '')
-      : `<div class="ss-empty">${esc(t('no_results'))}${usePref ? ` — <u data-toggle="1">${esc(t('show_all_items'))}</u>` : ''}</div>`);
+      : `<div class="ss-empty">${esc(t('no_results'))}${usePref ? ` — <u data-toggle="1">${esc(t('show_all_items'))}</u>` : ''}</div>`)
+      + (quickAdd ? `<div class="ss-add" data-add="1">➕ ${esc(t('qa_add_item'))}${words.length ? `: <b>${esc(inp.value.trim())}</b>` : ''}</div>` : '');
     place();
     list.hidden = false;
     list.querySelector('.on')?.scrollIntoView({ block: 'nearest' });
@@ -380,6 +386,17 @@ function searchableSelect(sel) {
   list.addEventListener('mousedown', (e) => {
     e.preventDefault();
     if (e.target.closest('[data-toggle]')) { allItems = !allItems; draw(); return; }
+    if (e.target.closest('[data-add]')) {
+      const typed = inp.value === label() ? '' : inp.value.trim();
+      list.hidden = true;
+      quickAddItem(typed).then((it) => {
+        if (!it) { inp.value = label(); return; }
+        // the new item becomes available in every item list on the screen, and is picked here
+        $$('select[name=litem]').forEach((s2) => { if (!s2.querySelector(`option[value="${it.id}"]`)) s2.add(new Option(itemLabel(it), it.id)); });
+        choose(String(it.id));
+      });
+      return;
+    }
     const o = e.target.closest('.ss-opt');
     if (o) choose(o.dataset.v);
   });
@@ -388,6 +405,41 @@ function searchableSelect(sel) {
   // remove the floating list when the dialog/page holding the field goes away
   const gone = new MutationObserver(() => { if (!document.body.contains(wrap)) { list.remove(); gone.disconnect(); } });
   gone.observe(document.body, { childList: true, subtree: true });
+}
+// ---- Add a new item from inside the lines (إضافة صنف جديد) ----
+const canQuickAddItem = () => ['pr', 'items', 'rfq', 'price', 'po'].some((k) => can(k));
+const nextSku = () => String(state.refs.items.reduce((m, i) => (/^\d+$/.test(i.sku) ? Math.max(m, Number(i.sku)) : m), 0) + 1);
+async function quickAddItem(name = '') {
+  return openModal({
+    title: t('qa_add_item'), stack: true, submitLabel: t('save'),
+    body: `<div class="form-grid">
+      <label class="field req full"><span>${esc(t('name_ar'))}</span><input name="qa_name" required value="${esc(name)}"></label>
+      <label class="field req"><span>${esc(t('unit'))}</span><select name="qa_unit">${unitOptions('حبة')}</select></label>
+      <label class="field"><span>${esc(t('sku'))}</span><input name="qa_sku" placeholder="${esc(nextSku())}" dir="ltr"></label>
+      <div class="hint full">${esc(t('qa_sku_hint'))}</div>
+      <div class="qa-warn full" hidden></div></div>`,
+    onOpen: (form) => {
+      const warn = $('.qa-warn', form);
+      const check = () => {
+        const d = dupNameItem(form.elements.qa_name.value);
+        const sku = form.elements.qa_sku.value.trim().toLowerCase();
+        const ds = sku && state.refs.items.find((i) => String(i.sku).toLowerCase() === sku);
+        const msg = d ? `⚠ ${t('dup_name_err')}: ${d.sku} — ${d.name_ar}` : ds ? `⚠ ${t('err_DUP_ITEM_SKU')}: ${ds.sku} — ${ds.name_ar}` : '';
+        warn.textContent = msg; warn.hidden = !msg;
+        return !msg;
+      };
+      form.elements.qa_name.oninput = check; form.elements.qa_sku.oninput = check;
+      form.qa_check = check;
+      check();
+    },
+    onSubmit: async (form) => {
+      if (!form.qa_check()) { toast($('.qa-warn', form).textContent, true); return false; }
+      const it = await q(sb.rpc('quick_add_item', { p_name: form.elements.qa_name.value.trim(), p_unit: form.elements.qa_unit.value, p_sku: form.elements.qa_sku.value.trim() || null }));
+      if (!state.refs.items.some((i) => i.id === it.id)) { state.refs.items.push(it); sortSku(state.refs.items); }
+      toast(`${t('qa_added')}: ${it.sku} — ${it.name_ar}`);
+      return it;
+    },
+  });
 }
 // Units of measure (الوحدات) — stored in Arabic
 const UNITS = [['حبة', 'Piece'], ['كيس', 'Bag'], ['متر', 'Meter'], ['كرتون', 'Carton'], ['علبة', 'Box'],
@@ -436,11 +488,12 @@ const FLAG = '<div class="flag-stripe" aria-hidden="true"><i></i></div>';
 // =====================================================================
 //  Modal
 // =====================================================================
-function openModal({ title, body, wide = false, submitLabel = t('save'), onSubmit, onOpen, footer = true }) {
+function openModal({ title, body, wide = false, submitLabel = t('save'), onSubmit, onOpen, footer = true, stack = false }) {
   return new Promise((resolve) => {
-    const root = $('#modal-root');
+    // stack: opens above a dialog that is already open, without closing it
+    const root = stack ? document.body.appendChild(document.createElement('div')) : $('#modal-root');
     root.innerHTML = `
-      <div class="modal-back">
+      <div class="modal-back${stack ? ' stack' : ''}">
         <form class="modal ${wide ? 'wide' : ''}" novalidate>
           <div class="modal-head">${esc(title)}</div>
           <div class="modal-body">${body}</div>
@@ -451,9 +504,12 @@ function openModal({ title, body, wide = false, submitLabel = t('save'), onSubmi
         </form>
       </div>`;
     const form = $('form', root);
-    const onKey = (e) => { if (e.key === 'Escape') close(null); };
-    const close = (val) => { document.removeEventListener('keydown', onKey); root.innerHTML = ''; resolve(val); };
-    document.addEventListener('keydown', onKey);
+    const onKey = (e) => { if (e.key === 'Escape') { if (stack) e.stopPropagation(); close(null); } };
+    const close = (val) => {
+      if (stack) { window.removeEventListener('keydown', onKey, true); root.remove(); } else { document.removeEventListener('keydown', onKey); root.innerHTML = ''; }
+      resolve(val);
+    };
+    if (stack) window.addEventListener('keydown', onKey, true); else document.addEventListener('keydown', onKey);
     $$('[data-close]', root).forEach((b) => b.addEventListener('click', () => close(null)));
     $('.modal-back', root).addEventListener('mousedown', (e) => { if (e.target.classList.contains('modal-back')) close(null); });
     form.addEventListener('submit', async (e) => {
