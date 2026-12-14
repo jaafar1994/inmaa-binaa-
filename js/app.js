@@ -3931,6 +3931,7 @@ async function pageAudit(el) {
         <input type="date" id="f-from" title="${esc(t('date_from'))}"><input type="date" id="f-to" title="${esc(t('date_to'))}">
         <input type="search" id="f-q" placeholder="${esc(t('search'))}">
         <button class="btn" id="csv">${'⤓ ' + esc(t('export_excel'))}</button>
+        <button class="btn danger" id="au-clear">🗑 ${esc(t('au_clear'))}</button>
       </div>
       <div id="list"></div>
     </div>`;
@@ -3957,11 +3958,26 @@ async function pageAudit(el) {
         <td>${esc(auditTable(r.table_name))}</td>
         <td>${esc(r.label ?? '')}</td>
         <td><small class="muted">${esc((r.changed ?? []).map(auditField).join('، '))}</small></td>
-        <td><button class="btn sm" data-au="${r.id}">${esc(t('au_details'))}</button></td></tr>`).join('')}
+        <td style="white-space:nowrap"><button class="btn sm" data-au="${r.id}">${esc(t('au_details'))}</button>
+          <button class="btn sm danger" data-au-del="${r.id}" title="${esc(t('delete'))}">🗑</button></td></tr>`).join('')}
       </tbody></table></div>${rows.length === 500 ? `<p class="hint">${esc(t('au_limit'))}</p>` : ''}` : `<div class="empty">${esc(t('no_data'))}</div>`;
     $$('[data-au]', el).forEach((b) => { b.onclick = () => auditDetails(rows.find((r) => String(r.id) === b.dataset.au)); });
+    $$('[data-au-del]', el).forEach((b) => { b.onclick = async () => {
+      if (!await confirmBox(t('confirm_delete'))) return;
+      try { await q(sb.from('audit_log').delete().eq('id', b.dataset.auDel)); toast(t('deleted')); await load(); } catch (e) { toast(errMsg(e), true); }
+    }; });
   };
   const reload = () => load().catch((e) => toast(errMsg(e), true));
+  // delete every entry currently shown (respects the filters)
+  $('#au-clear', el).onclick = async () => {
+    if (!rows.length) { toast(t('no_data'), true); return; }
+    if (!await confirmBox(t('au_clear_confirm').replace('{n}', rows.length))) return;
+    try {
+      const ids = rows.map((r) => r.id);
+      for (let i = 0; i < ids.length; i += 200) await q(sb.from('audit_log').delete().in('id', ids.slice(i, i + 200)));
+      toast(t('deleted')); await load();
+    } catch (e) { toast(errMsg(e), true); }
+  };
   $$('.toolbar select, .toolbar input[type=date]', el).forEach((i) => { i.onchange = reload; });
   let tm;
   $('#f-q', el).oninput = () => { clearTimeout(tm); tm = setTimeout(reload, 350); };
