@@ -54,7 +54,7 @@ export const dict = {
     rep_valuation: 'تقييم المخزون', rep_low: 'الأصناف تحت حد الطلب', rep_movements: 'سجل الحركات',
     rep_purchases: 'المشتريات حسب المورد', rep_returns: 'المرتجعات',
     ret_new: 'فاتورة مرتجع', ret_doc: 'فاتورة مرتجع', ret_docs: 'فواتير المرتجع', ret_qty: 'الكمية المرتجعة', ret_prev: 'سبق إرجاعه',
-    ret_date: 'تاريخ المرتجع', ret_save: 'حفظ المرتجع', ret_count: 'عدد فواتير المرتجع',
+    ret_date: 'تاريخ المرتجع', ret_save: 'حفظ المرتجع', ret_count: 'عدد فواتير المرتجع', ret_by: 'أعدّها',
     err_OVER_RETURN: 'الكمية المرتجعة أكبر من المستلم', err_NO_LINES: 'أدخل كمية مرتجعة لصنف واحد على الأقل', date_from: 'من تاريخ', date_to: 'إلى تاريخ', run: 'عرض',
     po_count: 'عدد الأوامر', po_total: 'إجمالي القيمة',
     // errors
@@ -250,7 +250,7 @@ export const dict = {
     rep_valuation: 'Stock valuation', rep_low: 'Below reorder level', rep_movements: 'Movement log',
     rep_purchases: 'Purchases by supplier', rep_returns: 'Returns',
     ret_new: 'Return invoice', ret_doc: 'Return invoice', ret_docs: 'Return invoices', ret_qty: 'Returned qty', ret_prev: 'Already returned',
-    ret_date: 'Return date', ret_save: 'Save return', ret_count: 'Return invoices',
+    ret_date: 'Return date', ret_save: 'Save return', ret_count: 'Return invoices', ret_by: 'Prepared by',
     err_OVER_RETURN: 'Returned quantity exceeds what was received', err_NO_LINES: 'Enter a return quantity for at least one item', date_from: 'From', date_to: 'To', run: 'Run',
     po_count: 'Orders', po_total: 'Total value',
     err_INSUFFICIENT_STOCK: 'Not enough stock available in this warehouse',

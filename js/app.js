@@ -83,7 +83,7 @@ const can = (p) => {
   const o = pr.perms?.[p];
   return typeof o === 'boolean' ? o : permDefault(pr.role, p);
 };
-const canView = (page) => page === 'dashboard' || page === 'settings' || (page === 'audit' ? state.profile?.role === 'admin' : page === 'users' ? can('users') : can(`view_${page === 'rfq' ? 'requests' : page}`));
+const canView = (page) => page === 'dashboard' || page === 'settings' || (page === 'audit' ? state.profile?.role === 'admin' : page === 'users' ? can('users') : can(`view_${page === 'rfq' ? 'requests' : page === 'returns' ? 'orders' : page}`));
 
 function toast(msg, isError = false) {
   const el = document.createElement('div');
@@ -804,7 +804,7 @@ function renderLayout() {
 const ROUTES = {
   dashboard: pageDashboard, buildings: pageBuildings, stock: pageStock, movements: pageMovements, items: pageItems,
   categories: pageCategories, warehouses: pageWarehouses, suppliers: pageSuppliers,
-  requests: pageRequests, orders: pageOrders, reports: pageReports, users: pageUsers, rfq: pageRfq, audit: pageAudit,
+  requests: pageRequests, orders: pageOrders, returns: pageReturnDetail, reports: pageReports, users: pageUsers, rfq: pageRfq, audit: pageAudit,
   settings: pageSettings,
 };
 
@@ -3501,23 +3501,16 @@ async function pageOrderDetail(el, id) {
     <div class="card card-pad" style="margin-top:16px"><h3>${esc(t('approvals'))}</h3>${po.request_id ? await approvalSignatures(po.request_id)
       : sigGrid([{ label: t('sig_created'), name: po.creator?.full_name, sig: po.creator?.signature, at: po.created_at },
         { label: t('sig_gm'), name: po.approver?.full_name, sig: po.approver?.signature, noPrint: true }])}</div>
-    ${returns.length ? `<div class="card card-pad" style="margin-top:16px"><h3>↩ ${esc(t('ret_docs'))}</h3>
-      ${returns.map((r) => `<div class="ret-doc" style="margin-top:12px">
-        <div class="meta">
-          <div><small>${esc(t('ret_doc'))}</small><strong>${esc(r.number)}</strong></div>
-          <div><small>${esc(t('date'))}</small>${esc(dt(r.return_date))}</div>
-          <div><small>${esc(t('invoice_no'))}</small><strong>${esc(r.invoice_no ?? '—')}</strong></div>
-          <div><small>${esc(t('user'))}</small>${esc(r.creator?.full_name ?? '')}</div>
-          ${r.notes ? `<div><small>${esc(t('notes'))}</small>${esc(r.notes)}</div>` : ''}
-        </div>
-        <div class="table-wrap"><table><thead><tr><th class="ln-col">${esc(t('line_no'))}</th><th>${esc(t('item'))}</th><th class="num">${esc(t('ret_qty'))}</th><th>${esc(t('unit'))}</th>
-          <th class="num">${esc(t('unit_price'))}</th><th class="num">${esc(t('total'))}</th></tr></thead><tbody>
-          ${r.purchase_return_lines.sort((a, b) => a.id - b.id).map((x, i) => `<tr><td class="ln">${i + 1}</td><td>${esc(x.items?.sku)} — ${esc(nm(x.items))}</td>
-            <td class="num">${num(x.quantity, 3)}</td><td>${esc(x.unit || x.items?.unit || '')}</td><td class="num">${num(x.unit_price)}</td><td class="num">${num(x.quantity * x.unit_price)}</td></tr>`).join('')}
-        </tbody><tfoot><tr><td colspan="5">${esc(t('total'))}</td><td class="num">${esc(money(poTotal(r.purchase_return_lines)))}</td></tr></tfoot></table></div>
-      </div>`).join('')}</div>` : ''}`;
+    ${returns.length ? `<div class="card card-pad no-print" style="margin-top:16px"><h3>↩ ${esc(t('ret_docs'))}</h3>
+      <div class="table-wrap"><table><thead><tr><th>${esc(t('ret_doc'))}</th><th>${esc(t('date'))}</th><th>${esc(t('invoice_no'))}</th>
+        <th class="num">${esc(t('lines'))}</th><th class="num">${esc(t('total'))}</th><th></th></tr></thead><tbody>
+        ${returns.map((r) => `<tr style="cursor:pointer" data-ret-open="${r.id}"><td><strong>${esc(r.number)}</strong></td><td>${esc(dt(r.return_date))}</td>
+          <td>${esc(r.invoice_no ?? '—')}</td><td class="num">${num(r.purchase_return_lines.length, 0)}</td>
+          <td class="num">${esc(money(poTotal(r.purchase_return_lines)))}</td><td><a class="btn sm" href="#/returns/${r.id}">${esc(t('view'))}</a></td></tr>`).join('')}
+      </tbody></table></div></div>` : ''}`;
 
   bindInvoiceLinks($('.meta', el));
+  $$('[data-ret-open]', el).forEach((tr) => { tr.onclick = () => { location.hash = `#/returns/${tr.dataset.retOpen}`; }; });
   const refresh = () => pageOrderDetail(el, id);
   $$('[data-recv]', el).forEach((b) => { b.onclick = async () => {
     const l = po.purchase_order_lines.find((x) => String(x.id) === b.dataset.recv);
@@ -3592,11 +3585,10 @@ async function pageOrderDetail(el, id) {
               lines.push({ line_id: Number(inp.dataset.ret), qty: v });
             }
             if (!lines.length) { toast(t('err_NO_LINES'), true); return false; }
-            await q(sb.rpc('create_purchase_return', { p_order: po.id, p_date: f.rdate.value, p_notes: f.rnotes.value.trim() || null, p_lines: lines }));
-            return true;
+            return q(sb.rpc('create_purchase_return', { p_order: po.id, p_date: f.rdate.value, p_notes: f.rnotes.value.trim() || null, p_lines: lines }));
           },
         });
-        if (ok) { toast(t('saved')); refresh(); }
+        if (ok) { toast(t('saved')); location.hash = `#/returns/${ok}`; }
         return;
       }
       if (act === 'admin-del') {
@@ -3632,6 +3624,71 @@ async function pageOrderDetail(el, id) {
         await sendPoPdf(fresh, 'storekeeper');
       }
     } catch (e) { toast(errMsg(e), true); }
+  }; });
+}
+
+// =====================================================================
+//  Return invoice (فاتورة مرتجع): its own page, print and PDF
+// =====================================================================
+async function pageReturnDetail(el, id) {
+  if (!id) { location.hash = '#/orders'; return; }
+  const r = await q(sb.from('purchase_returns')
+    .select('*, suppliers(name, phone), warehouses(code,name_ar,name_en), purchase_orders(number, order_date), creator:profiles!purchase_returns_created_by_fkey(full_name, signature), purchase_return_lines(*, items(sku,name_ar,name_en,unit))')
+    .eq('id', id).single());
+  const ls = r.purchase_return_lines.sort((a, b) => a.id - b.id);
+  el.innerHTML = `
+    <div class="page-head"><a class="btn no-print" href="#/orders/${r.order_id}">${state.lang === 'ar' ? '→' : '←'} ${esc(t('back'))}</a>
+      <h1>${esc(t('ret_doc'))} — ${esc(r.number)}</h1>
+      <div class="btn-row">
+        <button class="btn" data-act="pdf">⤓ ${esc(t('export_pdf'))}</button>
+        <button class="btn" data-act="excel">⤓ ${esc(t('export_excel'))}</button>
+        <button class="btn" onclick="window.print()">${esc(t('print'))}</button>
+      </div></div>
+    <div class="card card-pad" style="margin-bottom:16px"><div class="meta">
+      <div><small>${esc(t('supplier'))}</small><strong>${esc(r.suppliers?.name ?? '')}</strong>${r.suppliers?.phone ? `<br>${esc(r.suppliers.phone)}` : ''}</div>
+      <div><small>${esc(t('invoice_no'))}</small><strong>${esc(r.invoice_no ?? '—')}</strong></div>
+      <div><small>${esc(t('po_doc'))}</small><a href="#/orders/${r.order_id}">${esc(r.purchase_orders?.number ?? '')}</a></div>
+      <div><small>${esc(t('ret_date'))}</small>${esc(dt(r.return_date))}</div>
+      <div><small>${esc(t('warehouse'))}</small>${esc(nm(r.warehouses))}</div>
+      <div><small>${esc(t('user'))}</small>${esc(r.creator?.full_name ?? '')}</div>
+      ${r.notes ? `<div><small>${esc(t('notes'))}</small>${esc(r.notes)}</div>` : ''}
+    </div></div>
+    <div class="card"><div class="table-wrap"><table><thead><tr>
+      <th class="ln-col">${esc(t('line_no'))}</th><th>${esc(t('item'))}</th><th class="num">${esc(t('ret_qty'))}</th><th>${esc(t('unit'))}</th>
+      <th class="num">${esc(t('unit_price'))}</th><th class="num">${esc(t('total'))}</th></tr></thead><tbody>
+      ${ls.map((x, i) => `<tr><td class="ln">${i + 1}</td><td>${esc(x.items?.sku)} — ${esc(nm(x.items))}</td><td class="num">${num(x.quantity, 3)}</td>
+        <td>${esc(x.unit || x.items?.unit || '')}</td><td class="num">${num(x.unit_price)}</td><td class="num">${num(x.quantity * x.unit_price)}</td></tr>`).join('')}
+    </tbody><tfoot><tr><td colspan="5">${esc(t('total'))}</td><td class="num">${esc(money(poTotal(ls)))}</td></tr></tfoot></table></div></div>
+    <div class="card card-pad" style="margin-top:16px">${sigGrid([{ label: t('ret_by'), name: r.creator?.full_name, sig: r.creator?.signature, at: r.created_at }])}</div>`;
+
+  $$('[data-act]', el).forEach((b) => { b.onclick = async () => {
+    try {
+      if (b.dataset.act === 'excel') {
+        downloadExcel(r.number, [t('line_no'), t('sku'), t('item'), t('ret_qty'), t('unit'), t('unit_price'), t('total')],
+          ls.map((x, i) => [i + 1, x.items?.sku, nm(x.items), Number(x.quantity), x.unit || x.items?.unit, Number(x.unit_price), Number(x.quantity) * Number(x.unit_price)]),
+          `${t('ret_doc')} ${r.number} — ${r.suppliers?.name ?? ''} — ${t('invoice_no')}: ${r.invoice_no ?? ''}`);
+        return;
+      }
+      b.disabled = true;
+      const file = await renderDocPdf({
+        number: r.number, title: t('ret_doc'), fileName: `${r.number}.pdf`,
+        meta: [
+          [t('supplier'), `${r.suppliers?.name ?? ''}${r.suppliers?.phone ? `  ${r.suppliers.phone}` : ''}`],
+          [t('invoice_no'), r.invoice_no ?? '—'],
+          [t('po_doc'), r.purchase_orders?.number ?? ''],
+          [t('ret_date'), dt(r.return_date)],
+          [t('warehouse'), nm(r.warehouses)],
+        ],
+        cols: [['#', 0.06, 'start'], [t('item'), 0.42, 'start'], [t('ret_qty'), 0.12, 'end'], [t('unit'), 0.1, 'start'], [t('unit_price'), 0.14, 'end'], [t('total'), 0.16, 'end']],
+        rows: ls.map((x, i) => [i + 1, `${x.items?.sku ?? ''} — ${nm(x.items)}`, num(x.quantity, 3), x.unit || x.items?.unit || '', num(x.unit_price), num(Number(x.quantity) * Number(x.unit_price))]),
+        total: { label: t('total'), value: money(poTotal(ls)) },
+        notes: [r.notes ? `${t('notes')}: ${r.notes}` : ''],
+        sigs: [{ label: t('ret_by'), name: r.creator?.full_name, sig: r.creator?.signature, at: r.created_at }],
+      });
+      const a = document.createElement('a'); a.href = URL.createObjectURL(file); a.download = file.name;
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    } catch (e) { toast(errMsg(e), true); } finally { b.disabled = false; }
   }; });
 }
 
@@ -3728,7 +3785,7 @@ async function pageReports(el, tab = 'valuation') {
           lines.map(({ r, x }) => [r.number, { v: xlDate(r.return_date), d: dt(r.return_date) }, r.purchase_orders?.number ?? '', r.invoice_no ?? '', r.suppliers?.name ?? '',
             x.items?.sku, nm(x.items), N(x.quantity, 3), x.unit || x.items?.unit || '', N(x.unit_price), N(Number(x.quantity) * Number(x.unit_price))]),
           [7, 9, 10], [t('total'), '', '', '', '', '', '', '', '', '', money(total)]);
-      $$('#rep tbody tr', el).forEach((tr, i) => { if (!lines[i]) return; tr.style.cursor = 'pointer'; tr.onclick = () => { location.hash = `#/orders/${lines[i].r.order_id}`; }; });
+      $$('#rep tbody tr', el).forEach((tr, i) => { if (!lines[i]) return; tr.style.cursor = 'pointer'; tr.onclick = () => { location.hash = `#/returns/${lines[i].r.id}`; }; });
       return;
     }
     if (tab === 'movements') {
