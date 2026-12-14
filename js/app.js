@@ -3659,7 +3659,7 @@ async function pageReturnDetail(el, id) {
       ${ls.map((x, i) => `<tr><td class="ln">${i + 1}</td><td>${esc(x.items?.sku)} — ${esc(nm(x.items))}</td><td class="num">${num(x.quantity, 3)}</td>
         <td>${esc(x.unit || x.items?.unit || '')}</td><td class="num">${num(x.unit_price)}</td><td class="num">${num(x.quantity * x.unit_price)}</td></tr>`).join('')}
     </tbody><tfoot><tr><td colspan="5">${esc(t('total'))}</td><td class="num">${esc(money(poTotal(ls)))}</td></tr></tfoot></table></div></div>
-    <div class="card card-pad" style="margin-top:16px">${sigGrid([{ label: t('ret_by'), name: r.creator?.full_name, sig: r.creator?.signature, at: r.created_at }])}</div>`;
+    <div class="card card-pad" style="margin-top:16px">${sigGrid([{ label: t('ret_by'), name: r.creator?.full_name, sig: r.creator?.signature, at: r.created_at }]).replace('--sig-cols:1', '--sig-cols:4')}</div>`;
 
   $$('[data-act]', el).forEach((b) => { b.onclick = async () => {
     try {
