@@ -904,3 +904,11 @@ html[data-theme="dark"] .dash-ok span { color: #7ee2a2; }
   .dash .hero-logo img { width: 160px; }
   .dash .hero-art { width: 80px; }
 }
+
+/* شعار الشركة (بدون الاسم) خلفية باهتة في منتصف الموقع وفي منتصف كل صفحة طباعة */
+.bg-mark { position: fixed; inset-block: 0; inset-inline-start: 260px; inset-inline-end: 0; z-index: 30; pointer-events: none;
+  background: url('../assets/logo-mark.svg') center / min(36vw, 46vh) no-repeat; opacity: .05; }
+@media screen and (max-width: 900px) { .bg-mark { inset-inline-start: 0; background-size: min(60vw, 40vh); } }
+@media print {
+  .bg-mark { display: block !important; position: fixed; inset: 0; z-index: 1000; background-size: 55% auto; opacity: .07; }
+}

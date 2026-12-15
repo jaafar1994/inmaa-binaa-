@@ -9,6 +9,6 @@ export const COMPANY_NAME = { ar: 'الإنماء والبناء', en: 'Al-Inmaa
 // اسم النظام
 export const SYSTEM_NAME = { ar: 'نظام المشتريات والمخازن', en: 'Procurement & Inventory' };
 // ملفات الشعار (في مجلد assets)
-export const LOGO = { light: 'assets/logo-light.svg', dark: 'assets/logo.svg' };
+export const LOGO = { light: 'assets/logo-light.svg', dark: 'assets/logo.svg', mark: 'assets/logo-mark.svg' };
 // الدينار الكويتي (3 خانات عشرية = فلس)
 export const CURRENCY = { ar: 'د.ك', en: 'KWD' };

@@ -936,6 +936,7 @@ function renderLayout() {
       <div class="main">
         ${FLAG}
         <div class="print-head"><img src="${LOGO.dark}" alt=""><span>${esc(SYSTEM_NAME[state.lang])}</span></div>
+        <div class="bg-mark" aria-hidden="true"></div>
         <header class="topbar">
           <button class="btn menu-btn" id="menu-btn">☰</button>
           <div class="spacer"></div>
@@ -3688,7 +3689,7 @@ async function renderDocPdf(spec) {
   const NAVY = '#0b3a75'; const INK = '#1d2433'; const MUTED = '#6b7280'; const LINE = '#d9cdb4'; const SAND = '#f4ede0';
   const M = 70; const CW = PDF_W - M * 2;
   const sigs = spec.sigs ?? [];
-  const [logo, ...sigImgs] = await Promise.all([loadImg(LOGO.dark), ...sigs.map((x) => loadImg(x.sig))]);
+  const [logo, mark, ...sigImgs] = await Promise.all([loadImg(LOGO.dark), loadImg(LOGO.mark), ...sigs.map((x) => loadImg(x.sig))]);
 
   const pages = [];
   let c; let ctx; let y;
@@ -3714,6 +3715,10 @@ async function renderDocPdf(spec) {
   };
   const footer = () => pages.forEach((pc, i) => {
     c = pc; ctx = pc.getContext('2d');
+    if (mark) {                                             // company mark (no name) as a faint watermark in the middle of the page
+      const w = PDF_W * 0.5; const h = w * (mark.height / mark.width || 1.53);
+      ctx.save(); ctx.globalAlpha = 0.07; ctx.drawImage(mark, (PDF_W - w) / 2, (PDF_H - h) / 2, w, h); ctx.restore();
+    }
     hline(PDF_H - 70, LINE, 1);
     text(spec.number ? `${spec.number} — ${today()}` : today(), M, PDF_H - 40, { size: 17, color: MUTED, dir: 'ltr' });
     text(`${i + 1} / ${pages.length}`, PDF_W - M, PDF_H - 40, { size: 17, color: MUTED, align: 'end', dir: 'ltr' });
