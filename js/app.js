@@ -4070,7 +4070,7 @@ async function pageOrderDetail(el, id) {
         ${receivable ? `<td class="no-print">${rem > 0 ? `<button class="btn sm" data-recv="${l.id}">${esc(t('receive'))}</button>` : '✓'}</td>` : ''}</tr>`; }).join('')}
     </tbody><tfoot><tr><td colspan="5">${esc(t('total'))}</td><td class="num">${esc(money(poTotal(po.purchase_order_lines)))}</td><td colspan="3" class="no-print"></td></tr></tfoot>
     </table></div></div>
-    <div class="card card-pad" style="margin-top:16px">${po.request_id ? await approvalSignatures(po.request_id)
+    <div style="margin-top:16px">${po.request_id ? await approvalSignatures(po.request_id)
       : sigGrid([{ label: t('sig_created'), name: po.creator?.full_name, sig: po.creator?.signature, at: po.created_at },
         { label: t('sig_gm'), name: po.approver?.full_name, sig: po.approver?.signature, noPrint: true }])}</div>
     ${returns.length ? `<div class="card card-pad no-print" style="margin-top:16px"><h3>↩ ${esc(t('ret_docs'))}</h3>
