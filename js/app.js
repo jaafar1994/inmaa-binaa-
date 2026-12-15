@@ -4627,6 +4627,7 @@ function permissionsDialog(u, role) {
   const isAdm = role === 'admin';
   const ov = { ...(u.perms || {}) };
   const eff = (k) => (typeof ov[k] === 'boolean' ? ov[k] : permDefault(role, k));
+  const bset = new Set((u.building_ids || []).map(Number));
   return openModal({
     title: `🔐 ${t('permissions')} — ${u.full_name || u.email}`, wide: true,
     submitLabel: t('save'),
@@ -4637,7 +4638,11 @@ function permissionsDialog(u, role) {
           <span>${esc(permLabel(k))}</span>
           <small class="perm-src">${esc(isAdm ? '' : t(typeof ov[k] === 'boolean' ? 'perm_custom' : 'perm_default'))}</small></label>`).join('')}
       </div>`).join('')}
-      ${isAdm ? '' : `<button type="button" class="btn sm" id="perm-reset" style="margin-top:12px">↺ ${esc(t('perm_reset'))}</button>`}`,
+      ${isAdm ? '' : `<button type="button" class="btn sm" id="perm-reset" style="margin-top:12px">↺ ${esc(t('perm_reset'))}</button>`}
+      ${isAdm ? '' : `<h4 class="perm-h">🏢 ${esc(t('perm_scope'))}</h4><div class="notice">${esc(t('perm_scope_help'))}</div>
+        <div class="perm-grid">${state.refs.buildings.map((b) => `<label class="perm-item ${bset.has(b.id) ? 'custom' : ''}" data-b="${b.id}">
+          <input type="checkbox" name="bld_${b.id}" ${bset.has(b.id) ? 'checked' : ''}>
+          <span>${esc(b.code)} — ${esc(nm(b))}</span></label>`).join('')}</div>`}`,
     onOpen: (form) => {
       const mark = (lab) => {
         const k = lab.dataset.k;
@@ -4645,9 +4650,10 @@ function permissionsDialog(u, role) {
         lab.classList.toggle('custom', custom);
         $('.perm-src', lab).textContent = t(custom ? 'perm_custom' : 'perm_default');
       };
-      $$('.perm-item', form).forEach((lab) => { $('input', lab).onchange = () => mark(lab); });
+      $$('.perm-item[data-k]', form).forEach((lab) => { $('input', lab).onchange = () => mark(lab); });
+      $$('.perm-item[data-b]', form).forEach((lab) => { $('input', lab).onchange = (e) => lab.classList.toggle('custom', e.target.checked); });
       $('#perm-reset', form)?.addEventListener('click', () => {
-        $$('.perm-item', form).forEach((lab) => { form.elements[lab.dataset.k].checked = permDefault(role, lab.dataset.k); mark(lab); });
+        $$('.perm-item[data-k]', form).forEach((lab) => { form.elements[lab.dataset.k].checked = permDefault(role, lab.dataset.k); mark(lab); });
       });
     },
     onSubmit: async (form) => {
@@ -4658,7 +4664,8 @@ function permissionsDialog(u, role) {
         const v = form.elements[k].checked;
         if (v !== permDefault(role, k)) perms[k] = v;
       });
-      await q(sb.from('profiles').update({ perms }).eq('id', u.id));
+      const building_ids = state.refs.buildings.filter((b) => form.elements[`bld_${b.id}`]?.checked).map((b) => b.id);
+      await q(sb.from('profiles').update({ perms, building_ids }).eq('id', u.id));
       toast(t('saved'));
       return true;
     },
@@ -4716,7 +4723,7 @@ async function pageUsers(el) {
         <td><input name="whatsapp" type="tel" dir="ltr" placeholder="9xxxxxxx" value="${esc(u.whatsapp ?? '')}" style="min-width:130px"></td>
         <td><select name="role" style="min-width:140px">${ROLES.map((r) => `<option value="${r}" ${u.role === r ? 'selected' : ''}>${esc(t(`role_${r}`))}</option>`).join('')}</select></td>
         <td><input type="checkbox" name="active" ${u.active ? 'checked' : ''} style="width:auto"></td>
-        <td><button type="button" class="btn sm" data-perms="${u.id}">🔐 ${esc(t('permissions'))}${Object.keys(u.perms || {}).length && u.role !== 'admin' ? ` <span class="badge info">${Object.keys(u.perms).length}</span>` : ''}</button></td>
+        <td><button type="button" class="btn sm" data-perms="${u.id}">🔐 ${esc(t('permissions'))}${Object.keys(u.perms || {}).length && u.role !== 'admin' ? ` <span class="badge info">${Object.keys(u.perms).length}</span>` : ''}${(u.building_ids || []).length && u.role !== 'admin' ? ` <span class="badge warn" title="${esc(t('perm_scope'))}">🏢 ${u.building_ids.length}</span>` : ''}</button></td>
         <td><button type="button" class="sig-thumb" data-sig="${u.id}" title="${esc(t('e_signature'))}">${u.signature ? `<img src="${esc(u.signature)}" alt="">` : `<span>✍️ ${esc(t('add_signature'))}</span>`}</button></td>
         <td>${esc(dt(u.created_at))}</td>
         <td><button class="btn sm primary" data-save>${esc(t('save'))}</button></td></tr>`).join('')}
