@@ -887,3 +887,20 @@ html[data-theme="dark"] .dash-ok span { color: #7ee2a2; }
 .ss-add { padding: 8px 10px; margin-top: 4px; border-top: 1px dashed var(--border); color: var(--primary); font-weight: 700; cursor: pointer; border-radius: 8px; }
 .ss-add:hover { background: rgba(var(--primary-rgb), .1); }
 .qa-warn { color: var(--kw-red); font-weight: 700; margin-bottom: 8px; }
+
+/* شعار الشركة في منتصف بطاقة الترحيب */
+.dash .hero { grid-template-columns: 1fr auto 1fr; }
+.dash .hero-art { justify-self: end; width: 170px; box-sizing: border-box; }
+.dash .hero-logo { align-self: center; position: relative; z-index: 1; padding: 0 12px 14px; }
+.dash .hero-logo img { display: block; width: 240px; max-width: 100%; height: auto; filter: drop-shadow(0 6px 14px rgba(0,0,0,.35)); }
+@media screen and (max-width: 1100px) {
+  .dash .hero { grid-template-columns: 1fr 120px; }
+  .dash .hero-logo { grid-column: 1 / -1; grid-row: 1; justify-self: center; padding: 18px 12px 0; }
+  .dash .hero-logo img { width: 180px; }
+  .dash .hero-art { width: 120px; }
+}
+@media screen and (max-width: 760px) {
+  .dash .hero { grid-template-columns: 1fr 80px; }
+  .dash .hero-logo img { width: 160px; }
+  .dash .hero-art { width: 80px; }
+}

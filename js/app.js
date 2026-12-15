@@ -2531,6 +2531,7 @@ async function pageDashboard(el) {
         <h1>${esc(t('welcome'))}${state.lang === 'ar' ? '،' : ','} ${esc(state.profile.full_name || '')}</h1>
         <p>${esc(t('hero_sub'))}</p>
       </div>
+      <div class="hero-logo"><img src="${LOGO.light}" alt="${esc(COMPANY_NAME[state.lang])}"></div>
       <div class="hero-art">${TOWERS_SVG}</div>
       ${SADU}
     </section>
