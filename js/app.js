@@ -87,7 +87,10 @@ const can = (p) => {
 // step (finance / general manager / purchasing) → it still sees the requests waiting for its action.
 const prInboxOnly = () => !can('view_requests') && myInbox().length > 0;
 const canOpen = (page) => canView(page) || (page === 'requests' && prInboxOnly());
-const canView = (page) => page === 'dashboard' || page === 'settings' || (page === 'audit' ? state.profile?.role === 'admin' : page === 'users' ? can('users') : can(`view_${page === 'rfq' ? 'requests' : page === 'returns' ? 'orders' : page}`));
+// Each report tab has its own permission (view_rep_<tab>); the reports page shows only when one of them is allowed
+const REPORT_TABS = ['valuation', 'low', 'consumption', 'units', 'movements', 'purchases', 'returns'];
+const reportTabs = () => REPORT_TABS.filter((k) => can(`view_rep_${k}`));
+const canView = (page) => page === 'dashboard' || page === 'settings' || (page === 'audit' ? state.profile?.role === 'admin' : page === 'users' ? can('users') : page === 'reports' ? can('view_reports') && reportTabs().length > 0 : can(`view_${page === 'rfq' ? 'requests' : page === 'returns' ? 'orders' : page}`));
 
 function toast(msg, isError = false) {
   const el = document.createElement('div');
@@ -1777,7 +1780,7 @@ async function pageBuildingDetail(el, id) {
         <td>${esc(u.notes || '')}</td>
         <td class="actions no-print"><button class="btn sm" data-uitems="${u.id}">🔧 ${esc(t('unit_items'))}${unitBasicItems(u.id).length ? ` (${unitBasicItems(u.id).length})` : ''}</button>
           <button class="btn sm" data-uwar="${u.id}">🛡 ${esc(t('warranties'))}</button>
-          <button class="btn sm primary" data-urep="${u.id}">▤ ${esc(t('unit_report'))}</button>
+          ${canView('reports') && reportTabs().includes('units') ? `<button class="btn sm primary" data-urep="${u.id}">▤ ${esc(t('unit_report'))}</button>` : ''}
           ${can('buildings') ? `<button class="btn sm" data-uedit="${u.id}">${esc(t('edit'))}</button>
           <button class="btn sm danger" data-udel="${u.id}">${esc(t('delete'))}</button>` : ''}</td></tr>`).join('')
         || `<tr><td colspan="99" class="empty">${esc(t('bunits_empty'))}</td></tr>`}
@@ -2544,7 +2547,7 @@ async function pageDashboard(el) {
     <div class="grid kpis">
       ${kpi('items', t('kpi_items'), num(totals.length, 0))}
       ${kpi('value', t('kpi_value'), `${esc(money(totalValue).replace(` ${CURRENCY[state.lang]}`, ''))} <small>${esc(CURRENCY[state.lang])}</small>`)}
-      ${kpi('low', t('kpi_low'), num(low.length, 0), '#/reports/low', low.length ? 'warn' : '')}
+      ${kpi('low', t('kpi_low'), num(low.length, 0), canView('reports') && reportTabs().includes('low') ? '#/reports/low' : '', low.length ? 'warn' : '')}
       ${kpi('po', t('kpi_open_po'), num(openPO, 0), '#/orders')}
       ${kpi('pr', t('kpi_pending_pr'), num(pendingPR, 0), '#/requests')}
       ${kpi('sites', t('kpi_sites'), num(activeSites, 0), '#/buildings')}
@@ -4319,8 +4322,9 @@ const periodOptions = () => `<option value="">${esc(t('per_custom'))}</option>
   <optgroup label="${esc(t('per_g_other'))}">${['9m', 'year'].map((k) => `<option value="${k}">${esc(t(`per_${k}`))}</option>`).join('')}</optgroup>`;
 
 async function pageReports(el, tab = 'valuation') {
-  const tabs = ['valuation', 'low', 'consumption', 'units', 'movements', 'purchases', 'returns'];
-  if (!tabs.includes(tab)) tab = 'valuation';
+  const tabs = reportTabs();
+  if (!tabs.length) { location.hash = '#/dashboard'; return; }
+  if (!tabs.includes(tab)) tab = tabs[0];
   const labels = { valuation: 'rep_valuation', low: 'rep_low', consumption: 'rep_consumption', units: 'rep_units', movements: 'rep_movements', purchases: 'rep_purchases', returns: 'rep_returns' };
   el.innerHTML = `
     <div class="page-head"><h1>${esc(t('reports'))}</h1>
@@ -4650,6 +4654,7 @@ async function pageReports(el, tab = 'valuation') {
 // ---- Per-account permissions (ضبط الصلاحيات) ----
 const PERM_GROUPS = [
   { title: 'perm_pages', keys: ['view_stock', 'view_movements', 'view_buildings', 'view_items', 'view_categories', 'view_warehouses', 'view_requests', 'view_orders', 'view_suppliers', 'view_reports'] },
+  { title: 'perm_reports', keys: REPORT_TABS.map((k) => `view_rep_${k}`) },
   { title: 'perm_purchasing', keys: ['pr', 'see_all_pr', 'rfq', 'price', 'gm', 'finance', 'po', 'approve'] },
   { title: 'perm_inventory', keys: ['receive', 'move', 'warehouses', 'buildings', 'items', 'categories', 'suppliers'] },
   { title: 'perm_other', keys: ['delete'] },
