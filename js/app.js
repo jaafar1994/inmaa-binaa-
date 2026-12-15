@@ -83,6 +83,10 @@ const can = (p) => {
   const o = pr.perms?.[p];
   return typeof o === 'boolean' ? o : permDefault(pr.role, p);
 };
+// Approval inbox only: the "purchase requests" page is hidden for the account, but it holds an approval
+// step (finance / general manager / purchasing) → it still sees the requests waiting for its action.
+const prInboxOnly = () => !can('view_requests') && myInbox().length > 0;
+const canOpen = (page) => canView(page) || (page === 'requests' && prInboxOnly());
 const canView = (page) => page === 'dashboard' || page === 'settings' || (page === 'audit' ? state.profile?.role === 'admin' : page === 'users' ? can('users') : can(`view_${page === 'rfq' ? 'requests' : page === 'returns' ? 'orders' : page}`));
 
 function toast(msg, isError = false) {
@@ -927,7 +931,7 @@ function renderLayout() {
           <div class="brand-sub">${esc(SYSTEM_NAME[state.lang])}</div></div>
         ${SADU}
         <nav class="nav">
-          ${NAV.filter((n) => n.sec || canView(n.k)).filter((n, i, a) => !n.sec || (a[i + 1] && !a[i + 1].sec)).map((n) => n.sec
+          ${NAV.filter((n) => n.sec || canOpen(n.k)).filter((n, i, a) => !n.sec || (a[i + 1] && !a[i + 1].sec)).map((n) => n.sec
             ? `<div class="nav-section">${esc(t(n.sec))}</div>`
             : `<a href="#/${n.k}" data-nav="${n.k}"><span class="ico">${n.ico}</span>${esc(t(n.k))}</a>`).join('')}
         </nav>
@@ -979,7 +983,7 @@ async function route() {
   closeNotifPanel();
   $('#modal-root [data-close]')?.click(); // close any open dialog when the page changes (phone back button)
   const [name = 'dashboard', id] = location.hash.replace(/^#\/?/, '').split('/');
-  const page = ROUTES[name] && canView(name) ? name : 'dashboard';
+  const page = ROUTES[name] && canOpen(name) ? name : 'dashboard';
   $$('[data-nav]').forEach((a) => a.classList.toggle('active', a.dataset.nav === page));
   const el = $('#content');
   if (!el) return;
@@ -3189,20 +3193,21 @@ async function pageRequests(el, id) {
     q(sb.from('rfqs').select('*, warehouses(code,name_ar,name_en,kind), creator:profiles!rfqs_created_by_fkey(full_name), rfq_lines(id), rfq_suppliers(id, sent_at, quoted_at)').order('created_at', { ascending: false })),
   ]);
   const inbox = myInbox();
-  let tab = state.reqTab === 'rfq' ? 'rfq' : inbox.length ? 'inbox' : 'open';
+  const only = prInboxOnly(); // page hidden for this account: show its approval inbox only
+  let tab = only ? 'inbox' : state.reqTab === 'rfq' ? 'rfq' : inbox.length ? 'inbox' : 'open';
   state.reqTab = null;
   if (window.__rfqBack) { tab = 'rfq'; window.__rfqBack = 0; }
   el.innerHTML = `
     <div class="page-head"><h1>${esc(t('requests'))}</h1>
       <div class="btn-row">
-        ${can('pr') || can('rfq') ? `<button class="btn" id="add-rfq">📋 ${esc(t('rfq_new'))}</button>` : ''}
+        ${(can('pr') || can('rfq')) && !only ? `<button class="btn" id="add-rfq">📋 ${esc(t('rfq_new'))}</button>` : ''}
         ${can('pr') ? `<button class="btn primary" id="add">+ ${esc(t('new_request'))}</button>` : ''}</div></div>
     <div class="workflow-strip">${[1, 2, 3, 4, 5].map((n) => `<div><b>${n}</b><span>${esc(t(`step${n}`))}</span><small>${esc(t(`step${n}_who`))}</small></div>`).join('<i>›</i>')}</div>
     <div class="tabs">
       ${inbox.length ? `<button data-tab="inbox">${esc(t('tab_inbox'))} (${rows.filter((r) => inbox.includes(r.status)).length})</button>` : ''}
-      <button data-tab="open">${esc(t('tab_open'))} (${rows.filter((r) => PR_OPEN.includes(r.status)).length})</button>
+      ${only ? '' : `<button data-tab="open">${esc(t('tab_open'))} (${rows.filter((r) => PR_OPEN.includes(r.status)).length})</button>
       <button data-tab="all">${esc(t('tab_all'))} (${rows.length})</button>
-      <button data-tab="rfq">📋 ${esc(t('rfqs_tab'))} (${rfqs.length})</button>
+      <button data-tab="rfq">📋 ${esc(t('rfqs_tab'))} (${rfqs.length})</button>`}
     </div>
     <div class="card"><div class="table-wrap"><table><thead><tr>
       <th>${esc(t('number'))}</th><th>${esc(t('req_type'))}</th><th>${esc(t('date'))}</th><th>${esc(t('requested_by'))}</th><th>${esc(t('deliver_to'))}</th>
