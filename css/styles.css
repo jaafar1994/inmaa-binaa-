@@ -912,3 +912,7 @@ html[data-theme="dark"] .dash-ok span { color: #7ee2a2; }
 @media print {
   .bg-mark { display: block !important; position: fixed; inset: 0; z-index: 1000; background-size: 55% auto; opacity: .07; }
 }
+
+/* الساعة في بطاقة الترحيب */
+.hero-sep { opacity: .55; margin-inline: 2px; }
+.hero-clock { font-variant-numeric: tabular-nums; font-weight: 600; }

@@ -2539,7 +2539,7 @@ async function pageDashboard(el) {
   el.innerHTML = `<div class="dash">
     <section class="hero">
       <div class="hero-text">
-        <div class="hero-date">${esc(new Date().toLocaleDateString(locale(), { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }))}</div>
+        <div class="hero-date"><span id="hero-day">${esc(heroDay())}</span><span class="hero-sep">•</span><span class="hero-clock" id="hero-clock">${esc(heroTime())}</span></div>
         <h1>${esc(t('welcome'))}${state.lang === 'ar' ? '،' : ','} ${esc(state.profile.full_name || '')}</h1>
         <p>${esc(t('hero_sub'))}</p>
       </div>
@@ -2594,6 +2594,7 @@ async function pageDashboard(el) {
     };
   });
   dashTips(el);
+  startHeroClock();
 }
 
 function movementsTable(rows, { admin = false } = {}) {
@@ -3693,6 +3694,21 @@ const loadImg = (src) => new Promise((res) => { if (!src) { res(null); return; }
 // Generic A4 document renderer used by the purchase order and the request for quotation
 // spec: { number, title, status, meta: [[label, value]], cols: [[label, widthFraction, align]], rows: [[...]],
 //         total: { label, value } | null, notes, sigTitle, sigs: [{ label, name, sig, at }], fileName }
+// live clock in the welcome banner
+const heroDay = () => new Date().toLocaleDateString(locale(), { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+const heroTime = () => new Date().toLocaleTimeString(locale(), { hour: 'numeric', minute: '2-digit', second: '2-digit' });
+let heroClockTimer = null;
+function startHeroClock() {
+  clearInterval(heroClockTimer);
+  heroClockTimer = setInterval(() => {
+    const c = document.getElementById('hero-clock');
+    if (!c) { clearInterval(heroClockTimer); heroClockTimer = null; return; }
+    c.textContent = heroTime();
+    const d = document.getElementById('hero-day'); const day = heroDay();
+    if (d && d.textContent !== day) d.textContent = day;
+  }, 1000);
+}
+
 async function renderDocPdf(spec) {
   const rtl = state.lang === 'ar';
   const F = rtl ? '"Tajawal", "Noto Kufi Arabic", "Segoe UI", Tahoma, sans-serif' : '"Tajawal", "Segoe UI", Arial, sans-serif';
