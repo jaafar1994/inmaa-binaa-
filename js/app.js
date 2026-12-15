@@ -90,7 +90,7 @@ const canOpen = (page) => canView(page) || (page === 'requests' && prInboxOnly()
 // Each report tab has its own permission (view_rep_<tab>); the reports page shows only when one of them is allowed
 const REPORT_TABS = ['valuation', 'low', 'consumption', 'units', 'movements', 'purchases', 'returns'];
 const reportTabs = () => REPORT_TABS.filter((k) => can(`view_rep_${k}`));
-const canView = (page) => page === 'dashboard' || page === 'settings' || (page === 'audit' ? state.profile?.role === 'admin' : page === 'users' ? can('users') : page === 'reports' ? can('view_reports') && reportTabs().length > 0 : can(`view_${page === 'rfq' ? 'requests' : page === 'returns' ? 'orders' : page}`));
+const canView = (page) => page === 'settings' || (page === 'dashboard' ? can('view_dashboard') : (page === 'audit' ? state.profile?.role === 'admin' : page === 'users' ? can('users') : page === 'reports' ? can('view_reports') && reportTabs().length > 0 : can(`view_${page === 'rfq' ? 'requests' : page === 'returns' ? 'orders' : page}`)));
 
 function toast(msg, isError = false) {
   const el = document.createElement('div');
@@ -760,6 +760,9 @@ const NAV = [
   { k: 'settings', ico: '⚙' },
 ];
 
+// First page in the menu that the account can open (settings is always allowed)
+const homePage = () => NAV.find((n) => n.k && ROUTES[n.k] && canOpen(n.k))?.k || 'settings';
+
 function applyLang() {
   document.documentElement.lang = state.lang;
   document.documentElement.dir = state.lang === 'ar' ? 'rtl' : 'ltr';
@@ -986,7 +989,8 @@ async function route() {
   closeNotifPanel();
   $('#modal-root [data-close]')?.click(); // close any open dialog when the page changes (phone back button)
   const [name = 'dashboard', id] = location.hash.replace(/^#\/?/, '').split('/');
-  const page = ROUTES[name] && canOpen(name) ? name : 'dashboard';
+  // a page the account can't open → its first allowed page (the dashboard, unless hidden by permissions)
+  const page = ROUTES[name] && canOpen(name) ? name : homePage();
   $$('[data-nav]').forEach((a) => a.classList.toggle('active', a.dataset.nav === page));
   const el = $('#content');
   if (!el) return;
@@ -4653,7 +4657,7 @@ async function pageReports(el, tab = 'valuation') {
 // =====================================================================
 // ---- Per-account permissions (ضبط الصلاحيات) ----
 const PERM_GROUPS = [
-  { title: 'perm_pages', keys: ['view_stock', 'view_movements', 'view_buildings', 'view_items', 'view_categories', 'view_warehouses', 'view_requests', 'view_orders', 'view_suppliers', 'view_reports'] },
+  { title: 'perm_pages', keys: ['view_dashboard', 'view_stock', 'view_movements', 'view_buildings', 'view_items', 'view_categories', 'view_warehouses', 'view_requests', 'view_orders', 'view_suppliers', 'view_reports'] },
   { title: 'perm_reports', keys: REPORT_TABS.map((k) => `view_rep_${k}`) },
   { title: 'perm_purchasing', keys: ['pr', 'see_all_pr', 'rfq', 'price', 'gm', 'finance', 'po', 'approve'] },
   { title: 'perm_inventory', keys: ['receive', 'move', 'warehouses', 'buildings', 'items', 'categories', 'suppliers'] },
