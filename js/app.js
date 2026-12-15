@@ -1709,7 +1709,7 @@ async function pageBuildingDetail(el, id) {
   const wh = b.warehouse_id;
   const [stock, moves, orders, units] = await Promise.all([
     q(sb.from('v_stock').select('*').eq('warehouse_id', wh).order('sku')).then(sortSku),
-    q(sb.from('stock_movements').select('*, items(sku,name_ar,name_en,unit,unit_cost), warehouses(code), profiles(full_name)')
+    q(sb.from('stock_movements').select('*, items(sku,name_ar,name_en,unit,unit_cost), warehouses(code,name_ar,name_en), profiles(full_name)')
       .eq('warehouse_id', wh).order('created_at', { ascending: false }).limit(300)),
     q(sb.from('purchase_orders').select('id, number, status, order_date, suppliers(name), purchase_order_lines(quantity,unit_price)')
       .eq('warehouse_id', wh).order('created_at', { ascending: false })),
@@ -2486,7 +2486,7 @@ async function pageDashboard(el) {
     q(sb.from('v_stock').select('warehouse_id, stock_value')),
     q(sb.from('purchase_orders').select('id', { count: 'exact', head: true }).in('status', ['draft', 'approved', 'sent', 'partially_received'])),
     myInbox().length ? q(sb.from('purchase_requests').select('id', { count: 'exact', head: true }).in('status', myInbox())) : Promise.resolve(0),
-    q(sb.from('stock_movements').select('*, items(sku,name_ar,name_en,unit), warehouses(code)').order('created_at', { ascending: false }).limit(8)),
+    q(sb.from('stock_movements').select('*, items(sku,name_ar,name_en,unit), warehouses(code,name_ar,name_en)').order('created_at', { ascending: false }).limit(8)),
     canView('orders') ? safe(q(sb.from('purchase_orders').select('supplier_id, purchase_order_lines(quantity,unit_price)').not('status', 'in', '(draft,cancelled)')), []) : Promise.resolve([]),
     safe(supplierBalances(), new Map()),
     canView('requests') ? safe(q(sb.from('purchase_requests').select('warehouse_id').neq('status', 'cancelled')), []) : Promise.resolve([]),
@@ -2603,7 +2603,7 @@ function movementsTable(rows, { admin = false } = {}) {
       <th>${esc(t('date'))}</th><th>${esc(t('type'))}</th><th>${esc(t('item'))}</th><th>${esc(t('warehouse'))}</th>
       <th class="num">${esc(t('quantity'))}</th><th>${esc(t('note'))}</th><th>${esc(t('user'))}</th>${admin ? '<th class="no-print"></th>' : ''}</tr></thead><tbody>
     ${rows.map((m) => `<tr><td>${esc(dt(m.created_at, true))}</td><td>${esc(t(`mv_${m.movement_type}`))}</td>
-      <td>${esc(m.items?.sku)} — ${esc(nm(m.items))}</td><td>${esc(m.warehouses?.code)}</td>
+      <td>${esc(m.items?.sku)} — ${esc(nm(m.items))}</td><td>${esc(nm(m.warehouses) || m.warehouses?.code)}</td>
       <td class="num ${m.quantity < 0 ? 'neg' : 'pos'}">${m.quantity > 0 ? '+' : ''}${num(m.quantity, 3)} ${esc(m.items?.unit)}</td>
       <td>${esc(m.note)}</td><td>${esc(m.profiles?.full_name ?? '')}</td>
       ${admin ? `<td class="no-print">${m.ref_type === 'po_return' ? '' : `<div class="act-btns">
@@ -2714,7 +2714,7 @@ async function pageMovements(el) {
     </div>`;
   let rows = [];
   const load = async () => {
-    let qry = sb.from('stock_movements').select('*, items(sku,name_ar,name_en,unit), warehouses(code), profiles(full_name)')
+    let qry = sb.from('stock_movements').select('*, items(sku,name_ar,name_en,unit), warehouses(code,name_ar,name_en), profiles(full_name)')
       .order('created_at', { ascending: false }).limit(500);
     const v = (id) => $(id, el).value;
     if (v('#f-type')) qry = qry.eq('movement_type', v('#f-type'));
