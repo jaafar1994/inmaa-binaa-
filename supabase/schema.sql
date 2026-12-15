@@ -3553,3 +3553,7 @@ begin
 end $$;
 revoke execute on function public.receive_po_batch(bigint, jsonb, text) from public, anon;
 grant execute on function public.receive_po_batch(bigint, jsonb, text) to authenticated;
+
+-- حد إعادة الطلب الافتراضي = 20، وتعبئة الأصناف التي حدّها صفر بالقيمة 20 (لا يحذف بيانات)
+alter table public.items alter column reorder_level set default 20;
+-- (التحديث لمرة واحدة للأصناف الحالية موجود في reorder_default_20.sql حتى لا يغيّر إعادة التشغيل حداً صفرياً مقصوداً)

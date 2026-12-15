@@ -43,7 +43,7 @@ const dupNameIds = () => {
 };
 // stock quantity colour: green above 20, yellow at exactly 20, red below 20
 const QTY_LIMIT = 20;
-const qtyCls = (v) => { const n = Number(v); return n > QTY_LIMIT ? 'qty-hi' : n === QTY_LIMIT ? 'qty-eq' : 'qty-lo'; };
+const qtyCls = (v, level) => { const n = Number(v); const lim = Number(level) > 0 ? Number(level) : QTY_LIMIT; return n > lim ? 'qty-hi' : n === lim ? 'qty-eq' : 'qty-lo'; };
 const sortCode = (rows) => rows.sort((a, b) => String(a.code ?? '').localeCompare(String(b.code ?? ''), undefined, { numeric: true }));
 // Plain sortable date-time for Excel: 2026-12-05 14:30
 const xlDate = (v) => { if (!v) return ''; const d = new Date(v); const p = (n) => String(n).padStart(2, '0');
@@ -1452,7 +1452,7 @@ async function pageItems(el) {
     validate: (data, row) => { if (row && normName(row.name_ar) === normName(data.name_ar)) return null; const d = dupNameItem(data.name_ar, row?.id); return d ? `${t('dup_name_err')}: ${d.sku} — ${d.name_ar}` : null; },
     onReload: async () => { dups = dupNameIds(); dupBtn(); qty = await loadQty(); api.draw(); },
     columns: [{ k: 'sku' }, { k: 'name_ar', render: (r) => `${esc(r.name_ar)}${dups.has(r.id) ? ` <span class="badge danger" title="${esc(t('dup_name_err'))}">${esc(t('dup_badge'))}</span>` : ''}`, text: (r) => r.name_ar }, { k: 'name_en' }, { k: 'category', render: (r) => esc(catName(r)), text: catName },
-      { k: 'unit' }, { k: 'quantity', num: true, render: (r) => `<span class="qty ${qtyCls(qtyOf(r))}">${num(qtyOf(r), 3)}</span>`, text: qtyOf },
+      { k: 'unit' }, { k: 'quantity', num: true, render: (r) => `<span class="qty ${qtyCls(qtyOf(r), r.reorder_level)}">${num(qtyOf(r), 3)}</span>`, text: qtyOf },
       { k: 'reorder_level', num: true, render: (r) => num(r.reorder_level, 3) },
       { k: 'unit_cost', num: true, render: (r) => num(r.unit_cost) },
       { k: 'last_price', num: true, render: (r) => (pstat(r.id) ? `<span title="${esc(`${pstat(r.id).last_supplier ?? ''} — ${dt(pstat(r.id).last_date)}`)}">${num(pstat(r.id).last_price)}</span>` : '—'), text: (r) => pstat(r.id)?.last_price ?? '' },
@@ -1463,7 +1463,7 @@ async function pageItems(el) {
     fields: [{ k: 'sku', req: true }, { k: 'unit', req: true, type: 'select', numeric: false, options: unitOptions },
       { k: 'name_ar', req: true }, { k: 'name_en' },
       { k: 'category_id', label: 'category', type: 'select', options: (v) => options(state.refs.categories, { label: nm, selected: v, empty: '—' }) },
-      { k: 'reorder_level', type: 'number', step: 'any', default: 0 },
+      { k: 'reorder_level', type: 'number', step: 'any', default: QTY_LIMIT },
       { k: 'unit_cost', type: 'number', step: '0.001', default: 0 }, { k: 'active', type: 'checkbox' }],
   });
   $('.page-head h1', el).insertAdjacentHTML('afterend', '<button class="btn" id="dups" hidden></button>');
@@ -1759,7 +1759,7 @@ async function pageBuildingDetail(el, id) {
         <th>${esc(t('sku'))}</th><th>${esc(t('item'))}</th><th class="num">${esc(t('quantity'))}</th><th>${esc(t('unit'))}</th>
         <th class="num">${esc(t('unit_cost'))}</th><th class="num">${esc(t('value'))}</th></tr></thead><tbody>
       ${stock.filter((r) => Number(r.quantity) !== 0).map((r) => `<tr><td>${esc(r.sku)}</td><td>${esc(nm(r, 'item_name'))}</td>
-        <td class="num"><span class="qty ${qtyCls(r.quantity)}">${num(r.quantity, 3)}</span></td><td>${esc(r.unit)}</td><td class="num">${num(r.unit_cost)}</td><td class="num">${num(r.stock_value)}</td></tr>`).join('')
+        <td class="num"><span class="qty ${qtyCls(r.quantity, r.reorder_level)}">${num(r.quantity, 3)}</span></td><td>${esc(r.unit)}</td><td class="num">${num(r.unit_cost)}</td><td class="num">${num(r.stock_value)}</td></tr>`).join('')
         || `<tr><td colspan="99" class="empty">${esc(t('site_empty'))}</td></tr>`}
       </tbody><tfoot><tr><td colspan="5">${esc(t('total'))}</td><td class="num">${esc(money(stockValue))}</td></tr></tfoot></table></div></div>
     <div class="card card-pad" id="tab-moves" hidden>${movementsTable(moves)}</div>
@@ -2011,7 +2011,7 @@ function importItems() {
               name_en: d.nameEn || ex.name_en || null,
               category_id: d.cat ? cats.get(normalizeHeader(d.cat))?.id ?? null : ex.category_id ?? null,
               unit: d.unit || ex.unit || unitDefault,
-              reorder_level: d.reorder ?? ex.reorder_level ?? 0,
+              reorder_level: d.reorder ?? ex.reorder_level ?? QTY_LIMIT,
               unit_cost: d.cost ?? ex.unit_cost ?? 0,
               active: ex.active ?? true,
             };
@@ -2578,7 +2578,7 @@ async function pageDashboard(el) {
       <div class="card card-pad dash-card"><div class="dash-head"><h3>${esc(t('dash_bld_stock'))}</h3></div>${dashBars(bldStock)}</div>
       <div class="card card-pad dash-card"><div class="dash-head"><h3>${esc(t('stock_by_wh'))}</h3></div>${dashBars(byWh.map(({ w, v }) => ({ label: nm(w), v })))}</div>
       <div class="card card-pad dash-card"><div class="dash-head"><h3>${esc(t('low_stock'))}</h3>${low.length ? `<span class="dash-count">${num(low.length, 0)}</span>` : ''}</div>
-        ${low.length ? `<ul class="dash-low">${low.slice(0, 8).map((r) => `<li><span><b>${esc(r.sku)}</b> ${esc(nm(r))}</span><span class="num"><span class="qty qty-lo">${num(r.total_qty, 3)}</span> / ${num(r.reorder_level, 3)}</span></li>`).join('')}</ul>`
+        ${low.length ? `<ul class="dash-low">${low.slice(0, 8).map((r) => `<li><span><b>${esc(r.sku)}</b> ${esc(nm(r))}</span><span class="num"><span class="qty ${qtyCls(r.total_qty, r.reorder_level)}">${num(r.total_qty, 3)}</span> / ${num(r.reorder_level, 3)}</span></li>`).join('')}</ul>`
           : `<div class="dash-ok"><span>✓</span></div>`}
       </div>
     </div>
@@ -2674,7 +2674,7 @@ async function pageStock(el) {
       && (!low || Number(r.quantity) <= Number(r.reorder_level)));
     $('#tbody', el).innerHTML = list.length ? list.map((r) => `<tr>
       <td>${esc(r.sku)}</td><td>${esc(nm(r, 'item_name'))}</td><td>${esc(nm(r, 'category_name'))}</td><td>${esc(nm(r, 'warehouse_name'))}</td>
-      <td class="num"><span class="qty ${qtyCls(r.quantity)}">${num(r.quantity, 3)}</span></td><td>${esc(r.unit)}</td>
+      <td class="num"><span class="qty ${qtyCls(r.quantity, r.reorder_level)}">${num(r.quantity, 3)}</span></td><td>${esc(r.unit)}</td>
       <td class="num">${num(r.unit_cost)}</td><td class="num">${num(r.stock_value)}</td></tr>`).join('')
       : `<tr><td colspan="99" class="empty">${esc(t('no_data'))}</td></tr>`;
     $('#tfoot', el).innerHTML = `<tr><td colspan="7">${esc(t('total'))}</td><td class="num">${esc(money(list.reduce((s, r) => s + Number(r.stock_value || 0), 0)))}</td></tr>`;
