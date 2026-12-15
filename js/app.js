@@ -4185,12 +4185,33 @@ async function pageOrderDetail(el, id) {
         toast(t('deleted')); location.hash = '#/orders'; return;
       }
       if (act === 'receive_all') {
-        const open = po.purchase_order_lines.filter((l) => Number(l.quantity) > Number(l.received_qty));
-        if (!(await confirmBox(`${t('receive')}: ${open.length} ${t('lines')}?`))) return;
-        for (const l of open) {
-          await q(sb.rpc('receive_po_line', { p_line_id: l.id, p_qty: Number(l.quantity) - Number(l.received_qty), p_note: null }));
-        }
-        toast(t('saved')); refresh(); return;
+        // receiving screen: items and quantities only (no prices); qty cannot exceed what remains on the PO
+        const rows = po.purchase_order_lines.map((l, i) => ({ l, n: i + 1, rem: Number(l.quantity) - Number(l.received_qty) })).filter((x) => x.rem > 0);
+        const ok = await openModal({
+          title: `${t('receive')} — ${po.number}`, wide: true, submitLabel: t('recv_confirm'),
+          body: `<p class="muted">${esc(t('recv_hint'))}</p>
+            <div class="table-wrap"><table><thead><tr><th class="ln-col">${esc(t('line_no'))}</th><th>${esc(t('item'))}</th>
+              <th class="num">${esc(t('quantity'))}</th><th>${esc(t('unit'))}</th><th class="num">${esc(t('receive_qty'))}</th></tr></thead><tbody>
+              ${rows.map((x) => `<tr><td class="ln">${x.n}</td><td>${esc(x.l.items.sku)} — ${esc(nm(x.l.items))}</td>
+                <td class="num">${num(x.rem, 3)}</td><td>${esc(x.l.unit || x.l.items.unit)}</td>
+                <td class="num"><input name="rq" data-line="${x.l.id}" data-max="${x.rem}" type="number" inputmode="decimal" step="any" min="0" max="${x.rem}" value="${x.rem}" style="width:90px"></td></tr>`).join('')}
+            </tbody></table></div>
+            <label class="field"><span>${esc(t('note'))}</span><input name="note"></label>`,
+          onOpen: (f) => { $$('[name=rq]', f).forEach((inp) => { inp.addEventListener('input', () => {
+            const max = Number(inp.dataset.max);
+            if (Number(inp.value) > max) { inp.value = max; toast(`${t('recv_over')} (${num(max, 3)})`, true); }
+            if (Number(inp.value) < 0) inp.value = 0;
+          }); }); },
+          onSubmit: async (f) => {
+            const lines = $$('[name=rq]', f).map((inp) => ({ line_id: Number(inp.dataset.line), qty: Number(inp.value || 0), max: Number(inp.dataset.max) }));
+            if (lines.some((x) => !(x.qty >= 0) || x.qty > x.max)) { toast(t('recv_over'), true); return false; }
+            if (!lines.some((x) => x.qty > 0)) { toast(t('recv_nothing'), true); return false; }
+            await q(sb.rpc('receive_po_batch', { p_order_id: po.id, p_lines: lines.map(({ line_id, qty }) => ({ line_id, qty })), p_note: f.note.value.trim() || null }));
+            return true;
+          },
+        });
+        if (ok) { toast(t('saved')); refresh(); }
+        return;
       }
       if (act === 'wa-store') { await sendPoPdf(po, 'storekeeper'); return; }
       if (act === 'wa-supplier') { await sendPoPdf(po, 'supplier'); return; }
@@ -4998,7 +5019,7 @@ function signatureDialog(profile) {
 //  Notifications (الإشعارات): bell, live updates, device alerts
 // =====================================================================
 const notif = { list: [], unread: 0, channel: null, timer: null, open: false };
-const NOTIF_ICON = { pr_submitted: '📝', pr_priced: '⏳', pr_approved: '✅', pr_returned: '↩️', pr_rejected: '⛔', po_issued: '🧾', po_received: '📦', low_stock: '⚠️' };
+const NOTIF_ICON = { pr_submitted: '📝', pr_priced: '⏳', pr_approved: '✅', pr_returned: '↩️', pr_rejected: '⛔', po_issued: '🧾', po_received: '📦', po_shortage: '⚠️', low_stock: '⚠️' };
 const nTitle = (n) => (state.lang === 'ar' ? n.title_ar : n.title_en || n.title_ar);
 function timeAgo(v) {
   const sec = Math.round((Date.now() - new Date(v).getTime()) / 1000);

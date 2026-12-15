@@ -42,7 +42,7 @@ export const dict = {
     st_draft: 'مسودة', st_submitted: 'مقدَّم', st_approved: 'معتمد', st_rejected: 'مرفوض', st_ordered: 'تم إصدار أمر شراء',
     st_sent: 'مرسل للمورد', st_partially_received: 'مستلم جزئياً', st_received: 'مستلم بالكامل', st_cancelled: 'ملغى',
     approve: 'اعتماد', reject: 'رفض', send_supplier: 'تم الإرسال للمورد', cancel_order: 'إلغاء الأمر',
-    receive: 'استلام', receive_qty: 'الكمية المستلمة', convert_po: 'تحويل إلى أمر شراء', new_request: 'طلب شراء جديد',
+    receive: 'استلام', receive_qty: 'الكمية المستلمة', recv_confirm: 'تأكيد الاستلام', recv_hint: 'اكتب الكمية التي وصلت فعلاً لكل بند. لا يمكن أن تزيد عن كمية أمر الشراء.', recv_over: 'لا يمكن استلام كمية أكبر من أمر الشراء', recv_nothing: 'اكتب كمية لبند واحد على الأقل', convert_po: 'تحويل إلى أمر شراء', new_request: 'طلب شراء جديد',
     new_order: 'أمر شراء جديد', choose_supplier: 'اختر المورد',
     // roles
     role_admin: 'مدير النظام', role_purchasing: 'مدير المشتريات', role_storekeeper: 'أمين مخزن', role_viewer: 'مشاهد فقط',
@@ -264,7 +264,7 @@ export const dict = {
     st_draft: 'Draft', st_submitted: 'Submitted', st_approved: 'Approved', st_rejected: 'Rejected', st_ordered: 'Ordered',
     st_sent: 'Sent', st_partially_received: 'Partially received', st_received: 'Received', st_cancelled: 'Cancelled',
     approve: 'Approve', reject: 'Reject', send_supplier: 'Mark as sent', cancel_order: 'Cancel order',
-    receive: 'Receive', receive_qty: 'Quantity received', convert_po: 'Convert to PO', new_request: 'New request',
+    receive: 'Receive', receive_qty: 'Quantity received', recv_confirm: 'Confirm receipt', recv_hint: 'Enter the quantity that actually arrived for each line. It cannot exceed the PO quantity.', recv_over: 'Cannot receive more than the PO quantity', recv_nothing: 'Enter a quantity for at least one line', convert_po: 'Convert to PO', new_request: 'New request',
     new_order: 'New purchase order', choose_supplier: 'Choose supplier',
     role_admin: 'Administrator', role_purchasing: 'Purchasing manager', role_storekeeper: 'Storekeeper', role_viewer: 'Viewer',
     viewer_notice: 'Your account is "Viewer" only. Ask an administrator to change your role.',
