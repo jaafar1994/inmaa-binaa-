@@ -4119,11 +4119,17 @@ async function pageOrderDetail(el, id) {
           ...ls.slice(0, 15).map((l, i) => `${i + 1}) ${nm(l.items)} — ${num(l.quantity, 3)} ${l.unit || l.items.unit || ''}`),
           ls.length > 15 ? `… +${ls.length - 15}` : '', `${t('total')}: ${money(poTotal(ls))}`];
         const internal = [...head, `${t('wa_link')}: ${appLink(`#/orders/${po.id}`)}`].filter(Boolean).join('\n');
-        await whatsappDialog({
-          title: po.number, message: internal,
-          roles: ['sent', 'approved', 'partially_received'].includes(s) ? ['storekeeper', 'purchasing'] : ['purchasing'],
-          extra: po.suppliers?.phone ? [{ name: po.suppliers.name, sub: t('supplier'), phone: po.suppliers.phone }] : [],
-        });
+        // same PO PDF as the print layout, sent with the message (share on phone / download / signed link)
+        const roles = ['sent', 'approved', 'partially_received'].includes(s) ? ['storekeeper', 'purchasing'] : ['purchasing'];
+        const people = (await q(sb.from('profiles').select('id, full_name, role, whatsapp, active').order('full_name')))
+          .filter((p) => p.active && p.id !== state.session.user.id);
+        const person = (p) => ({ name: p.full_name, sub: t(`role_${p.role}`), phone: p.whatsapp });
+        const recips = [
+          ...(po.suppliers?.phone ? [{ name: po.suppliers.name, sub: t('supplier'), phone: po.suppliers.phone }] : []),
+          ...people.filter((p) => roles.includes(p.role)).map(person),
+          ...people.filter((p) => !roles.includes(p.role) && waNumber(p.whatsapp)).map(person),
+        ];
+        await sendPdfDialog({ title: po.number, makeFile: () => buildPoPdf(po), caption: internal, recips, linkPrefix: `po_pdf/${po.id}` });
         return;
       }
       if (act === 'payment') {
