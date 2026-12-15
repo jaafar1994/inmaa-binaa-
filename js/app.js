@@ -96,7 +96,7 @@ function toast(msg, isError = false) {
 function errMsg(e) {
   const m = e?.message || String(e);
   for (const code of ['INSUFFICIENT_STOCK', 'NOT_ALLOWED', 'OVER_RECEIPT', 'SAME_WAREHOUSE', 'LAST_ADMIN',
-    'PR_NOT_APPROVED', 'INVALID_STATUS', 'PO_NOT_RECEIVABLE', 'NEED_SUPPLIER', 'NEED_PRICES', 'NEED_LINES', 'RFQ_EMPTY', 'NEED_COMMENT', 'NEED_CHEQUE', 'UNIT_MISMATCH', 'PR_HAS_PO', 'LINE_RECEIVED', 'QTY_BELOW_RECEIVED', 'PO_RECEIVED_WH', 'OVER_RETURN', 'NO_LINES', 'INSUFFICIENT_BALANCE', 'BALANCE_NEED_PO', 'AMOUNT_POSITIVE', 'OLD_XLS', 'NOT_XLSX', 'NO_HEADER', 'EMAIL_DOMAIN_NOT_ALLOWED']) {
+    'PR_NOT_APPROVED', 'INVALID_STATUS', 'PO_NOT_RECEIVABLE', 'NEED_SUPPLIER', 'NEED_PRICES', 'NEED_LINES', 'RFQ_EMPTY', 'NEED_COMMENT', 'NEED_CHEQUE', 'UNIT_MISMATCH', 'PR_HAS_PO', 'LINE_RECEIVED', 'QTY_BELOW_RECEIVED', 'PO_RECEIVED_WH', 'OVER_RETURN', 'NO_LINES', 'INSUFFICIENT_BALANCE', 'BALANCE_NEED_PO', 'AMOUNT_POSITIVE', 'MV_LINKED_RETURN', 'MV_BELOW_RETURNED', 'MV_NOT_FOUND', 'OLD_XLS', 'NOT_XLSX', 'NO_HEADER', 'EMAIL_DOMAIN_NOT_ALLOWED']) {
     if (m.includes(code)) return t(`err_${code}`);
   }
   const dupName = m.match(/DUP_ITEM_NAME:(\S*)/);
@@ -2583,16 +2583,52 @@ async function pageDashboard(el) {
   dashTips(el);
 }
 
-function movementsTable(rows) {
+function movementsTable(rows, { admin = false } = {}) {
   if (!rows.length) return `<div class="empty">${esc(t('no_data'))}</div>`;
   return `<div class="table-wrap"><table><thead><tr>
       <th>${esc(t('date'))}</th><th>${esc(t('type'))}</th><th>${esc(t('item'))}</th><th>${esc(t('warehouse'))}</th>
-      <th class="num">${esc(t('quantity'))}</th><th>${esc(t('note'))}</th><th>${esc(t('user'))}</th></tr></thead><tbody>
+      <th class="num">${esc(t('quantity'))}</th><th>${esc(t('note'))}</th><th>${esc(t('user'))}</th>${admin ? '<th class="no-print"></th>' : ''}</tr></thead><tbody>
     ${rows.map((m) => `<tr><td>${esc(dt(m.created_at, true))}</td><td>${esc(t(`mv_${m.movement_type}`))}</td>
       <td>${esc(m.items?.sku)} — ${esc(nm(m.items))}</td><td>${esc(m.warehouses?.code)}</td>
       <td class="num ${m.quantity < 0 ? 'neg' : 'pos'}">${m.quantity > 0 ? '+' : ''}${num(m.quantity, 3)} ${esc(m.items?.unit)}</td>
-      <td>${esc(m.note)}</td><td>${esc(m.profiles?.full_name ?? '')}</td></tr>`).join('')}
+      <td>${esc(m.note)}</td><td>${esc(m.profiles?.full_name ?? '')}</td>
+      ${admin ? `<td class="no-print">${m.ref_type === 'po_return' ? '' : `<div class="act-btns">
+        <button class="btn sm" data-mv-edit="${m.id}" title="${esc(t('edit'))}">✎ <span>${esc(t('edit'))}</span></button>
+        <button class="btn sm danger" data-mv-del="${m.id}" title="${esc(t('delete'))}">✕</button></div>`}</td>` : ''}</tr>`).join('')}
   </tbody></table></div>`;
+}
+
+// Admin: edit a movement (quantity, unit cost, note, date). Transfers change both sides.
+function movementEditForm(m) {
+  const pad = (n) => String(n).padStart(2, '0');
+  const d = new Date(m.created_at);
+  const local = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  const isAdj = m.movement_type === 'adjustment';
+  const qty = isAdj ? Number(m.quantity) : Math.abs(Number(m.quantity));
+  const body = `
+    <div class="hint">${esc(t(`mv_${m.movement_type}`))} — ${esc(m.items?.sku)} — ${esc(nm(m.items))} — ${esc(m.warehouses?.code)}</div>
+    ${m.ref_type === 'transfer' ? `<div class="hint">${esc(t('mv_transfer_hint'))}</div>` : ''}
+    <div class="form-grid">
+      <label class="field req"><span>${esc(t('quantity'))}</span><input name="qty" type="number" step="any" ${isAdj ? '' : 'min="0"'} value="${qty}" required></label>
+      ${m.movement_type === 'receipt' ? `<label class="field"><span>${esc(t('unit_cost'))}</span><input name="cost" type="number" step="0.001" min="0" value="${m.unit_cost ?? ''}"></label>` : ''}
+      <label class="field req"><span>${esc(t('date'))}</span><input name="when" type="datetime-local" value="${local}" required></label>
+    </div>
+    ${isAdj ? `<div class="hint">${esc(t('adj_hint'))}</div>` : ''}
+    <label class="field"><span>${esc(t('note'))}</span><input name="note" value="${esc(m.note ?? '')}"></label>`;
+  return openModal({
+    title: t('mv_edit_title'), body,
+    onSubmit: async (form) => {
+      const v = Number(form.qty.value);
+      if (!v || (!isAdj && v < 0)) { toast(t('err_required'), true); return false; }
+      await q(sb.rpc('admin_update_movement', {
+        p_id: m.id, p_qty: v,
+        p_unit_cost: form.cost ? (form.cost.value === '' ? null : Number(form.cost.value)) : (m.unit_cost ?? null),
+        p_note: form.note.value.trim() || null,
+        p_date: form.when.value ? new Date(form.when.value).toISOString() : null,
+      }));
+      return true;
+    },
+  });
 }
 
 // =====================================================================
@@ -2673,7 +2709,17 @@ async function pageMovements(el) {
     if (v('#f-from')) qry = qry.gte('created_at', v('#f-from'));
     if (v('#f-to')) qry = qry.lt('created_at', new Date(new Date(v('#f-to')).getTime() + 864e5).toISOString());
     rows = await q(qry);
-    $('#list', el).innerHTML = movementsTable(rows);
+    $('#list', el).innerHTML = movementsTable(rows, { admin: isAdmin() });
+    $$('[data-mv-edit]', el).forEach((b) => { b.onclick = async () => {
+      const m = rows.find((r) => r.id === Number(b.dataset.mvEdit));
+      if (m && await movementEditForm(m)) { toast(t('saved')); load(); }
+    }; });
+    $$('[data-mv-del]', el).forEach((b) => { b.onclick = async () => {
+      const m = rows.find((r) => r.id === Number(b.dataset.mvDel));
+      if (!m || !await confirmBox(m.ref_type === 'transfer' ? `${t('confirm_delete')} ${t('mv_transfer_hint')}` : t('confirm_delete'))) return;
+      try { await q(sb.rpc('admin_delete_movement', { p_id: m.id })); toast(t('deleted')); load(); }
+      catch (e) { toast(errMsg(e), true); }
+    }; });
   };
   $$('.toolbar select, .toolbar input', el).forEach((i) => { i.onchange = () => load().catch((e) => toast(errMsg(e), true)); });
   $('#csv', el).onclick = () => downloadExcel('movements',
