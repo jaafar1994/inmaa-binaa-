@@ -4831,11 +4831,19 @@ async function pageAudit(el) {
         <input type="search" id="f-q" placeholder="${esc(t('search'))}">
         <button class="btn" id="csv">${'⤓ ' + esc(t('export_excel'))}</button>
         <button class="btn sm danger" id="au-clear">🗑 ${esc(t('au_clear'))}</button>
+        <button class="btn sm danger" id="au-del-sel" disabled>🗑 ${esc(t('au_del_sel'))} (<span id="au-sel-n">0</span>)</button>
       </div>
       <div id="list"></div>
     </div>`;
   let rows = [];
+  const sel = new Set(); // ids of the ticked entries
   const v = (id) => $(id, el).value;
+  const syncSel = () => {
+    $('#au-sel-n', el).textContent = sel.size;
+    $('#au-del-sel', el).disabled = !sel.size;
+    const all = $('#au-all', el);
+    if (all) { all.checked = rows.length > 0 && sel.size === rows.length; all.indeterminate = sel.size > 0 && sel.size < rows.length; }
+  };
   const load = async () => {
     let qry = sb.from('audit_log').select('id, created_at, user_id, user_name, action, table_name, record_id, label, changed, old_data, new_data')
       .order('created_at', { ascending: false }).limit(500);
@@ -4847,10 +4855,13 @@ async function pageAudit(el) {
     const term = v('#f-q').trim().replace(/[%_,()]/g, ' ');
     if (term) qry = qry.ilike('label', `%${term}%`);
     rows = await q(qry);
+    sel.clear();
     $('#list', el).innerHTML = rows.length ? `<div class="table-wrap"><table><thead><tr>
+        <th style="width:1%"><input type="checkbox" id="au-all" title="${esc(t('au_sel_all'))}" style="width:auto;accent-color:var(--primary)"></th>
         <th>${esc(t('date'))}</th><th>${esc(t('user'))}</th><th>${esc(t('au_action'))}</th><th>${esc(t('au_section'))}</th><th>${esc(t('au_record'))}</th><th>${esc(t('au_changes'))}</th><th></th>
       </tr></thead><tbody>
       ${rows.map((r) => `<tr>
+        <td><input type="checkbox" data-au-sel="${r.id}" style="width:auto;accent-color:var(--primary)"></td>
         <td style="white-space:nowrap">${esc(dt(r.created_at, true))}</td>
         <td>${esc(r.user_name || t('au_system'))}</td>
         <td>${auditBadge(r.action)}</td>
@@ -4860,6 +4871,10 @@ async function pageAudit(el) {
         <td style="white-space:nowrap"><button class="btn sm" data-au="${r.id}">${esc(t('au_details'))}</button>
           <button class="btn sm danger" data-au-del="${r.id}" title="${esc(t('delete'))}">🗑</button></td></tr>`).join('')}
       </tbody></table></div>${rows.length === 500 ? `<p class="hint">${esc(t('au_limit'))}</p>` : ''}` : `<div class="empty">${esc(t('no_data'))}</div>`;
+    $$('[data-au-sel]', el).forEach((c) => { c.onchange = () => { if (c.checked) sel.add(c.dataset.auSel); else sel.delete(c.dataset.auSel); syncSel(); }; });
+    const all = $('#au-all', el);
+    if (all) all.onchange = () => { $$('[data-au-sel]', el).forEach((c) => { c.checked = all.checked; if (all.checked) sel.add(c.dataset.auSel); else sel.delete(c.dataset.auSel); }); syncSel(); };
+    syncSel();
     $$('[data-au]', el).forEach((b) => { b.onclick = () => auditDetails(rows.find((r) => String(r.id) === b.dataset.au)); });
     $$('[data-au-del]', el).forEach((b) => { b.onclick = async () => {
       if (!await confirmBox(t('confirm_delete'))) return;
@@ -4873,6 +4888,16 @@ async function pageAudit(el) {
     if (!await confirmBox(t('au_clear_confirm').replace('{n}', rows.length))) return;
     try {
       const ids = rows.map((r) => r.id);
+      for (let i = 0; i < ids.length; i += 200) await q(sb.from('audit_log').delete().in('id', ids.slice(i, i + 200)));
+      toast(t('deleted')); await load();
+    } catch (e) { toast(errMsg(e), true); }
+  };
+  // delete only the ticked entries
+  $('#au-del-sel', el).onclick = async () => {
+    if (!sel.size) return;
+    if (!await confirmBox(t('au_del_sel_confirm').replace('{n}', sel.size))) return;
+    try {
+      const ids = [...sel];
       for (let i = 0; i < ids.length; i += 200) await q(sb.from('audit_log').delete().in('id', ids.slice(i, i + 200)));
       toast(t('deleted')); await load();
     } catch (e) { toast(errMsg(e), true); }
