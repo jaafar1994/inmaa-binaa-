@@ -931,6 +931,9 @@ table.rep-modern .rm-av { width: 32px; height: 32px; border-radius: 50%; display
 table.rep-modern .rm-date { display: inline-block; padding: 4px 10px; border-radius: 8px; background: var(--sand-soft); color: var(--text); font-variant-numeric: tabular-nums; font-size: calc(13px * var(--fs, 1)); }
 table.rep-modern .rm-place { display: inline-block; padding: 4px 12px; border-radius: 12px; background: #eef3fb; color: var(--primary); font-weight: 600; font-size: calc(13px * var(--fs, 1)); white-space: normal; }
 table.rep-modern .rm-amt { white-space: nowrap; }
+table.rep-modern .rm-inv { display: inline-block; padding: 4px 10px; border-radius: 8px; border: 1px solid rgba(var(--primary-rgb), .25); color: var(--primary); font-weight: 700; text-decoration: none; font-variant-numeric: tabular-nums; }
+table.rep-modern .rm-inv:hover { background: var(--primary); color: #fff; }
+html[data-theme="dark"] table.rep-modern .rm-inv { color: #9cc3f5; border-color: #2b4a70; }
 table.rep-modern .rm-num { font-weight: 700; font-variant-numeric: tabular-nums; }
 table.rep-modern .rm-cur { color: var(--muted); font-size: .8em; }
 table.rep-modern .rm-pill { display: inline-block; white-space: nowrap; padding: 4px 12px; border-radius: 999px; font-variant-numeric: tabular-nums; }
@@ -943,10 +946,10 @@ table.rep-modern .rm-tot.due { color: #a30d1e; }
 @media screen and (min-width: 761px) {
   table.rep-modern { table-layout: fixed; }
   table.rep-modern tfoot td { background: var(--sand-soft); border-top: 2px solid var(--primary); padding: 16px 12px; }
-  table.rep-modern col.c-sup { width: 20%; } table.rep-modern col.c-date { width: 12%; } table.rep-modern col.c-val { width: 14%; }
-  table.rep-modern col.c-place { width: 24%; } table.rep-modern col.c-amt { width: 15%; }
+  table.rep-modern col.c-sup { width: 17%; } table.rep-modern col.c-inv { width: 11%; } table.rep-modern col.c-date { width: 11%; } table.rep-modern col.c-val { width: 13%; }
+  table.rep-modern col.c-place { width: 22%; } table.rep-modern col.c-amt { width: 13%; }
   table.rep-modern td:first-child { overflow: hidden; text-overflow: ellipsis; }
-  table.rep-modern td:nth-child(4) { white-space: normal; }
+  table.rep-modern td:nth-child(5) { white-space: normal; }
 }
 html[data-theme="dark"] table.rep-modern td { border-bottom-color: #263445; }
 html[data-theme="dark"] table.rep-modern tbody tr:hover { background: #1f2b3b; }
