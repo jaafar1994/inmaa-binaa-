@@ -2474,6 +2474,25 @@ function dashValDonut(rows0, n = 6) {
   </div>`;
 }
 
+// Amounts column chart: [{ label, v (amount), n (orders), href }] — top 6 + others as vertical bars with amounts
+function dashValCols(rows0, n = 6) {
+  const rows = rows0.filter((r) => r.v > 0).sort((a, b) => b.v - a.v);
+  if (!rows.length) return `<div class="empty">${esc(t('no_data'))}</div>`;
+  const list = rows.length <= n + 1 ? rows : [...rows.slice(0, n), { label: `${t('dash_others')} (${rows.length - n})`, v: rows.slice(n).reduce((x, r) => x + r.v, 0), n: rows.slice(n).reduce((x, r) => x + r.n, 0), muted: true }];
+  const COLORS = ['#0b3a75', '#1f6fbf', '#3f9be0', '#b8903f', '#007a3d', '#8a5cc2', '#ce1126'];
+  const total = list.reduce((x, r) => x + r.v, 0);
+  const max = Math.max(...list.map((r) => r.v));
+  const parts = list.map((r, i) => ({ ...r, color: r.muted ? '#b5ab98' : COLORS[i % COLORS.length], pct: Math.round((r.v / total) * 100) }));
+  const tip = (p) => `${p.label}: ${money(p.v)} · ${num(p.n, 0)} ${t('dash_orders_n')} (${p.pct}%)`;
+  return `<div class="val-cols">
+    <div class="vc-plot">${parts.map((p) => `<div class="vc-col" ${p.href ? `onclick="location.hash='${esc(p.href)}'" style="cursor:pointer"` : ''} data-tip="${esc(tip(p))}">
+      <b class="vc-amt">${esc(num(p.v, 3))}</b><small class="vc-pct">${p.pct}%</small>
+      <div class="vc-bar" style="height:${Math.max(3, (p.v / max) * 100)}%;background:${p.color}"></div>
+      <span class="vc-lbl">${esc(p.label)}</span></div>`).join('')}</div>
+    <div class="vc-total">${esc(t('total'))}: <strong>${esc(money(total))}</strong></div>
+  </div>`;
+}
+
 // Supplier balances donut: one segment per supplier (green shades = لنا, red shades = علينا), totals underneath
 function dashBalDonut(rows, fmtAbs) {
   if (!rows.length) return `<div class="empty">${esc(t('no_data'))}</div>`;
@@ -2622,9 +2641,9 @@ async function pageDashboard(el) {
     </div>` : ''}
     ${showSpend || canView('requests') ? `<div class="grid dash-row dash-row-c">
       ${showSpend ? `<div class="card card-pad dash-card"><div class="dash-head"><div><h3>${esc(t('dash_top_sup'))}</h3><small class="dash-sub">${esc(t('dash_top_val_sub'))}</small></div></div>
-        ${dashValDonut(supVal)}</div>` : ''}
+        ${dashValCols(supVal)}</div>` : ''}
       ${showSpend ? `<div class="card card-pad dash-card"><div class="dash-head"><div><h3>${esc(t('dash_top_bld'))}</h3><small class="dash-sub">${esc(t('dash_top_val_sub'))}</small></div></div>
-        ${dashValDonut(bldVal)}</div>` : canView('requests') ? `<div class="card card-pad dash-card"><div class="dash-head"><div><h3>${esc(t('dash_top_bld'))}</h3><small class="dash-sub">${esc(t('dash_top_bld_sub'))}</small></div></div>
+        ${dashValCols(bldVal)}</div>` : canView('requests') ? `<div class="card card-pad dash-card"><div class="dash-head"><div><h3>${esc(t('dash_top_bld'))}</h3><small class="dash-sub">${esc(t('dash_top_bld_sub'))}</small></div></div>
         ${dashBars(bldCount, { fmt: (v) => num(v, 0) })}</div>` : ''}
     </div>` : ''}
   </div>`;
