@@ -964,3 +964,10 @@ html[data-theme="dark"] table.rep-modern .rm-place { background: #1c2b40; color:
 html[data-theme="dark"] table.rep-modern .rm-pill.our { background: #12321f; color: #7fd4a1; }
 html[data-theme="dark"] table.rep-modern .rm-pill.due { background: #3a1419; color: #f29aa4; }
 html[data-theme="dark"] table.rep-modern tfoot td { background: #1a2431; }
+/* Dashboard supplier balances: لنا (green) / علينا (red) */
+.dv-row.our .dv-track i { background: var(--kw-green); }
+.dv-row.due .dv-track i { background: var(--kw-red); }
+.dv-row.our .dv-val { color: var(--kw-green-dark); }
+.dv-row.due .dv-val { color: #a30d1e; }
+html[data-theme="dark"] .dv-row.our .dv-val { color: #7fd4a1; }
+html[data-theme="dark"] .dv-row.due .dv-val { color: #f29aa4; }

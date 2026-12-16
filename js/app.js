@@ -2425,7 +2425,7 @@ function dashBars(rows, { empty = t('no_data'), fmt = money } = {}) {
   const max = Math.max(1, ...rows.map((r) => Math.abs(r.v)));
   return `<div class="dv-bars">${rows.map((r, i) => {
     const tag = r.href ? 'a' : 'div';
-    return `<${tag} class="dv-row${r.muted ? ' muted' : ''}" ${r.href ? `href="${esc(r.href)}"` : ''} data-tip="${esc(r.tip || `${r.label}: ${fmt(r.v)}`)}" style="--i:${i}">
+    return `<${tag} class="dv-row${r.muted ? ' muted' : ''}${r.cls ? ` ${r.cls}` : ''}" ${r.href ? `href="${esc(r.href)}"` : ''} data-tip="${esc(r.tip || `${r.label}: ${fmt(r.v)}`)}" style="--i:${i}">
       <span class="dv-lbl" title="${esc(r.label)}">${esc(r.label)}</span>
       <span class="dv-track"><i style="width:${Math.max(1.5, (Math.abs(r.v) / max) * 100)}%"></i></span>
       <span class="dv-val">${esc(fmt(r.v))}</span></${tag}>`;
@@ -2472,14 +2472,14 @@ function dashTips(el) {
 
 async function pageDashboard(el) {
   const safe = (p, fb) => p.catch(() => fb);
-  const [totals, stockRows, openPO, pendingPR, recent, poRows, balances, prRows] = await Promise.all([
+  const [totals, stockRows, openPO, pendingPR, recent, poRows, supEnts, prRows] = await Promise.all([
     q(sb.from('v_item_totals').select('*').eq('active', true)),
     q(sb.from('v_stock').select('warehouse_id, stock_value')),
     q(sb.from('purchase_orders').select('id', { count: 'exact', head: true }).in('status', ['draft', 'approved', 'sent', 'partially_received'])),
     myInbox().length ? q(sb.from('purchase_requests').select('id', { count: 'exact', head: true }).in('status', myInbox())) : Promise.resolve(0),
     q(sb.from('stock_movements').select('*, items(sku,name_ar,name_en,unit), warehouses(code,name_ar,name_en)').order('created_at', { ascending: false }).limit(8)),
     canView('orders') ? safe(q(sb.from('purchase_orders').select('supplier_id, purchase_order_lines(quantity,unit_price)').not('status', 'in', '(draft,cancelled)')), []) : Promise.resolve([]),
-    safe(supplierBalances(), new Map()),
+    canBalance() ? safe(supplierEntries(), []) : Promise.resolve([]),
     canView('requests') ? safe(q(sb.from('purchase_requests').select('warehouse_id').neq('status', 'cancelled')), []) : Promise.resolve([]),
   ]);
   const low = totals.filter((r) => r.below_reorder && Number(r.reorder_level) > 0);
@@ -2506,7 +2506,12 @@ async function pageDashboard(el) {
     spendAgg.set(o.supplier_id, a);
   });
   const spendRows = topN([...spendAgg].map(([id, a]) => ({ label: supName(id), v: a.v, tip: `${supName(id)}: ${money(a.v)} · ${num(a.n, 0)} ${t('dash_orders_n')}` })));
-  const balRows = topN([...balances].map(([id, v]) => ({ label: supName(id), v })));
+  // each supplier's account balance (as in the supplier statement): positive = علينا (we owe), negative = لنا
+  const netBy = new Map();
+  supEnts.forEach((e) => netBy.set(e.sid, (netBy.get(e.sid) ?? 0) + e.due - e.our));
+  const balFmt = (v) => (Math.abs(v) < 0.0005 ? money(0) : `${money(Math.abs(v))} ${t(v > 0 ? 'ss_due' : 'ss_our')}`);
+  const balRows = [...netBy].filter(([, v]) => Math.abs(v) >= 0.0005).sort((a, b) => Math.abs(b[1]) - Math.abs(a[1]))
+    .map(([id, v]) => ({ label: supName(id), v, cls: v > 0 ? 'due' : 'our', tip: `${supName(id)}: ${balFmt(v)}`, href: canView('reports') && reportTabs().includes('suppliers') ? '#/reports/suppliers' : '' }));
   const showSpend = canView('orders'), showBal = canBalance();
   // most ordered-from suppliers (by number of POs) & most requested plots (by number of PRs)
   const cnt = (n, u) => `${num(n, 0)} ${t(u)}`;
@@ -2552,7 +2557,7 @@ async function pageDashboard(el) {
         <div class="dash-head"><div><h3>${esc(t('dash_sup_title'))}</h3><small class="dash-sub" id="sup-sub">${esc(t(showSpend ? 'dash_sup_spend_sub' : 'dash_sup_bal_sub'))}</small></div>
           ${showSpend && showBal ? `<div class="seg seg-sm" role="tablist"><button type="button" class="on" data-sup="spend">${esc(t('dash_sup_spend'))}</button><button type="button" data-sup="bal">${esc(t('dash_sup_bal'))}</button></div>` : ''}
         </div>
-        <div id="sup-chart">${dashBars(showSpend ? spendRows : balRows)}</div>
+        <div id="sup-chart">${showSpend ? dashBars(spendRows) : dashBars(balRows, { fmt: balFmt })}</div>
       </div>` : ''}
       <div class="card card-pad dash-card">
         <div class="dash-head"><div><h3>${esc(t('dash_bld_title'))}</h3></div>${canView('buildings') ? `<a class="dash-link" href="#/buildings">${esc(t('dash_view_all'))}</a>` : ''}</div>
@@ -2581,7 +2586,7 @@ async function pageDashboard(el) {
       const spend = b.dataset.sup === 'spend';
       $$('[data-sup]', el).forEach((x) => x.classList.toggle('on', x === b));
       $('#sup-sub', el).textContent = t(spend ? 'dash_sup_spend_sub' : 'dash_sup_bal_sub');
-      $('#sup-chart', el).innerHTML = dashBars(spend ? spendRows : balRows);
+      $('#sup-chart', el).innerHTML = spend ? dashBars(spendRows) : dashBars(balRows, { fmt: balFmt });
     };
   });
   dashTips(el);
