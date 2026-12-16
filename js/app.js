@@ -93,7 +93,7 @@ const REPORT_TABS = ['valuation', 'low', 'consumption', 'units', 'movements', 'p
 // supplier statement also needs the supplier-balance permission (it reads the prepayment ledger)
 const canSupStatement = () => can('suppliers') || can('po') || can('finance');
 const reportTabs = () => REPORT_TABS.filter((k) => can(`view_rep_${k}`) && (k !== 'suppliers' || canSupStatement()));
-const canView = (page) => page === 'settings' || (page === 'dashboard' ? can('view_dashboard') : (page === 'audit' ? state.profile?.role === 'admin' : page === 'users' ? can('users') : page === 'reports' ? can('view_reports') && reportTabs().length > 0 : can(`view_${page === 'rfq' ? 'requests' : page === 'returns' ? 'orders' : page}`)));
+const canView = (page) => page === 'settings' || (page === 'dashboard' ? can('view_dashboard') : (page === 'audit' ? state.profile?.role === 'admin' : page === 'users' ? can('users') : page === 'reports' ? can('view_reports') && reportTabs().length > 0 : can(`view_${page === 'rfq' ? 'requests' : page === 'returns' || page === 'invoices' ? 'orders' : page}`)));
 
 function toast(msg, isError = false) {
   const el = document.createElement('div');
@@ -106,7 +106,7 @@ function toast(msg, isError = false) {
 function errMsg(e) {
   const m = e?.message || String(e);
   for (const code of ['INSUFFICIENT_STOCK', 'NOT_ALLOWED', 'OVER_RECEIPT', 'SAME_WAREHOUSE', 'LAST_ADMIN',
-    'PR_NOT_APPROVED', 'INVALID_STATUS', 'PO_NOT_RECEIVABLE', 'NEED_SUPPLIER', 'NEED_PRICES', 'NEED_LINES', 'RFQ_EMPTY', 'NEED_COMMENT', 'NEED_CHEQUE', 'UNIT_MISMATCH', 'DIRECT_NEEDS_UNIT', 'PR_HAS_PO', 'LINE_RECEIVED', 'QTY_BELOW_RECEIVED', 'PO_RECEIVED_WH', 'OVER_RETURN', 'NO_LINES', 'INSUFFICIENT_BALANCE', 'BALANCE_NEED_PO', 'AMOUNT_POSITIVE', 'MV_LINKED_RETURN', 'MV_BELOW_RETURNED', 'MV_NOT_FOUND', 'OLD_XLS', 'NOT_XLSX', 'NO_HEADER', 'EMAIL_DOMAIN_NOT_ALLOWED', 'REMIND_TOO_SOON']) {
+    'PR_NOT_APPROVED', 'INVALID_STATUS', 'PO_NOT_RECEIVABLE', 'NEED_SUPPLIER', 'NEED_PRICES', 'NEED_LINES', 'RFQ_EMPTY', 'NEED_COMMENT', 'NEED_CHEQUE', 'UNIT_MISMATCH', 'DIRECT_NEEDS_UNIT', 'PR_HAS_PO', 'LINE_RECEIVED', 'QTY_BELOW_RECEIVED', 'PO_RECEIVED_WH', 'OVER_RETURN', 'NO_LINES', 'DUP_INVOICE', 'NEED_INVOICE_NO', 'PO_NOT_INVOICEABLE', 'INVOICE_PENDING', 'SELF_APPROVE', 'PINV_HAS_RETURNS', 'INSUFFICIENT_BALANCE', 'BALANCE_NEED_PO', 'AMOUNT_POSITIVE', 'MV_LINKED_RETURN', 'MV_BELOW_RETURNED', 'MV_NOT_FOUND', 'OLD_XLS', 'NOT_XLSX', 'NO_HEADER', 'EMAIL_DOMAIN_NOT_ALLOWED', 'REMIND_TOO_SOON']) {
     if (m.includes(code)) return t(`err_${code}`);
   }
   const dupName = m.match(/DUP_ITEM_NAME:(\S*)/);
@@ -760,6 +760,7 @@ const NAV = [
   { sec: 'sec_purchasing' },
   { k: 'requests', ico: '✎' },
   { k: 'orders', ico: '▤' },
+  { k: 'invoices', ico: '▧' },
   { k: 'suppliers', ico: '☖' },
   { sec: 'sec_admin' },
   { k: 'reports', ico: '▥' },
@@ -987,7 +988,7 @@ function renderLayout() {
 const ROUTES = {
   dashboard: pageDashboard, buildings: pageBuildings, stock: pageStock, movements: pageMovements, items: pageItems,
   categories: pageCategories, warehouses: pageWarehouses, suppliers: pageSuppliers,
-  requests: pageRequests, orders: pageOrders, returns: pageReturnDetail, reports: pageReports, users: pageUsers, rfq: pageRfq, audit: pageAudit,
+  requests: pageRequests, orders: pageOrders, returns: pageReturnDetail, invoices: pageInvoices, reports: pageReports, users: pageUsers, rfq: pageRfq, audit: pageAudit,
   settings: pageSettings,
 };
 
@@ -4191,6 +4192,7 @@ async function pageOrderDetail(el, id) {
   const returns = await q(sb.from('purchase_returns')
     .select('*, creator:profiles!purchase_returns_created_by_fkey(full_name), purchase_return_lines(*, items(sku,name_ar,name_en,unit))')
     .eq('order_id', po.id).order('created_at'));
+  const pinvs = await q(sb.from('purchase_invoices').select('id, number, supplier_invoice_no, invoice_date, total, status').eq('order_id', po.id).order('created_at'));
   const returnedOf = (lineId) => returns.reduce((s2, r) => s2 + r.purchase_return_lines.filter((x) => x.po_line_id === lineId).reduce((s3, x) => s3 + Number(x.quantity), 0), 0);
   const canReturn = po.status !== 'cancelled' && (can('po') || can('receive'))
     && po.purchase_order_lines.some((l) => Number(l.received_qty) - returnedOf(l.id) > 0);
@@ -4210,6 +4212,7 @@ async function pageOrderDetail(el, id) {
         ${s === 'draft' && can('po') ? `<button class="btn danger" data-act="delete">${esc(t('delete'))}</button>` : ''}
         <button class="btn wa-main" data-act="wa">📲 ${esc(t('whatsapp'))}</button>
         ${can('po') && s !== 'cancelled' ? `<button class="btn" data-act="payment">💳 ${esc(t('payment'))}</button>` : ''}
+        ${canInvoice() && PINV_PO_OK.includes(s) ? `<button class="btn" data-act="invoice">🧾 ${esc(t('pinv_new'))}</button>` : ''}
         ${canReturn ? `<button class="btn" data-act="return">↩ ${esc(t('ret_new'))}</button>` : ''}
         ${s !== 'draft' && isAdmin() ? `<button class="btn" data-act="admin-edit">✎ ${esc(t('admin_edit'))}</button>
           <button class="btn danger" data-act="admin-del">✕ ${esc(t('admin_delete'))}</button>` : ''}
@@ -4250,6 +4253,12 @@ async function pageOrderDetail(el, id) {
         ${returns.map((r) => `<tr style="cursor:pointer" data-ret-open="${r.id}"><td><strong>${esc(r.number)}</strong></td><td>${esc(dt(r.return_date))}</td>
           <td>${esc(r.invoice_no ?? '—')}</td><td class="num">${num(r.purchase_return_lines.length, 0)}</td>
           <td class="num">${esc(money(poTotal(r.purchase_return_lines)))}</td><td><a class="btn sm" href="#/returns/${r.id}">${esc(t('view'))}</a></td></tr>`).join('')}
+      </tbody></table></div></div>` : ''}
+    ${pinvs.length ? `<div class="card card-pad no-print" style="margin-top:16px"><h3>🧾 ${esc(t('invoices'))}</h3>
+      <div class="table-wrap"><table><thead><tr><th>${esc(t('pinv_doc'))}</th><th>${esc(t('pinv_sup_no'))}</th><th>${esc(t('pinv_date'))}</th>
+        <th class="num">${esc(t('pinv_total'))}</th><th>${esc(t('pinv_match'))}</th><th></th></tr></thead><tbody>
+        ${pinvs.map((x) => `<tr><td><strong>${esc(x.number)}</strong></td><td>${esc(x.supplier_invoice_no)}</td><td>${esc(dt(x.invoice_date))}</td>
+          <td class="num">${esc(money(x.total))}</td><td>${pinvBadge(x.status)}</td><td><a class="btn sm" href="#/invoices/${x.id}">${esc(t('view'))}</a></td></tr>`).join('')}
       </tbody></table></div></div>` : ''}`;
 
   bindInvoiceLinks($('.meta', el));
@@ -4304,7 +4313,7 @@ async function pageOrderDetail(el, id) {
         const avail = canBalance() ? await supplierBalance(po.supplier_id) : null;
         const ok = await openModal({
           title: `${t('payment')} — ${po.number}`,
-          body: `${avail != null ? `<div class="hint">💰 ${esc(t('sb_available'))}: <strong>${esc(money(avail))}</strong> — ${esc(t('total'))}: <strong>${esc(money(poTotal(po.purchase_order_lines)))}</strong></div>` : ''}
+          body: `${pinvs.some((x) => x.status === 'pending') ? `<div class="notice danger">⚠ ${esc(t('err_INVOICE_PENDING'))}</div>` : ''}${avail != null ? `<div class="hint">💰 ${esc(t('sb_available'))}: <strong>${esc(money(avail))}</strong> — ${esc(t('total'))}: <strong>${esc(money(poTotal(po.purchase_order_lines)))}</strong></div>` : ''}
             ${paymentFieldsHtml(po, { balance: true })}`,
           onOpen: (form) => bindPaymentFields(form),
           onSubmit: async (form) => { if (!checkPayment(form)) return false; await savePayment(form, 'po', po.id, po); return true; },
@@ -4312,35 +4321,13 @@ async function pageOrderDetail(el, id) {
         if (ok) { toast(t('saved')); refresh(); }
         return;
       }
+      if (act === 'invoice') {
+        const newId = await invoiceForm(po.id);
+        if (newId) { toast(t('saved')); location.hash = `#/invoices/${newId}`; }
+        return;
+      }
       if (act === 'return') {
-        const open = po.purchase_order_lines.map((l) => ({ l, max: Number(l.received_qty) - returnedOf(l.id) })).filter((x) => x.max > 0);
-        const ok = await openModal({
-          title: `${t('ret_new')} — ${po.number}`, wide: true,
-          body: `<div class="meta" style="margin-bottom:12px">
-              <div><small>${esc(t('po_doc'))}</small><strong>${esc(po.number)}</strong></div>
-              <div><small>${esc(t('supplier'))}</small>${esc(po.suppliers?.name ?? '')}</div>
-              <div><small>${esc(t('invoice_no'))}</small><strong>${esc(po.invoice_no ?? '—')}</strong></div></div>
-            <label class="field req"><span>${esc(t('ret_date'))}</span><input name="rdate" type="date" value="${today()}" required></label>
-            <div class="table-wrap"><table><thead><tr><th>${esc(t('item'))}</th><th class="num">${esc(t('received'))}</th><th class="num">${esc(t('ret_prev'))}</th>
-              <th class="num">${esc(t('ret_qty'))}</th></tr></thead><tbody>
-              ${open.map(({ l, max }) => `<tr><td>${esc(l.items.sku)} — ${esc(nm(l.items))} <small class="muted">${esc(l.unit || l.items.unit || '')}</small></td>
-                <td class="num">${num(l.received_qty, 3)}</td><td class="num">${num(Number(l.received_qty) - max, 3)}</td>
-                <td class="num"><input type="number" step="any" min="0" max="${max}" data-ret="${l.id}" placeholder="0" style="width:90px"></td></tr>`).join('')}
-            </tbody></table></div>
-            <label class="field"><span>${esc(t('notes'))}</span><textarea name="rnotes" rows="2"></textarea></label>`,
-          submitLabel: t('ret_save'),
-          onSubmit: async (f) => {
-            const lines = [];
-            for (const inp of $$('[data-ret]', f)) {
-              const v = Number(inp.value || 0);
-              if (!v) continue;
-              if (v < 0 || v > Number(inp.max)) { toast(t('err_OVER_RETURN'), true); inp.focus(); return false; }
-              lines.push({ line_id: Number(inp.dataset.ret), qty: v });
-            }
-            if (!lines.length) { toast(t('err_NO_LINES'), true); return false; }
-            return q(sb.rpc('create_purchase_return', { p_order: po.id, p_date: f.rdate.value, p_notes: f.rnotes.value.trim() || null, p_lines: lines }));
-          },
-        });
+        const ok = await returnDialog(po);
         if (ok) { toast(t('saved')); location.hash = `#/returns/${ok}`; }
         return;
       }
@@ -4407,7 +4394,7 @@ async function pageOrderDetail(el, id) {
 async function pageReturnDetail(el, id) {
   if (!id) { location.hash = '#/orders'; return; }
   const r = await q(sb.from('purchase_returns')
-    .select('*, suppliers(name, phone), warehouses(code,name_ar,name_en), purchase_orders(number, order_date), creator:profiles!purchase_returns_created_by_fkey(full_name, signature), purchase_return_lines(*, items(sku,name_ar,name_en,unit))')
+    .select('*, suppliers(name, phone), warehouses(code,name_ar,name_en), purchase_orders(number, order_date), purchase_invoices(number), creator:profiles!purchase_returns_created_by_fkey(full_name, signature), purchase_return_lines(*, items(sku,name_ar,name_en,unit))')
     .eq('id', id).single());
   const ls = r.purchase_return_lines.sort((a, b) => a.id - b.id);
   el.innerHTML = `
@@ -4422,6 +4409,7 @@ async function pageReturnDetail(el, id) {
       <div><small>${esc(t('supplier'))}</small><strong>${esc(r.suppliers?.name ?? '')}</strong>${r.suppliers?.phone ? `<br>${esc(r.suppliers.phone)}` : ''}</div>
       <div><small>${esc(t('invoice_no'))}</small><strong>${esc(r.invoice_no ?? '—')}</strong></div>
       <div><small>${esc(t('po_doc'))}</small><a href="#/orders/${r.order_id}">${esc(r.purchase_orders?.number ?? '')}</a></div>
+      ${r.invoice_id ? `<div><small>${esc(t('pinv_doc'))}</small><a href="#/invoices/${r.invoice_id}">${esc(r.purchase_invoices?.number ?? '')}</a></div>` : ''}
       <div><small>${esc(t('ret_date'))}</small>${esc(dt(r.return_date))}</div>
       <div><small>${esc(t('warehouse'))}</small>${esc(nm(r.warehouses))}</div>
       <div><small>${esc(t('user'))}</small>${esc(r.creator?.full_name ?? '')}</div>
@@ -4450,6 +4438,7 @@ async function pageReturnDetail(el, id) {
           [t('supplier'), `${r.suppliers?.name ?? ''}${r.suppliers?.phone ? `  ${r.suppliers.phone}` : ''}`],
           [t('invoice_no'), r.invoice_no ?? '—'],
           [t('po_doc'), r.purchase_orders?.number ?? ''],
+          ...(r.invoice_id ? [[t('pinv_doc'), r.purchase_invoices?.number ?? '']] : []),
           [t('ret_date'), dt(r.return_date)],
           [t('warehouse'), nm(r.warehouses)],
         ],
@@ -4462,6 +4451,371 @@ async function pageReturnDetail(el, id) {
       const a = document.createElement('a'); a.href = URL.createObjectURL(file); a.download = file.name;
       document.body.appendChild(a); a.click(); a.remove();
       setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    } catch (e) { toast(errMsg(e), true); } finally { b.disabled = false; }
+  }; });
+}
+
+// =====================================================================
+//  Purchase invoices (فواتير المشتريات) + 3-way matching
+//  PO (ordered qty & price) ↔ receipt (received − returns) ↔ supplier invoice.
+//  Matched invoices are accepted automatically; mismatched ones wait for approval
+//  (and the PO can't be marked paid meanwhile). Rules live in supabase/purchase_invoices.sql
+// =====================================================================
+const PINV_ST = { matched: 'ok', pending: 'warn', approved: 'info', rejected: 'danger' };
+const pinvBadge = (s) => `<span class="badge ${PINV_ST[s] ?? ''}">${esc(t(`pinv_st_${s}`))}</span>`;
+const PINV_PO_OK = ['approved', 'sent', 'partially_received', 'received'];
+const canInvoice = () => can('po') || can('finance');
+const canDecideInv = () => can('approve') || can('finance');
+const r3 = (v) => Math.round(Number(v || 0) * 1000) / 1000;
+const flagBadges = (fl = []) => (fl.length ? fl.map((f) => `<span class="badge danger">${esc(t(`pinv_f_${f}`))}</span>`).join(' ') : `<span class="badge ok">✓ ${esc(t('pinv_ok'))}</span>`);
+const retTotal = (rets) => rets.reduce((s, r) => s + poTotal(r.purchase_return_lines), 0);
+
+// what is already billed / returned for each PO line (other invoices that are not rejected)
+async function poMatchContext(poId, exceptInv = null) {
+  const [invs, rets] = await Promise.all([
+    q(sb.from('purchase_invoices').select('id, status, purchase_invoice_lines(po_line_id, quantity)').eq('order_id', poId)),
+    q(sb.from('purchase_returns').select('id, invoice_id, purchase_return_lines(po_line_id, quantity)').eq('order_id', poId)),
+  ]);
+  const billed = {}; const retFree = {}; const retAll = {};
+  invs.filter((i) => i.status !== 'rejected' && i.id !== exceptInv).forEach((i) => i.purchase_invoice_lines.forEach((x) => { billed[x.po_line_id] = (billed[x.po_line_id] ?? 0) + Number(x.quantity); }));
+  rets.forEach((r) => r.purchase_return_lines.forEach((x) => {
+    retAll[x.po_line_id] = (retAll[x.po_line_id] ?? 0) + Number(x.quantity);
+    if (!r.invoice_id) retFree[x.po_line_id] = (retFree[x.po_line_id] ?? 0) + Number(x.quantity);
+  }));
+  return { billed, retFree, retAll, invs, rets };
+}
+
+// pick a PO that can be invoiced
+async function pickPoForInvoice() {
+  const pos = await q(sb.from('purchase_orders').select('id, number, order_date, invoice_no, suppliers(name)')
+    .in('status', PINV_PO_OK).order('created_at', { ascending: false }));
+  if (!pos.length) { toast(t('pinv_no_po'), true); return null; }
+  return openModal({
+    title: t('pinv_new'),
+    body: `<label class="field req"><span>${esc(t('po_doc'))}</span><select name="po" required>
+      ${options(pos, { label: (p) => `${p.number} — ${p.suppliers?.name ?? ''} — ${dt(p.order_date)}`, empty: '—' })}</select></label>`,
+    submitLabel: t('pinv_next'),
+    onOpen: (form) => searchableSelect(form.po),
+    onSubmit: async (form) => Number(form.po.value),
+  });
+}
+
+async function invoiceForm(poId) {
+  const po = await q(sb.from('purchase_orders')
+    .select('*, suppliers(name), purchase_order_lines(*, items(sku,name_ar,name_en,unit))').eq('id', poId).single());
+  if (!PINV_PO_OK.includes(po.status)) { toast(t('err_PO_NOT_INVOICEABLE'), true); return null; }
+  const ls = po.purchase_order_lines.sort((a, b) => a.id - b.id);
+  const ctx = await poMatchContext(po.id);
+  const rows = ls.map((l) => {
+    const bb = ctx.billed[l.id] ?? 0;
+    const net = Number(l.received_qty) - (ctx.retFree[l.id] ?? 0);
+    return { l, bb, net, def: Math.max(0, r3(Math.min(Number(l.quantity), net) - bb)) };
+  });
+  return openModal({
+    title: `${t('pinv_new')} — ${po.number}`, wide: true,
+    body: `<div class="meta" style="margin-bottom:12px">
+        <div><small>${esc(t('po_doc'))}</small><strong>${esc(po.number)}</strong></div>
+        <div><small>${esc(t('supplier'))}</small>${esc(po.suppliers?.name ?? '')}</div>
+        <div><small>${esc(t('total'))} (${esc(t('po_doc'))})</small>${esc(money(poTotal(ls)))}</div></div>
+      <div class="form-grid">
+        <label class="field req"><span>${esc(t('pinv_sup_no'))}</span><input name="inv_no" value="${esc(ctx.invs.length ? '' : po.invoice_no ?? '')}" required></label>
+        <label class="field req"><span>${esc(t('pinv_date'))}</span><input type="date" name="inv_date" value="${today()}" required></label>
+        <label class="field"><span>${esc(t('pinv_due'))}</span><input type="date" name="due_date"></label>
+        <label class="field req"><span>${esc(t('pinv_total'))}</span><input type="number" step="any" min="0" name="inv_total" required></label>
+        <div class="field"><span>${esc(t('supplier_invoice'))}</span>
+          <div class="inv-file"><label class="btn sm inv-pick">⤒ ${esc(t('upload_invoice'))}
+            <input type="file" name="invoice_file" accept=".pdf,image/*" hidden></label><span class="inv-chosen muted"></span></div>
+          <small class="muted">${esc(t('invoice_hint'))}</small></div>
+        <label class="field full"><span>${esc(t('notes'))}</span><input name="notes"></label></div>
+      <p class="hint">${esc(t('pinv_hint'))}</p>
+      <div class="table-wrap"><table><thead><tr><th class="ln-col">${esc(t('line_no'))}</th><th>${esc(t('item'))}</th>
+        <th class="num">${esc(t('pinv_po_qty'))}</th><th class="num">${esc(t('pinv_recv'))}</th><th class="num">${esc(t('pinv_billed'))}</th>
+        <th class="num">${esc(t('pinv_qty'))}</th><th class="num">${esc(t('pinv_po_price'))}</th><th class="num">${esc(t('pinv_price'))}</th>
+        <th class="num">${esc(t('total'))}</th><th>${esc(t('pinv_result'))}</th></tr></thead><tbody>
+        ${rows.map(({ l, bb, net, def }, i) => `<tr data-pl="${l.id}"><td class="ln">${i + 1}</td>
+          <td>${esc(l.items.sku)} — ${esc(nm(l.items))} <small class="muted">${esc(l.unit || l.items.unit || '')}</small></td>
+          <td class="num">${num(l.quantity, 3)}</td><td class="num">${num(net, 3)}</td><td class="num">${num(bb, 3)}</td>
+          <td class="num"><input type="number" step="any" min="0" data-q value="${def || ''}" placeholder="0" style="width:75px"></td>
+          <td class="num">${num(l.unit_price)}</td>
+          <td class="num"><input type="number" step="any" min="0" data-p value="${r3(l.unit_price)}" style="width:85px"></td>
+          <td class="num" data-lt></td><td data-fl style="white-space:normal;min-width:110px"></td></tr>`).join('')}
+      </tbody><tfoot><tr><td colspan="8">${esc(t('pinv_lines_total'))}</td><td class="num" id="pinv-lt"></td><td></td></tr></tfoot></table></div>
+      <div id="pinv-sum" style="margin-top:12px"></div>`,
+    submitLabel: t('pinv_save'),
+    onOpen: (form) => {
+      bindInvoiceFields(form);
+      const calc = () => {
+        let tot = 0; let bad = 0;
+        rows.forEach(({ l, bb, net }) => {
+          const tr = $(`tr[data-pl="${l.id}"]`, form);
+          const qv = Number($('[data-q]', tr).value || 0); const pv = Number($('[data-p]', tr).value || 0);
+          const fl = [];
+          if (qv > 0) {
+            if (bb + qv > Number(l.quantity) + 1e-9) fl.push('over_po');
+            if (bb + qv > net + 1e-9) fl.push('over_received');
+            if (r3(pv) !== r3(l.unit_price)) fl.push('price');
+          }
+          bad += fl.length; tot += r3(qv * pv);
+          $('[data-lt]', tr).textContent = qv > 0 ? num(qv * pv) : '';
+          $('[data-fl]', tr).innerHTML = qv > 0 ? flagBadges(fl) : '';
+        });
+        tot = r3(tot);
+        $('#pinv-lt', form).textContent = money(tot);
+        const it = form.inv_total.value === '' ? null : r3(form.inv_total.value);
+        const totBad = it != null && it !== tot;
+        $('#pinv-sum', form).innerHTML = bad || totBad
+          ? `<div class="notice danger">⚠ ${esc(t('pinv_will_pending'))}${totBad ? `<br>${esc(t('pinv_f_total'))}: ${esc(money(it))} ≠ ${esc(money(tot))} (${esc(t('pinv_diff'))} ${esc(money(it - tot))})` : ''}</div>`
+          : it != null ? `<div class="notice">✓ ${esc(t('pinv_will_match'))}</div>` : '';
+      };
+      form.addEventListener('input', calc);
+      calc();
+    },
+    onSubmit: async (form) => {
+      const lines = rows.map(({ l }) => {
+        const tr = $(`tr[data-pl="${l.id}"]`, form);
+        return { line_id: l.id, qty: Number($('[data-q]', tr).value || 0), price: Number($('[data-p]', tr).value || 0) };
+      }).filter((x) => x.qty > 0);
+      if (!lines.length) { toast(t('err_NO_LINES'), true); return false; }
+      if (lines.some((x) => x.price < 0) || Number(form.inv_total.value) < 0) { toast(t('err_AMOUNT_POSITIVE'), true); return false; }
+      const file = await uploadDoc(form.invoice_file, `pinv/${po.id}`);
+      return q(sb.rpc('create_purchase_invoice', {
+        p_order: po.id, p_inv_no: form.inv_no.value.trim(), p_date: form.inv_date.value, p_due: form.due_date.value || null,
+        p_total: Number(form.inv_total.value), p_notes: form.notes.value.trim() || null, p_lines: lines,
+        p_path: file?.path ?? null, p_name: file?.name ?? null,
+      }));
+    },
+  });
+}
+
+// Return invoice (فاتورة مرتجع) dialog — from a PO, optionally tied to one of its purchase invoices
+async function returnDialog(po, invoiceId = null) {
+  const ctx = await poMatchContext(po.id);
+  const invs = ctx.invs.filter((i) => i.status !== 'rejected');
+  const invRows = invs.length ? await q(sb.from('purchase_invoices').select('id, number, supplier_invoice_no').in('id', invs.map((i) => i.id))) : [];
+  const invLeft = (invId, lineId) => {
+    const inv = invs.find((i) => i.id === invId);
+    if (!inv) return Infinity;
+    const billed = inv.purchase_invoice_lines.filter((x) => x.po_line_id === lineId).reduce((s, x) => s + Number(x.quantity), 0);
+    const back = ctx.rets.filter((r) => r.invoice_id === invId).reduce((s, r) => s + r.purchase_return_lines.filter((x) => x.po_line_id === lineId).reduce((s2, x) => s2 + Number(x.quantity), 0), 0);
+    return billed - back;
+  };
+  const open = po.purchase_order_lines.map((l) => ({ l, max: Number(l.received_qty) - (ctx.retAll[l.id] ?? 0) })).filter((x) => x.max > 0);
+  if (!open.length) { toast(t('err_OVER_RETURN'), true); return null; }
+  return openModal({
+    title: `${t('ret_new')} — ${po.number}`, wide: true,
+    body: `<div class="meta" style="margin-bottom:12px">
+        <div><small>${esc(t('po_doc'))}</small><strong>${esc(po.number)}</strong></div>
+        <div><small>${esc(t('supplier'))}</small>${esc(po.suppliers?.name ?? '')}</div>
+        <div><small>${esc(t('invoice_no'))}</small><strong id="ret-invno">${esc(po.invoice_no ?? '—')}</strong></div></div>
+      <div class="form-grid">
+        <label class="field req"><span>${esc(t('ret_date'))}</span><input name="rdate" type="date" value="${today()}" required></label>
+        ${invRows.length ? `<label class="field"><span>${esc(t('pinv_link'))}</span><select name="rinv"><option value="">—</option>
+          ${invRows.map((i) => `<option value="${i.id}" ${i.id === invoiceId ? 'selected' : ''}>${esc(i.number)} — ${esc(i.supplier_invoice_no)}</option>`).join('')}</select></label>` : ''}
+      </div>
+      <div class="table-wrap"><table><thead><tr><th>${esc(t('item'))}</th><th class="num">${esc(t('received'))}</th><th class="num">${esc(t('ret_prev'))}</th>
+        <th class="num">${esc(t('ret_max'))}</th><th class="num">${esc(t('ret_qty'))}</th></tr></thead><tbody>
+        ${open.map(({ l, max }) => `<tr><td>${esc(l.items.sku)} — ${esc(nm(l.items))} <small class="muted">${esc(l.unit || l.items.unit || '')}</small></td>
+          <td class="num">${num(l.received_qty, 3)}</td><td class="num">${num(Number(l.received_qty) - max, 3)}</td><td class="num" data-max></td>
+          <td class="num"><input type="number" step="any" min="0" data-ret="${l.id}" data-rmax="${max}" placeholder="0" style="width:90px"></td></tr>`).join('')}
+      </tbody></table></div>
+      <label class="field"><span>${esc(t('notes'))}</span><textarea name="rnotes" rows="2"></textarea></label>`,
+    submitLabel: t('ret_save'),
+    onOpen: (form) => {
+      const sync = () => {
+        const invId = Number(form.rinv?.value || 0) || null;
+        const inv = invRows.find((i) => i.id === invId);
+        $('#ret-invno', form).textContent = inv ? inv.supplier_invoice_no : (po.invoice_no ?? '—');
+        $$('[data-ret]', form).forEach((inp) => {
+          const m = Math.max(0, Math.min(Number(inp.dataset.rmax), invId ? invLeft(invId, Number(inp.dataset.ret)) : Infinity));
+          inp.max = m; $('[data-max]', inp.closest('tr')).textContent = num(m, 3);
+        });
+      };
+      form.rinv?.addEventListener('change', sync);
+      sync();
+    },
+    onSubmit: async (f) => {
+      const lines = [];
+      for (const inp of $$('[data-ret]', f)) {
+        const v = Number(inp.value || 0);
+        if (!v) continue;
+        if (v < 0 || v > Number(inp.max)) { toast(t('err_OVER_RETURN'), true); inp.focus(); return false; }
+        lines.push({ line_id: Number(inp.dataset.ret), qty: v });
+      }
+      if (!lines.length) { toast(t('err_NO_LINES'), true); return false; }
+      const inv = Number(f.rinv?.value || 0) || null;
+      return q(sb.rpc('create_purchase_return', { p_order: po.id, p_date: f.rdate.value, p_notes: f.rnotes.value.trim() || null, p_lines: lines, ...(inv ? { p_invoice: inv } : {}) }));
+    },
+  });
+}
+
+async function pageInvoices(el, id) {
+  if (id) return pageInvoiceDetail(el, Number(id));
+  const rows = await q(sb.from('purchase_invoices')
+    .select('*, suppliers(name), purchase_orders(number), purchase_returns(id, purchase_return_lines(quantity, unit_price))')
+    .order('created_at', { ascending: false }));
+  const pend = rows.filter((r) => r.status === 'pending').length;
+  el.innerHTML = `
+    <div class="page-head"><h1>${esc(t('invoices'))}</h1>
+      <button class="btn" id="csv">${'⤓ ' + esc(t('export_excel'))}</button>
+      ${canInvoice() ? `<button class="btn primary" id="add">+ ${esc(t('pinv_new'))}</button>` : ''}</div>
+    ${pend ? `<div class="notice">⚠ ${esc(t('pinv_pending_count'))}: <strong>${pend}</strong></div>` : ''}
+    <div class="card">
+      <div class="toolbar"><select id="f-st"><option value="">${esc(t('status'))}: ${esc(t('all'))}</option>
+        ${Object.keys(PINV_ST).map((s) => `<option value="${s}">${esc(t(`pinv_st_${s}`))}</option>`).join('')}
+      </select><input id="search" placeholder="${esc(t('search'))}"></div>
+      <div class="table-wrap"><table><thead><tr>
+        <th>${esc(t('number'))}</th><th>${esc(t('pinv_sup_no'))}</th><th>${esc(t('supplier'))}</th><th>${esc(t('po_doc'))}</th>
+        <th>${esc(t('pinv_date'))}</th><th>${esc(t('pinv_due'))}</th><th class="num">${esc(t('pinv_total'))}</th><th class="num">${esc(t('ret_docs'))}</th>
+        <th class="num">${esc(t('pinv_net'))}</th><th>${esc(t('pinv_match'))}</th></tr></thead>
+        <tbody id="tbody"></tbody></table></div>
+    </div>`;
+  let list = rows;
+  const draw = () => {
+    const st = $('#f-st', el).value;
+    const term = $('#search', el).value.trim().toLowerCase();
+    list = rows.filter((r) => (!st || r.status === st) && (!term || `${r.number} ${r.supplier_invoice_no} ${r.suppliers?.name} ${r.purchase_orders?.number}`.toLowerCase().includes(term)));
+    $('#tbody', el).innerHTML = list.length ? list.map((r) => { const rt = retTotal(r.purchase_returns); return `<tr style="cursor:pointer" data-id="${r.id}">
+      <td><strong>${esc(r.number)}</strong></td><td>${esc(r.supplier_invoice_no)}</td><td>${esc(r.suppliers?.name)}</td><td>${esc(r.purchase_orders?.number)}</td>
+      <td>${esc(dt(r.invoice_date))}</td><td>${esc(dt(r.due_date))}</td><td class="num">${num(r.total)}</td><td class="num">${rt ? num(rt) : '—'}</td>
+      <td class="num">${num(Number(r.total) - rt)}</td><td>${pinvBadge(r.status)}</td></tr>`; }).join('') : `<tr><td colspan="99" class="empty">${esc(t('no_data'))}</td></tr>`;
+  };
+  draw();
+  $('#f-st', el).onchange = draw; $('#search', el).oninput = draw;
+  $('#tbody', el).onclick = (e) => { const tr = e.target.closest('tr[data-id]'); if (tr) location.hash = `#/invoices/${tr.dataset.id}`; };
+  $('#csv', el).onclick = () => downloadExcel('purchase_invoices',
+    [t('number'), t('pinv_sup_no'), t('supplier'), t('po_doc'), t('pinv_date'), t('pinv_due'), t('pinv_total'), t('ret_docs'), t('pinv_net'), t('pinv_match')],
+    list.map((r) => { const rt = retTotal(r.purchase_returns); return [r.number, r.supplier_invoice_no, r.suppliers?.name, r.purchase_orders?.number, xlDate(r.invoice_date), xlDate(r.due_date),
+      Number(r.total), rt, Number(r.total) - rt, t(`pinv_st_${r.status}`)]; }), t('invoices'));
+  $('#add', el)?.addEventListener('click', async () => {
+    const poId = await pickPoForInvoice();
+    if (!poId) return;
+    const newId = await invoiceForm(poId);
+    if (newId) { toast(t('saved')); location.hash = `#/invoices/${newId}`; }
+  });
+}
+
+async function pageInvoiceDetail(el, id) {
+  const r = await q(sb.from('purchase_invoices')
+    .select('*, suppliers(name, phone), purchase_orders(id, number, status, paid), creator:profiles!purchase_invoices_created_by_fkey(full_name, signature), decider:profiles!purchase_invoices_decided_by_fkey(full_name, signature), purchase_invoice_lines(*, items(sku,name_ar,name_en,unit))')
+    .eq('id', id).single());
+  const ls = r.purchase_invoice_lines.sort((a, b) => a.id - b.id);
+  const rets = await q(sb.from('purchase_returns').select('*, purchase_return_lines(quantity, unit_price)').eq('invoice_id', r.id).order('created_at'));
+  const rt = retTotal(rets);
+  const diff = r3(Number(r.total) - Number(r.lines_total));
+  const pending = r.status === 'pending';
+  const canRet = ['matched', 'approved'].includes(r.status) && (can('po') || can('receive')) && r.purchase_orders?.status !== 'cancelled';
+  const mine = r.created_by === state.profile?.id && !isAdmin();
+  el.innerHTML = `
+    <div class="page-head"><a class="btn no-print" href="#/invoices">${state.lang === 'ar' ? '→' : '←'} ${esc(t('back'))}</a>
+      <h1>${esc(t('pinv_doc'))} — ${esc(r.number)} ${pinvBadge(r.status)}</h1>
+      <div class="btn-row">
+        ${pending && canDecideInv() && !mine ? `<button class="btn primary" data-act="approve">✓ ${esc(t('pinv_approve'))}</button>
+          <button class="btn danger" data-act="reject">✕ ${esc(t('pinv_reject'))}</button>` : ''}
+        ${pending && (canInvoice() || canDecideInv()) ? `<button class="btn" data-act="rematch">⟳ ${esc(t('pinv_rematch'))}</button>` : ''}
+        ${canRet ? `<button class="btn" data-act="return">↩ ${esc(t('ret_new'))}</button>` : ''}
+        ${isAdmin() ? `<button class="btn danger" data-act="delete">✕ ${esc(t('admin_delete'))}</button>` : ''}
+        <button class="btn" data-act="pdf">⤓ ${esc(t('export_pdf'))}</button>
+        <button class="btn" data-act="excel">⤓ ${esc(t('export_excel'))}</button>
+        <button class="btn" onclick="window.print()">${esc(t('print'))}</button>
+      </div></div>
+    ${pending ? `<div class="notice danger">⚠ ${esc(t('pinv_pending_note'))}${mine && canDecideInv() ? ` ${esc(t('pinv_not_self'))}` : ''}</div>` : ''}
+    <div class="card card-pad" style="margin-bottom:16px"><div class="meta">
+      <div><small>${esc(t('supplier'))}</small><strong>${esc(r.suppliers?.name ?? '')}</strong>${r.suppliers?.phone ? `<br>${esc(r.suppliers.phone)}` : ''}</div>
+      <div><small>${esc(t('pinv_sup_no'))}</small><strong>${esc(r.supplier_invoice_no)}</strong>
+        ${r.file_path ? `<button type="button" class="btn sm no-print" data-inv="${esc(r.file_path)}">📄 ${esc(t('view_invoice'))}</button>` : ''}</div>
+      <div><small>${esc(t('po_doc'))}</small><a href="#/orders/${r.order_id}">${esc(r.purchase_orders?.number ?? '')}</a> ${r.purchase_orders ? paidBadge(r.purchase_orders) : ''}</div>
+      <div><small>${esc(t('pinv_date'))}</small>${esc(dt(r.invoice_date))}</div>
+      <div><small>${esc(t('pinv_due'))}</small>${esc(dt(r.due_date))}</div>
+      <div><small>${esc(t('user'))}</small>${esc(r.creator?.full_name ?? '')} <small class="muted">${esc(dt(r.created_at, true))}</small></div>
+      ${r.decided_by ? `<div><small>${esc(t(`pinv_st_${r.status}`))}</small>${esc(r.decider?.full_name ?? '')} <small class="muted">${esc(dt(r.decided_at, true))}</small>
+        ${r.decision_note ? `<br>${esc(r.decision_note)}` : ''}</div>` : ''}
+      ${r.notes ? `<div><small>${esc(t('notes'))}</small>${esc(r.notes)}</div>` : ''}
+    </div></div>
+    <div class="card"><div class="card-pad"><h3>${esc(t('pinv_3way'))}</h3><p class="hint">${esc(t('pinv_hint'))}</p></div>
+    <div class="table-wrap"><table><thead><tr>
+      <th class="ln-col">${esc(t('line_no'))}</th><th>${esc(t('item'))}</th><th class="num">${esc(t('pinv_po_qty'))}</th><th class="num">${esc(t('pinv_recv'))}</th>
+      <th class="num">${esc(t('pinv_billed'))}</th><th class="num">${esc(t('pinv_qty'))}</th><th>${esc(t('unit'))}</th><th class="num">${esc(t('pinv_po_price'))}</th>
+      <th class="num">${esc(t('pinv_price'))}</th><th class="num">${esc(t('total'))}</th><th>${esc(t('pinv_result'))}</th></tr></thead><tbody>
+      ${ls.map((x, i) => `<tr><td class="ln">${i + 1}</td><td>${esc(x.items?.sku)} — ${esc(nm(x.items))}</td>
+        <td class="num">${num(x.po_qty, 3)}</td><td class="num">${num(x.received_qty, 3)}</td><td class="num">${num(x.billed_before, 3)}</td>
+        <td class="num ${x.flags.some((f) => f !== 'price') ? 'neg' : ''}">${num(x.quantity, 3)}</td><td>${esc(x.unit || x.items?.unit || '')}</td>
+        <td class="num">${num(x.po_price)}</td><td class="num ${x.flags.includes('price') ? 'neg' : ''}">${num(x.unit_price)}</td>
+        <td class="num">${num(x.quantity * x.unit_price)}</td><td style="white-space:normal;min-width:110px">${flagBadges(x.flags)}</td></tr>`).join('')}
+    </tbody><tfoot>
+      <tr><td colspan="9">${esc(t('pinv_lines_total'))}</td><td class="num">${esc(money(r.lines_total))}</td><td></td></tr>
+      <tr><td colspan="9">${esc(t('pinv_total'))}</td><td class="num ${diff ? 'neg' : ''}">${esc(money(r.total))}</td><td>${diff ? `<span class="badge danger">${esc(t('pinv_f_total'))} (${esc(t('pinv_diff'))} ${esc(num(diff))})</span>` : flagBadges([])}</td></tr>
+      ${rt ? `<tr><td colspan="9">${esc(t('ret_docs'))}</td><td class="num">− ${esc(money(rt))}</td><td></td></tr>
+        <tr><td colspan="9">${esc(t('pinv_net'))}</td><td class="num"><strong>${esc(money(Number(r.total) - rt))}</strong></td><td></td></tr>` : ''}
+    </tfoot></table></div></div>
+    ${rets.length ? `<div class="card card-pad no-print" style="margin-top:16px"><h3>↩ ${esc(t('ret_docs'))}</h3>
+      <div class="table-wrap"><table><thead><tr><th>${esc(t('ret_doc'))}</th><th>${esc(t('date'))}</th><th class="num">${esc(t('total'))}</th><th></th></tr></thead><tbody>
+      ${rets.map((x) => `<tr><td><strong>${esc(x.number)}</strong></td><td>${esc(dt(x.return_date))}</td><td class="num">${esc(money(poTotal(x.purchase_return_lines)))}</td>
+        <td><a class="btn sm" href="#/returns/${x.id}">${esc(t('view'))}</a></td></tr>`).join('')}</tbody></table></div></div>` : ''}
+    <div class="card card-pad" style="margin-top:16px">${sigGrid([{ label: t('pinv_by'), name: r.creator?.full_name, sig: r.creator?.signature, at: r.created_at },
+      { label: t('pinv_decider'), name: r.decider?.full_name, sig: r.decider?.signature, at: r.decided_at }])}</div>`;
+
+  bindInvoiceLinks(el);
+  const refresh = () => pageInvoiceDetail(el, id);
+  $$('[data-act]', el).forEach((b) => { b.onclick = async () => {
+    const act = b.dataset.act;
+    try {
+      if (act === 'approve' || act === 'reject') {
+        const ok = await openModal({
+          title: `${t(act === 'approve' ? 'pinv_approve' : 'pinv_reject')} — ${r.number}`,
+          body: `<label class="field req"><span>${esc(t(act === 'approve' ? 'pinv_approve_why' : 'pinv_reject_why'))}</span><textarea name="note" rows="3" required></textarea></label>`,
+          onSubmit: async (f) => q(sb.rpc('purchase_invoice_decide', { p_id: r.id, p_action: act, p_note: f.note.value.trim() })).then(() => true),
+        });
+        if (ok) { toast(t('saved')); refresh(); }
+        return;
+      }
+      if (act === 'rematch') {
+        const st = await q(sb.rpc('purchase_invoice_rematch', { p_id: r.id }));
+        toast(`${t('pinv_match')}: ${t(`pinv_st_${st}`)}`); refresh(); return;
+      }
+      if (act === 'return') {
+        const po = await q(sb.from('purchase_orders').select('*, suppliers(name), purchase_order_lines(*, items(sku,name_ar,name_en,unit))').eq('id', r.order_id).single());
+        po.purchase_order_lines.sort((a, b) => a.id - b.id);
+        const newId = await returnDialog(po, r.id);
+        if (newId) { toast(t('saved')); location.hash = `#/returns/${newId}`; }
+        return;
+      }
+      if (act === 'delete') {
+        if (!(await confirmBox(`${t('admin_delete')} — ${r.number}؟`))) return;
+        await q(sb.rpc('purchase_invoice_delete', { p_id: r.id }));
+        toast(t('deleted')); location.hash = '#/invoices'; return;
+      }
+      if (act === 'excel') {
+        downloadExcel(r.number, [t('line_no'), t('sku'), t('item'), t('pinv_po_qty'), t('pinv_recv'), t('pinv_billed'), t('pinv_qty'), t('unit'), t('pinv_po_price'), t('pinv_price'), t('total'), t('pinv_result')],
+          ls.map((x, i) => [i + 1, x.items?.sku, nm(x.items), Number(x.po_qty), Number(x.received_qty), Number(x.billed_before), Number(x.quantity), x.unit || x.items?.unit,
+            Number(x.po_price), Number(x.unit_price), Number(x.quantity) * Number(x.unit_price), x.flags.length ? x.flags.map((f) => t(`pinv_f_${f}`)).join('، ') : t('pinv_ok')]),
+          `${t('pinv_doc')} ${r.number} — ${r.suppliers?.name ?? ''} — ${t('pinv_sup_no')}: ${r.supplier_invoice_no}`);
+        return;
+      }
+      if (act === 'pdf') {
+        b.disabled = true;
+        const file = await renderDocPdf({
+          number: r.number, title: t('pinv_doc'), fileName: `${r.number}.pdf`,
+          meta: [
+            [t('supplier'), r.suppliers?.name ?? ''],
+            [t('pinv_sup_no'), r.supplier_invoice_no],
+            [t('po_doc'), r.purchase_orders?.number ?? ''],
+            [t('pinv_date'), dt(r.invoice_date)],
+            [t('pinv_match'), t(`pinv_st_${r.status}`)],
+          ],
+          cols: [['#', 0.05, 'start'], [t('item'), 0.33, 'start'], [t('pinv_po_qty'), 0.1, 'end'], [t('pinv_recv'), 0.1, 'end'], [t('pinv_qty'), 0.1, 'end'],
+            [t('pinv_price'), 0.12, 'end'], [t('total'), 0.12, 'end'], [t('pinv_result'), 0.08, 'start']],
+          rows: ls.map((x, i) => [i + 1, `${x.items?.sku ?? ''} — ${nm(x.items)}`, num(x.po_qty, 3), num(x.received_qty, 3), num(x.quantity, 3), num(x.unit_price),
+            num(Number(x.quantity) * Number(x.unit_price)), x.flags.length ? '⚠' : '✓']),
+          total: { label: t('pinv_total'), value: money(r.total) },
+          notes: [diff ? `${t('pinv_f_total')}: ${t('pinv_lines_total')} ${money(r.lines_total)}` : '', rt ? `${t('ret_docs')}: − ${money(rt)} — ${t('pinv_net')}: ${money(Number(r.total) - rt)}` : '',
+            r.decision_note ? `${t(`pinv_st_${r.status}`)}: ${r.decision_note}` : '', r.notes ? `${t('notes')}: ${r.notes}` : ''],
+          sigs: [{ label: t('pinv_by'), name: r.creator?.full_name, sig: r.creator?.signature, at: r.created_at },
+            ...(r.decided_by ? [{ label: t('pinv_decider'), name: r.decider?.full_name, sig: r.decider?.signature, at: r.decided_at }] : [])],
+        });
+        const a = document.createElement('a'); a.href = URL.createObjectURL(file); a.download = file.name;
+        document.body.appendChild(a); a.click(); a.remove();
+        setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+      }
     } catch (e) { toast(errMsg(e), true); } finally { b.disabled = false; }
   }; });
 }
@@ -5178,7 +5532,7 @@ async function pageUsers(el) {
 //  Activity log (سجل النشاط): every add / edit / delete by any user — admin only
 //  Rows are written by the database trigger public.audit_row() (supabase/audit_log.sql)
 // =====================================================================
-const AUDIT_TABLES = ['purchase_requests', 'purchase_request_lines', 'purchase_orders', 'purchase_order_lines', 'purchase_returns', 'purchase_return_lines', 'rfqs', 'rfq_lines', 'rfq_suppliers', 'rfq_quotes',
+const AUDIT_TABLES = ['purchase_requests', 'purchase_request_lines', 'purchase_orders', 'purchase_order_lines', 'purchase_returns', 'purchase_return_lines', 'purchase_invoices', 'purchase_invoice_lines', 'rfqs', 'rfq_lines', 'rfq_suppliers', 'rfq_quotes',
   'stock_movements', 'items', 'categories', 'warehouses', 'buildings', 'building_units', 'unit_warranties', 'unit_items', 'suppliers', 'supplier_items', 'supplier_ledger', 'profiles', 'allowed_domains'];
 const auditTable = (k) => t(`au_t_${k}`);
 const auditBadge = (a) => `<span class="badge ${{ insert: 'ok', update: 'info', delete: 'danger' }[a] ?? ''}">${esc(t(`au_${a}`))}</span>`;
@@ -5432,7 +5786,7 @@ function signatureDialog(profile) {
 //  Notifications (الإشعارات): bell, live updates, device alerts
 // =====================================================================
 const notif = { list: [], unread: 0, channel: null, timer: null, open: false };
-const NOTIF_ICON = { pr_submitted: '📝', pr_priced: '⏳', pr_approved: '✅', pr_returned: '↩️', pr_rejected: '⛔', po_issued: '🧾', po_received: '📦', po_shortage: '⚠️', low_stock: '⚠️', pr_remind: '⏰' };
+const NOTIF_ICON = { pr_submitted: '📝', pr_priced: '⏳', pr_approved: '✅', pr_returned: '↩️', pr_rejected: '⛔', po_issued: '🧾', po_received: '📦', po_shortage: '⚠️', low_stock: '⚠️', pr_remind: '⏰', pinv_mismatch: '🧾', pinv_approve: '✅', pinv_reject: '⛔' };
 const nTitle = (n) => (state.lang === 'ar' ? n.title_ar : n.title_en || n.title_ar);
 function timeAgo(v) {
   const sec = Math.round((Date.now() - new Date(v).getTime()) / 1000);
