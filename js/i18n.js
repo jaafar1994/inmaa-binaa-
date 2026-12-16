@@ -52,7 +52,7 @@ export const dict = {
     kpi_pending_pr: 'طلبات بانتظار إجرائك', low_stock: 'أصناف تحتاج إعادة طلب', recent_movements: 'آخر الحركات',
     stock_by_wh: 'قيمة المخزون حسب المخزن',
     dash_sup_title: 'الموردون', dash_sup_spend: 'المشتريات', dash_sup_bal: 'الأرصدة', dash_sup_spend_sub: 'أعلى الموردين حسب قيمة أوامر الشراء',
-    dash_sup_bal_sub: 'رصيدنا المدفوع مقدماً لدى كل مورد', dash_bld_title: 'القسائم حسب الحالة', dash_bld_total: 'قسيمة',
+    dash_sup_bal_sub: 'رصيد كل مورد: لنا أو علينا', dash_bld_title: 'القسائم حسب الحالة', dash_bld_total: 'قسيمة',
     dash_bld_stock: 'قيمة المخزون في القسائم', dash_others: 'أخرى', dash_orders_n: 'أوامر شراء', dash_view_all: 'عرض الكل',
     dash_top_sup: 'أكثر الموردين طلباً', dash_top_sup_sub: 'حسب عدد أوامر الشراء', dash_top_bld: 'أكثر القسائم طلباً', dash_top_bld_sub: 'حسب عدد طلبات الشراء', dash_requests_n: 'طلبات',
     // reports
@@ -281,7 +281,7 @@ export const dict = {
     kpi_pending_pr: 'Requests waiting for you', low_stock: 'Items to reorder', recent_movements: 'Recent movements',
     stock_by_wh: 'Stock value by warehouse',
     dash_sup_title: 'Suppliers', dash_sup_spend: 'Purchases', dash_sup_bal: 'Balances', dash_sup_spend_sub: 'Top suppliers by purchase order value',
-    dash_sup_bal_sub: 'Our prepaid balance with each supplier', dash_bld_title: 'Plots by status', dash_bld_total: 'plots',
+    dash_sup_bal_sub: 'Each supplier balance: in our favour or we owe', dash_bld_title: 'Plots by status', dash_bld_total: 'plots',
     dash_bld_stock: 'Stock value in plots', dash_others: 'Others', dash_orders_n: 'POs', dash_view_all: 'View all',
     dash_top_sup: 'Most ordered suppliers', dash_top_sup_sub: 'By number of purchase orders', dash_top_bld: 'Most requested plots', dash_top_bld_sub: 'By number of purchase requests', dash_requests_n: 'requests',
     rep_valuation: 'Stock valuation', rep_low: 'Below reorder level', rep_movements: 'Movement log',
