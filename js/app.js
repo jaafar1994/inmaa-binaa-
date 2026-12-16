@@ -734,6 +734,7 @@ function bindUnitField(form, whName, selected = null) {
   return () => (sel.value ? Number(sel.value) : null);
 }
 const activeW = () => state.refs.warehouses.filter((w) => w.active);
+const poCounts = (o) => !['draft', 'cancelled'].includes(o.status);
 const activeI = () => state.refs.items.filter((i) => i.active);
 const activeS = () => state.refs.suppliers.filter((s) => s.active);
 
@@ -1664,8 +1665,11 @@ async function buildingForm(b = null) {
 async function pageBuildings(el, id) {
   if (id) return pageBuildingDetail(el, Number(id));
   const canWrite = can('buildings');
-  const summary = await q(sb.from('v_building_summary').select('*'));
-  const sumOf = (b) => summary.find((x) => x.building_id === b.id) || { stock_value: 0, item_count: 0 };
+  const pos = await q(sb.from('purchase_orders').select('warehouse_id, unit_id, status, purchase_order_lines(quantity,unit_price)').not('status', 'in', '(draft,cancelled)'));
+  const sumOf = (b) => {
+    const mine = pos.filter((o) => o.warehouse_id === b.warehouse_id);
+    return { spent: mine.reduce((s2, o) => s2 + poTotal(o.purchase_order_lines), 0), units: state.refs.bunits.filter((u) => u.building_id === b.id).length };
+  };
   el.innerHTML = `
     <div class="page-head"><h1>${esc(t('buildings'))}</h1>
       ${canWrite ? `<button class="btn" id="xl-import">⤒ ${esc(t('upload_excel'))}</button>` : ''}
@@ -1676,7 +1680,7 @@ async function pageBuildings(el, id) {
         <select id="f-st"><option value="">${esc(t('status'))}: ${esc(t('all'))}</option>${B_STATUSES.map((s) => `<option value="${s}">${esc(t(`bst_${s}`))}</option>`).join('')}</select></div>
       <div class="table-wrap"><table><thead><tr>
         <th>${esc(t('plot_code'))}</th><th>${esc(t('building'))}</th><th>${esc(t('address'))}</th><th>${esc(t('client_name'))}</th>
-        <th>${esc(t('engineer'))}</th><th>${esc(t('guard_phone'))}</th><th>${esc(t('status'))}</th><th class="num">${esc(t('items'))}</th><th class="num">${esc(t('site_value'))}</th><th></th>
+        <th>${esc(t('engineer'))}</th><th>${esc(t('guard_phone'))}</th><th>${esc(t('status'))}</th><th class="num">${esc(t('bunits'))}</th><th class="num">${esc(t('plot_spent'))}</th><th></th>
       </tr></thead><tbody id="tbody"></tbody><tfoot id="tfoot"></tfoot></table></div>
     </div>`;
   let list = [];
@@ -1687,17 +1691,17 @@ async function pageBuildings(el, id) {
       && (!term || `${b.code} ${b.name_ar} ${b.name_en ?? ''} ${b.area ?? ''} ${b.client_name ?? ''} ${b.engineer ?? ''} ${b.guard_phone ?? ''}`.toLowerCase().includes(term)));
     $('#tbody', el).innerHTML = list.length ? list.map((b) => `<tr style="cursor:pointer" data-id="${b.id}">
       <td><strong>${esc(b.code)}</strong></td><td>${esc(nm(b))}</td><td>${esc(bAddress(b))}</td><td>${esc(b.client_name)}</td>
-      <td>${esc(b.engineer)}</td><td>${b.guard_phone ? `<a href="tel:${esc(b.guard_phone)}" class="tel" onclick="event.stopPropagation()">${esc(b.guard_phone)}</a>` : ''}</td><td>${bBadge(b.status)}</td><td class="num">${num(sumOf(b).item_count, 0)}</td>
-      <td class="num">${num(sumOf(b).stock_value)}</td><td><button class="btn sm" data-open="${b.id}">${esc(t('open_site'))}</button></td></tr>`).join('')
+      <td>${esc(b.engineer)}</td><td>${b.guard_phone ? `<a href="tel:${esc(b.guard_phone)}" class="tel" onclick="event.stopPropagation()">${esc(b.guard_phone)}</a>` : ''}</td><td>${bBadge(b.status)}</td><td class="num">${num(sumOf(b).units, 0)}</td>
+      <td class="num">${num(sumOf(b).spent)}</td><td><button class="btn sm" data-open="${b.id}">${esc(t('open_site'))}</button></td></tr>`).join('')
       : `<tr><td colspan="99" class="empty">${esc(t('no_buildings'))}</td></tr>`;
-    $('#tfoot', el).innerHTML = list.length ? `<tr><td colspan="8">${esc(t('total'))}</td><td class="num">${esc(money(list.reduce((s2, b) => s2 + Number(sumOf(b).stock_value), 0)))}</td><td></td></tr>` : '';
+    $('#tfoot', el).innerHTML = list.length ? `<tr><td colspan="8">${esc(t('total'))}</td><td class="num">${esc(money(list.reduce((s2, b) => s2 + sumOf(b).spent, 0)))}</td><td></td></tr>` : '';
   };
   draw();
   $('#search', el).oninput = draw; $('#f-st', el).onchange = draw;
   $('#tbody', el).onclick = (e) => { const tr = e.target.closest('tr[data-id]'); if (tr) location.hash = `#/buildings/${tr.dataset.id}`; };
   if ($('#csv', el)) $('#csv', el).onclick = () => downloadExcel('buildings',
-    [t('plot_code'), t('building'), t('area'), t('block'), t('plot_no'), t('client_name'), t('engineer'), t('guard_phone'), t('status'), t('site_value')],
-    list.map((b) => [b.code, nm(b), b.area, b.block, b.plot_no, b.client_name, b.engineer, b.guard_phone, t(`bst_${b.status}`), sumOf(b).stock_value]), t('buildings'));
+    [t('plot_code'), t('building'), t('area'), t('block'), t('plot_no'), t('client_name'), t('engineer'), t('guard_phone'), t('status'), t('plot_spent')],
+    list.map((b) => [b.code, nm(b), b.area, b.block, b.plot_no, b.client_name, b.engineer, b.guard_phone, t(`bst_${b.status}`), sumOf(b).spent]), t('buildings'));
   $('#add', el)?.addEventListener('click', async () => { const nid = await buildingForm(); if (nid) location.hash = `#/buildings/${nid}`; });
   $('#xl-import', el)?.addEventListener('click', async () => { if (await importBuildings()) route(); });
 }
@@ -1707,28 +1711,21 @@ async function pageBuildingDetail(el, id) {
   const b = state.refs.buildings.find((x) => x.id === id);
   if (!b) { location.hash = '#/buildings'; return; }
   const wh = b.warehouse_id;
-  const [stock, moves, orders, units] = await Promise.all([
-    q(sb.from('v_stock').select('*').eq('warehouse_id', wh).order('sku')).then(sortSku),
-    q(sb.from('stock_movements').select('*, items(sku,name_ar,name_en,unit,unit_cost), warehouses(code,name_ar,name_en), profiles(full_name)')
-      .eq('warehouse_id', wh).order('created_at', { ascending: false }).limit(300)),
-    q(sb.from('purchase_orders').select('id, number, status, order_date, suppliers(name), purchase_order_lines(quantity,unit_price)')
+  const [orders, units] = await Promise.all([
+    q(sb.from('purchase_orders').select('id, number, status, order_date, unit_id, direct_unit, suppliers(name), purchase_order_lines(quantity,unit_price)')
       .eq('warehouse_id', wh).order('created_at', { ascending: false })),
     q(sb.from('building_units').select('*').eq('building_id', b.id).order('id')),
   ]);
-  const val = (m) => Number(m.quantity) * Number(m.unit_cost ?? m.items?.unit_cost ?? 0);
-  const supplied = moves.filter((m) => ['transfer_in', 'receipt'].includes(m.movement_type)).reduce((s2, m) => s2 + val(m), 0);
-  const consumed = -moves.filter((m) => m.movement_type === 'issue').reduce((s2, m) => s2 + val(m), 0);
-  const stockValue = stock.reduce((s2, r) => s2 + Number(r.stock_value || 0), 0);
-  const mainWh = state.refs.warehouses.find((w) => w.kind !== 'site' && w.active);
-  const canMove = can('move');
+  // المصروف = قيمة أوامر الشراء (بدون المسودة والملغاة)
+  const spentPos = orders.filter(poCounts);
+  const spent = spentPos.reduce((s2, o) => s2 + poTotal(o.purchase_order_lines), 0);
+  const unitSpent = (uid) => spentPos.filter((o) => o.unit_id === uid).reduce((s2, o) => s2 + poTotal(o.purchase_order_lines), 0);
+  const unitsSpent = spentPos.filter((o) => o.unit_id).reduce((s2, o) => s2 + poTotal(o.purchase_order_lines), 0);
 
   el.innerHTML = `
     <div class="page-head"><a class="btn no-print" href="#/buildings">${state.lang === 'ar' ? '→' : '←'} ${esc(t('back'))}</a>
       <h1>${esc(nm(b))} <small class="muted-code">${esc(b.code)}</small> ${bBadge(b.status)}</h1>
       <div class="btn-row">
-        ${canMove ? `<button class="btn primary" data-act="supply">⇣ ${esc(t('supply_site'))}</button>
-          <button class="btn" data-act="consume">− ${esc(t('consume_site'))}</button>
-          <button class="btn" data-act="return">⇡ ${esc(t('return_site'))}</button>` : ''}
         ${can('po') ? `<button class="btn" data-act="po">+ ${esc(t('po_for_site'))}</button>` : ''}
         ${can('buildings') ? `<button class="btn" data-act="unit">+ ${esc(t('add_bunit'))}</button>` : ''}
         ${can('buildings') ? `<button class="btn" data-act="edit">${esc(t('edit'))}</button>` : ''}
@@ -1744,41 +1741,31 @@ async function pageBuildingDetail(el, id) {
       ${b.notes ? `<div><small>${esc(t('notes'))}</small>${esc(b.notes)}</div>` : ''}
     </div></div>
     <div class="grid kpis">
-      <div class="card kpi"><div class="label">${esc(t('site_value'))}</div><div class="value">${esc(money(stockValue))}</div></div>
-      <div class="card kpi"><div class="label">${esc(t('supplied_value'))}</div><div class="value">${esc(money(supplied))}</div></div>
-      <div class="card kpi"><div class="label">${esc(t('consumed_value'))}</div><div class="value">${esc(money(consumed))}</div></div>
-      <div class="card kpi"><div class="label">${esc(t('items'))}</div><div class="value">${num(stock.filter((r) => Number(r.quantity) > 0).length, 0)}</div></div>
+      <div class="card kpi"><div class="label">${esc(t('plot_spent'))}</div><div class="value">${esc(money(spent))}</div></div>
+      <div class="card kpi"><div class="label">${esc(t('units_spent'))}</div><div class="value">${esc(money(unitsSpent))}</div></div>
+      <div class="card kpi"><div class="label">${esc(t('orders'))}</div><div class="value">${num(spentPos.length, 0)}</div></div>
+      <div class="card kpi"><div class="label">${esc(t('bunits'))}</div><div class="value">${num(units.length, 0)}</div></div>
     </div>
     <div class="tabs no-print">
-      <button class="active" data-tab="stock">${esc(t('site_stock'))}</button>
-      <button data-tab="moves">${esc(t('movements'))} (${moves.length})</button>
+      <button class="active" data-tab="units">${esc(t('bunits'))} (${units.length})</button>
       <button data-tab="orders">${esc(t('orders'))} (${orders.length})</button>
-      <button data-tab="units">${esc(t('bunits'))} (${units.length})</button>
     </div>
-    <div class="card" id="tab-stock"><div class="table-wrap"><table><thead><tr>
-        <th>${esc(t('sku'))}</th><th>${esc(t('item'))}</th><th class="num">${esc(t('quantity'))}</th><th>${esc(t('unit'))}</th>
-        <th class="num">${esc(t('unit_cost'))}</th><th class="num">${esc(t('value'))}</th></tr></thead><tbody>
-      ${stock.filter((r) => Number(r.quantity) !== 0).map((r) => `<tr><td>${esc(r.sku)}</td><td>${esc(nm(r, 'item_name'))}</td>
-        <td class="num"><span class="qty ${qtyCls(r.quantity, r.reorder_level)}">${num(r.quantity, 3)}</span></td><td>${esc(r.unit)}</td><td class="num">${num(r.unit_cost)}</td><td class="num">${num(r.stock_value)}</td></tr>`).join('')
-        || `<tr><td colspan="99" class="empty">${esc(t('site_empty'))}</td></tr>`}
-      </tbody><tfoot><tr><td colspan="5">${esc(t('total'))}</td><td class="num">${esc(money(stockValue))}</td></tr></tfoot></table></div></div>
-    <div class="card card-pad" id="tab-moves" hidden>${movementsTable(moves)}</div>
     <div class="card" id="tab-orders" hidden><div class="table-wrap"><table><thead><tr>
-      <th>${esc(t('number'))}</th><th>${esc(t('order_date'))}</th><th>${esc(t('supplier'))}</th><th class="num">${esc(t('total'))}</th><th>${esc(t('status'))}</th></tr></thead><tbody>
+      <th>${esc(t('number'))}</th><th>${esc(t('order_date'))}</th><th>${esc(t('supplier'))}</th><th>${esc(t('pr_dest'))}</th><th class="num">${esc(t('total'))}</th><th>${esc(t('status'))}</th></tr></thead><tbody>
       ${orders.map((o) => `<tr style="cursor:pointer" onclick="location.hash='#/orders/${o.id}'"><td><strong>${esc(o.number)}</strong></td><td>${esc(dt(o.order_date))}</td>
-        <td>${esc(o.suppliers?.name)}</td><td class="num">${num(poTotal(o.purchase_order_lines))}</td><td>${badge(o.status)}</td></tr>`).join('')
+        <td>${esc(o.suppliers?.name)}</td><td>${esc(o.unit_id ? `${t('dest_unit')}: ${unitById(o.unit_id)?.unit_no ?? ''}` : t('dest_store'))}</td><td class="num">${num(poTotal(o.purchase_order_lines))}</td><td>${badge(o.status)}</td></tr>`).join('')
         || `<tr><td colspan="99" class="empty">${esc(t('no_data'))}</td></tr>`}
-    </tbody></table></div></div>
-    <div class="card" id="tab-units" hidden>
+    </tbody>${spentPos.length ? `<tfoot><tr><td colspan="4">${esc(t('plot_spent'))}</td><td class="num">${esc(money(spent))}</td><td></td></tr></tfoot>` : ''}</table></div></div>
+    <div class="card" id="tab-units">
       <div class="card-pad no-print btn-row" style="padding-bottom:0">
         ${can('buildings') ? `<button class="btn primary sm" data-act="unit">+ ${esc(t('add_bunit'))}</button>` : ''}
         <button class="btn sm" data-act="units-tpl">⤓ ${esc(t('dl_template'))}</button>
         ${can('buildings') ? `<button class="btn sm" data-act="units-imp">⤒ ${esc(t('upload_template'))}</button>` : ''}
       </div>
       <div class="table-wrap"><table><thead><tr>
-      <th class="ln">#</th><th>${esc(t('unit_no'))}</th><th>${esc(t('unit_type'))}</th><th>${esc(t('floor'))}</th><th>${esc(t('warranties'))}</th><th>${esc(t('notes'))}</th><th></th></tr></thead><tbody>
+      <th class="ln">#</th><th>${esc(t('unit_no'))}</th><th>${esc(t('unit_type'))}</th><th>${esc(t('floor'))}</th><th class="num">${esc(t('unit_spent'))}</th><th>${esc(t('warranties'))}</th><th>${esc(t('notes'))}</th><th></th></tr></thead><tbody>
       ${units.map((u, i) => `<tr><td class="ln">${i + 1}</td><td><strong>${esc(u.unit_no)}</strong></td><td>${esc(t(`ut_${u.unit_type}`))}</td>
-        <td>${esc(u.floor || '')}</td>
+        <td>${esc(u.floor || '')}</td><td class="num">${num(unitSpent(u.id))}</td>
         <td>${(() => { const ws = unitWarranties(u.id); const a = ws.filter((w) => wState(w) === 'active').length;
           return ws.length ? `<span class="badge ${a ? 'ok' : ''}">${a} ${esc(t('w_active'))}</span> <small class="muted">/ ${ws.length}</small>` : '<span class="muted">—</span>'; })()}</td>
         <td>${esc(u.notes || '')}</td>
@@ -1792,7 +1779,7 @@ async function pageBuildingDetail(el, id) {
 
   $$('[data-tab]', el).forEach((btn) => { btn.onclick = () => {
     $$('[data-tab]', el).forEach((x) => x.classList.toggle('active', x === btn));
-    ['stock', 'moves', 'orders', 'units'].forEach((k) => { $(`#tab-${k}`, el).hidden = k !== btn.dataset.tab; });
+    ['orders', 'units'].forEach((k) => { $(`#tab-${k}`, el).hidden = k !== btn.dataset.tab; });
   }; });
   const refresh = async (tab) => {
     await pageBuildingDetail(el, id);
@@ -1822,13 +1809,10 @@ async function pageBuildingDetail(el, id) {
   $$('[data-act]', el).forEach((btn) => { btn.onclick = async () => {
     const act = btn.dataset.act;
     try {
-      if (act === 'supply' && await movementForm('transfer', { wh: mainWh?.id, to: wh, title: `${t('supply_site')} — ${nm(b)}` })) { toast(t('saved')); refresh(); }
-      if (act === 'return' && await movementForm('transfer', { wh, to: mainWh?.id, title: `${t('return_site')} — ${nm(b)}` })) { toast(t('saved')); refresh(); }
-      if (act === 'consume' && await movementForm('issue', { wh, title: `${t('consume_site')} — ${nm(b)}` })) { toast(t('saved')); refresh(); }
       if (act === 'excel') {
-        downloadExcel(`site_${b.code}`, [t('sku'), t('item'), t('quantity'), t('unit'), t('unit_cost'), t('value')],
-          stock.filter((r) => Number(r.quantity) !== 0).map((r) => [r.sku, nm(r, 'item_name'), r.quantity, r.unit, r.unit_cost, r.stock_value]),
-          `${t('site_stock')} — ${nm(b)}`);
+        downloadExcel(`plot_${b.code}`, [t('number'), t('order_date'), t('supplier'), t('pr_dest'), t('total'), t('status')],
+          spentPos.map((o) => [o.number, o.order_date, o.suppliers?.name, o.unit_id ? `${t('dest_unit')}: ${unitById(o.unit_id)?.unit_no ?? ''}` : t('dest_store'), poTotal(o.purchase_order_lines), t(`st_${o.status}`)]),
+          `${t('plot_spent')} — ${nm(b)}`);
         return;
       }
       if (act === 'po') { const nid = await orderForm(null, { warehouse_id: wh }); if (nid) { toast(t('saved')); await offerBalancePay(nid); location.hash = `#/orders/${nid}`; } }
