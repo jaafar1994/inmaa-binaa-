@@ -2631,11 +2631,6 @@ async function pageDashboard(el) {
         ${dashValDonut(bldVal)}</div>` : canView('requests') ? `<div class="card card-pad dash-card"><div class="dash-head"><div><h3>${esc(t('dash_top_bld'))}</h3><small class="dash-sub">${esc(t('dash_top_bld_sub'))}</small></div></div>
         ${dashBars(bldCount, { fmt: (v) => num(v, 0) })}</div>` : ''}
     </div>` : ''}
-    <div class="grid dash-row dash-row-b">
-      <div class="card card-pad dash-card"><div class="dash-head"><h3>${esc(t('dash_bld_stock'))}</h3></div>${dashBars(bldStock)}</div>
-      <div class="card card-pad dash-card"><div class="dash-head"><h3>${esc(t('stock_by_wh'))}</h3></div>${dashBars(byWh.map(({ w, v }) => ({ label: nm(w), v })))}</div>
-    </div>
-    <div class="card card-pad dash-card" style="margin-top:16px"><div class="dash-head"><h3>${esc(t('recent_movements'))}</h3>${canView('movements') ? `<a class="dash-link" href="#/movements">${esc(t('dash_view_all'))}</a>` : ''}</div>${movementsTable(recent)}</div>
   </div>`;
 
   dashTips(el);
