@@ -2450,6 +2450,30 @@ function dashDonut(parts, center, centerSub) {
   </div>`;
 }
 
+// Amounts donut: [{ label, v (amount), n (orders), href }] — top 6 + others, total in the centre
+function dashValDonut(rows0, n = 6) {
+  const rows = rows0.filter((r) => r.v > 0).sort((a, b) => b.v - a.v);
+  if (!rows.length) return `<div class="empty">${esc(t('no_data'))}</div>`;
+  const list = rows.length <= n + 1 ? rows : [...rows.slice(0, n), { label: `${t('dash_others')} (${rows.length - n})`, v: rows.slice(n).reduce((x, r) => x + r.v, 0), n: rows.slice(n).reduce((x, r) => x + r.n, 0), muted: true }];
+  const COLORS = ['#0b3a75', '#1f6fbf', '#3f9be0', '#b8903f', '#007a3d', '#8a5cc2', '#ce1126'];
+  const total = list.reduce((x, r) => x + r.v, 0);
+  const R = 42, C = 2 * Math.PI * R, gap = list.length > 1 ? 2.2 : 0;
+  let off = 0;
+  const parts = list.map((r, i) => ({ ...r, color: r.muted ? '#b5ab98' : COLORS[i % COLORS.length], pct: Math.round((r.v / total) * 100) }));
+  const tip = (p) => `${p.label}: ${money(p.v)} · ${num(p.n, 0)} ${t('dash_orders_n')} (${p.pct}%)`;
+  const segs = parts.map((p) => {
+    const len = (p.v / total) * C;
+    const sg = `<circle r="${R}" cx="60" cy="60" fill="none" stroke="${p.color}" stroke-width="14" stroke-dasharray="${Math.max(0.01, len - gap)} ${C}" stroke-dashoffset="${-off}" data-tip="${esc(tip(p))}"/>`;
+    off += len;
+    return sg;
+  }).join('');
+  return `<div class="dv-donut val-donut">
+    <div class="dv-ring"><svg viewBox="0 0 120 120"><circle r="${R}" cx="60" cy="60" fill="none" class="dv-ring-bg" stroke-width="14"/><g transform="rotate(-90 60 60)">${segs}</g></svg>
+      <div class="dv-center"><b>${esc(num(total, 3))}</b><small>${esc(CURRENCY[state.lang])}</small></div></div>
+    <ul class="dv-legend">${parts.map((p) => `<li ${p.href ? `onclick="location.hash='${esc(p.href)}'" style="cursor:pointer"` : ''} data-tip="${esc(tip(p))}"><i style="background:${p.color}"></i><span>${esc(p.label)}</span><b>${esc(money(p.v))}</b><small>${p.pct}%</small></li>`).join('')}</ul>
+  </div>`;
+}
+
 // Supplier balances donut: one segment per supplier (green shades = لنا, red shades = علينا), totals underneath
 function dashBalDonut(rows, fmtAbs) {
   if (!rows.length) return `<div class="empty">${esc(t('no_data'))}</div>`;
@@ -2511,7 +2535,7 @@ async function pageDashboard(el) {
     q(sb.from('purchase_orders').select('id', { count: 'exact', head: true }).in('status', ['draft', 'approved', 'sent', 'partially_received'])),
     myInbox().length ? q(sb.from('purchase_requests').select('id', { count: 'exact', head: true }).in('status', myInbox())) : Promise.resolve(0),
     q(sb.from('stock_movements').select('*, items(sku,name_ar,name_en,unit), warehouses(code,name_ar,name_en)').order('created_at', { ascending: false }).limit(8)),
-    canView('orders') ? safe(q(sb.from('purchase_orders').select('supplier_id, purchase_order_lines(quantity,unit_price)').not('status', 'in', '(draft,cancelled)')), []) : Promise.resolve([]),
+    canView('orders') ? safe(q(sb.from('purchase_orders').select('supplier_id, warehouse_id, purchase_order_lines(quantity,unit_price)').not('status', 'in', '(draft,cancelled)')), []) : Promise.resolve([]),
     canBalance() ? safe(supplierEntries(), []) : Promise.resolve([]),
     canView('requests') ? safe(q(sb.from('purchase_requests').select('warehouse_id').neq('status', 'cancelled')), []) : Promise.resolve([]),
   ]);
@@ -2549,6 +2573,16 @@ async function pageDashboard(el) {
   const cnt = (n, u) => `${num(n, 0)} ${t(u)}`;
   const topCount = (rows, u, n = 6) => rows.filter((r) => r.v).sort((a, b) => b.v - a.v).slice(0, n).map((r) => ({ ...r, tip: `${r.label}: ${cnt(r.v, u)}` }));
   const supCount = topCount([...spendAgg].map(([id, a]) => ({ label: supName(id), v: a.n })), 'dash_orders_n');
+  // purchase order value per plot warehouse (amounts donut)
+  const poByWh = new Map();
+  poRows.forEach((o) => {
+    if (!o.warehouse_id) return;
+    const a = poByWh.get(o.warehouse_id) ?? { v: 0, n: 0 };
+    a.v += poTotal(o.purchase_order_lines || []); a.n += 1;
+    poByWh.set(o.warehouse_id, a);
+  });
+  const supVal = [...spendAgg].map(([id, a]) => ({ label: supName(id), v: a.v, n: a.n }));
+  const bldVal = blds.filter((b) => b.warehouse_id && poByWh.has(b.warehouse_id)).map((b) => ({ label: `${b.code} — ${nm(b)}`, v: poByWh.get(b.warehouse_id).v, n: poByWh.get(b.warehouse_id).n, href: canView('buildings') ? `#/buildings/${b.id}` : '' }));
   const prByWh = new Map();
   prRows.forEach((r) => { if (r.warehouse_id) prByWh.set(r.warehouse_id, (prByWh.get(r.warehouse_id) || 0) + 1); });
 
@@ -2591,9 +2625,10 @@ async function pageDashboard(el) {
       </div>
     </div>
     ${showSpend || canView('requests') ? `<div class="grid dash-row dash-row-c">
-      ${showSpend ? `<div class="card card-pad dash-card"><div class="dash-head"><div><h3>${esc(t('dash_top_sup'))}</h3><small class="dash-sub">${esc(t('dash_top_sup_sub'))}</small></div></div>
-        ${dashBars(supCount, { fmt: (v) => num(v, 0) })}</div>` : ''}
-      ${canView('requests') ? `<div class="card card-pad dash-card"><div class="dash-head"><div><h3>${esc(t('dash_top_bld'))}</h3><small class="dash-sub">${esc(t('dash_top_bld_sub'))}</small></div></div>
+      ${showSpend ? `<div class="card card-pad dash-card"><div class="dash-head"><div><h3>${esc(t('dash_top_sup'))}</h3><small class="dash-sub">${esc(t('dash_top_val_sub'))}</small></div></div>
+        ${dashValDonut(supVal)}</div>` : ''}
+      ${showSpend ? `<div class="card card-pad dash-card"><div class="dash-head"><div><h3>${esc(t('dash_top_bld'))}</h3><small class="dash-sub">${esc(t('dash_top_val_sub'))}</small></div></div>
+        ${dashValDonut(bldVal)}</div>` : canView('requests') ? `<div class="card card-pad dash-card"><div class="dash-head"><div><h3>${esc(t('dash_top_bld'))}</h3><small class="dash-sub">${esc(t('dash_top_bld_sub'))}</small></div></div>
         ${dashBars(bldCount, { fmt: (v) => num(v, 0) })}</div>` : ''}
     </div>` : ''}
     <div class="grid dash-row dash-row-b">
