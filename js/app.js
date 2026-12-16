@@ -106,7 +106,7 @@ function toast(msg, isError = false) {
 function errMsg(e) {
   const m = e?.message || String(e);
   for (const code of ['INSUFFICIENT_STOCK', 'NOT_ALLOWED', 'OVER_RECEIPT', 'SAME_WAREHOUSE', 'LAST_ADMIN',
-    'PR_NOT_APPROVED', 'INVALID_STATUS', 'PO_NOT_RECEIVABLE', 'NEED_SUPPLIER', 'NEED_PRICES', 'NEED_LINES', 'RFQ_EMPTY', 'NEED_COMMENT', 'NEED_CHEQUE', 'UNIT_MISMATCH', 'DIRECT_NEEDS_UNIT', 'PR_HAS_PO', 'LINE_RECEIVED', 'QTY_BELOW_RECEIVED', 'PO_RECEIVED_WH', 'OVER_RETURN', 'NO_LINES', 'INSUFFICIENT_BALANCE', 'BALANCE_NEED_PO', 'AMOUNT_POSITIVE', 'MV_LINKED_RETURN', 'MV_BELOW_RETURNED', 'MV_NOT_FOUND', 'OLD_XLS', 'NOT_XLSX', 'NO_HEADER', 'EMAIL_DOMAIN_NOT_ALLOWED']) {
+    'PR_NOT_APPROVED', 'INVALID_STATUS', 'PO_NOT_RECEIVABLE', 'NEED_SUPPLIER', 'NEED_PRICES', 'NEED_LINES', 'RFQ_EMPTY', 'NEED_COMMENT', 'NEED_CHEQUE', 'UNIT_MISMATCH', 'DIRECT_NEEDS_UNIT', 'PR_HAS_PO', 'LINE_RECEIVED', 'QTY_BELOW_RECEIVED', 'PO_RECEIVED_WH', 'OVER_RETURN', 'NO_LINES', 'INSUFFICIENT_BALANCE', 'BALANCE_NEED_PO', 'AMOUNT_POSITIVE', 'MV_LINKED_RETURN', 'MV_BELOW_RETURNED', 'MV_NOT_FOUND', 'OLD_XLS', 'NOT_XLSX', 'NO_HEADER', 'EMAIL_DOMAIN_NOT_ALLOWED', 'REMIND_TOO_SOON']) {
     if (m.includes(code)) return t(`err_${code}`);
   }
   const dupName = m.match(/DUP_ITEM_NAME:(\S*)/);
@@ -3340,6 +3340,7 @@ async function pageRequestDetail(el, id) {
       <div class="btn-row">
         ${po ? `<a class="btn primary" href="#/orders/${po.id}">${esc(t('view_po'))} ${esc(po.number)}</a>` : ''}
         ${s === 'submitted' && (mine || can('delete')) ? `<button class="btn danger" data-act="cancel">${esc(t('cancel_request'))}</button>` : ''}
+        ${PR_OPEN.includes(s) ? `<button class="btn" data-act="remind">⏰ ${esc(t('send_reminder'))}</button>` : ''}
         <button class="btn wa-main" data-act="wa">📲 ${esc(t('whatsapp'))}</button>
         ${isAdmin() ? `<button class="btn" data-act="admin-edit">✎ ${esc(t('admin_edit'))}</button>
           <button class="btn danger" data-act="admin-del">✕ ${esc(t('admin_delete'))}</button>` : ''}
@@ -3479,6 +3480,25 @@ async function pageRequestDetail(el, id) {
   });
   $('[data-act=admin-edit]', el)?.addEventListener('click', async () => {
     if (await adminPrForm(r)) { toast(t('saved')); refresh(); }
+  });
+  $('[data-act=remind]', el)?.addEventListener('click', async () => {
+    const waitText = (d) => (state.lang !== 'ar' ? (d < 1 ? t('remind_today') : `${d} ${t('remind_days')}`)
+      : d < 1 ? t('remind_today') : d === 1 ? 'يوم واحد' : d === 2 ? 'يومان' : d <= 10 ? `${d} أيام` : `${d} يوماً`);
+    // who is holding the request now, and since when
+    const who = t({ submitted: 'step2_who', returned: 'step2_who', priced: 'step3_who', gm_approved: 'step4_who', fin_approved: 'step5_who' }[s]);
+    const lastEv = [...r.purchase_request_events].reverse().find((e) => !['remind', 'admin_edit'].includes(e.action));
+    const days = Math.floor((Date.now() - new Date(lastEv?.created_at || r.created_at)) / 86400000);
+    const sent = await openModal({
+      title: `${t('send_reminder')} — ${r.number}`,
+      submitLabel: `⏰ ${t('send_reminder')}`,
+      body: `<p class="hint" style="margin:0 0 12px">${esc(t('remind_to'))}: <strong>${esc(who)}</strong><br>
+        ${esc(t('remind_waiting'))}: <strong>${esc(waitText(days))}</strong></p>
+        <label class="field"><span>${esc(t('comment'))}</span><textarea name="note" rows="2" placeholder="${esc(t('comment_optional'))}"></textarea></label>`,
+      onSubmit: async (f) => q(sb.rpc('pr_remind', { p_id: r.id, p_note: f.note.value.trim() || null })),
+    });
+    if (sent == null) return;
+    toast(t('reminder_sent'));
+    refresh();
   });
   $('[data-act=wa]', el)?.addEventListener('click', () => {
     // who acts next on this request
@@ -5306,7 +5326,7 @@ function signatureDialog(profile) {
 //  Notifications (الإشعارات): bell, live updates, device alerts
 // =====================================================================
 const notif = { list: [], unread: 0, channel: null, timer: null, open: false };
-const NOTIF_ICON = { pr_submitted: '📝', pr_priced: '⏳', pr_approved: '✅', pr_returned: '↩️', pr_rejected: '⛔', po_issued: '🧾', po_received: '📦', po_shortage: '⚠️', low_stock: '⚠️' };
+const NOTIF_ICON = { pr_submitted: '📝', pr_priced: '⏳', pr_approved: '✅', pr_returned: '↩️', pr_rejected: '⛔', po_issued: '🧾', po_received: '📦', po_shortage: '⚠️', low_stock: '⚠️', pr_remind: '⏰' };
 const nTitle = (n) => (state.lang === 'ar' ? n.title_ar : n.title_en || n.title_ar);
 function timeAgo(v) {
   const sec = Math.round((Date.now() - new Date(v).getTime()) / 1000);

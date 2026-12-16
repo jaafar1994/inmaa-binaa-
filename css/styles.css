@@ -279,6 +279,7 @@ tr.row-attn td:first-child { box-shadow: inset -4px 0 0 var(--kw-red); }
 .timeline li.ev-gm_reject::before, .timeline li.ev-cancel::before { background: var(--kw-red); }
 .timeline li.ev-gm_return::before { background: var(--warn); }
 .timeline li.ev-gm_approve::before { background: var(--gold); }
+.timeline li.ev-remind::before { background: var(--muted); }
 .timeline li:last-child { padding-bottom: 0; }
 .timeline small { color: var(--muted); }
 .ev-comment { margin-top: 6px; background: var(--sand-soft); border-radius: 8px; padding: 6px 10px; font-size: calc(13.5px * var(--fs, 1)); }
