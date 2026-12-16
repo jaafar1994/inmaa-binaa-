@@ -1002,7 +1002,7 @@ async function route() {
   $$('[data-nav]').forEach((a) => a.classList.toggle('active', a.dataset.nav === page));
   const el = $('#content');
   if (!el) return;
-  el.innerHTML = `<div class="empty">${esc(t('loading'))}</div>`;
+  el.innerHTML = `<div class="page-loader"><img class="spin-logo" src="assets/logo-mark.svg" alt="${esc(t('loading'))}"></div>`;
   try {
     await ROUTES[page](el, id);
   } catch (e) {

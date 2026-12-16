@@ -51,6 +51,13 @@ button, input, select, textarea { font: inherit; color: inherit; }
 a { color: var(--primary); text-decoration: none; }
 h1, h2, h3, .brand-name, .kpi .value, .modal-head { font-family: var(--head-font); }
 .boot { display: grid; place-items: center; height: 100vh; color: var(--muted); }
+/* شاشة البدء والانتظار: شعار الشركة فقط وهو يلف ويدور */
+.page-loader { display: grid; place-items: center; min-height: 60vh; }
+.spin-logo { width: 72px; height: auto; animation: logo-spin 1.6s cubic-bezier(.45, 0, .55, 1) infinite;
+  filter: drop-shadow(0 6px 10px rgba(3, 35, 74, .18)); }
+@keyframes logo-spin { from { transform: perspective(400px) rotateY(0); } to { transform: perspective(400px) rotateY(360deg); } }
+@media (prefers-reduced-motion: reduce) { .spin-logo { animation-duration: 4s; } }
+body:has(.page-loader) .bg-mark { display: none; }
 
 /* ---------- Identity elements ---------- */
 .sadu { height: 18px; background: var(--sadu) repeat-x; background-size: auto 18px; }
