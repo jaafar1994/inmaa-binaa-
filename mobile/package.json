@@ -1,0 +1,19 @@
+{
+  "name": "inmaa-binaa-ios",
+  "version": "1.0.0",
+  "private": true,
+  "description": "تطبيق الآيفون لنظام المشتريات والمخازن — الإنماء والبناء",
+  "scripts": {
+    "sync": "npx cap sync ios",
+    "open": "npx cap open ios"
+  },
+  "dependencies": {
+    "@capacitor/core": "^9.2.0",
+    "@capacitor/ios": "^9.2.0",
+    "@capacitor/splash-screen": "^9.0.2",
+    "@capacitor/status-bar": "^9.0.2"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^9.2.0"
+  }
+}
