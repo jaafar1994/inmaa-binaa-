@@ -920,12 +920,17 @@ html[data-theme="dark"] .dash-ok span { color: #7ee2a2; }
 
 /* Purchases by supplier report — modern table */
 table.rep-modern { border-collapse: separate; border-spacing: 0; }
-table.rep-modern th { background: transparent; color: var(--muted); font-size: calc(12px * var(--fs, 1)); letter-spacing: .02em; text-transform: none; border-bottom: 2px solid var(--border); padding: 14px 12px; }
-table.rep-modern td { padding: 14px 12px; vertical-align: middle; border-bottom: 1px solid #f1eadb; }
+table.rep-modern th { background: transparent; color: var(--muted); font-size: calc(12px * var(--fs, 1)); letter-spacing: .02em; text-transform: none; border-bottom: 2px solid var(--border); padding: 12px 10px; }
+table.rep-modern td { padding: 12px 10px; vertical-align: middle; border-bottom: 1px solid #f1eadb; }
 table.rep-modern tbody tr { transition: background .15s; }
 table.rep-modern tbody tr:hover { background: #f5f8fc; }
 table.rep-modern tbody tr:hover td:first-child { box-shadow: inset -3px 0 0 var(--primary); }
 [dir="ltr"] table.rep-modern tbody tr:hover td:first-child { box-shadow: inset 3px 0 0 var(--primary); }
+table.rep-modern tbody td:first-child { font-weight: 700; }
+table.rep-modern tbody tr:nth-child(even) { background: rgba(246, 240, 227, .35); }
+table.rep-modern tbody tr:nth-child(even):hover { background: #f5f8fc; }
+html[data-theme="dark"] table.rep-modern tbody tr:nth-child(even) { background: rgba(255, 255, 255, .02); }
+html[data-theme="dark"] table.rep-modern tbody tr:nth-child(even):hover { background: #1f2b3b; }
 table.rep-modern .rm-sup { display: inline-flex; align-items: center; gap: 10px; }
 table.rep-modern .rm-av { width: 32px; height: 32px; border-radius: 50%; display: inline-grid; place-items: center; flex: 0 0 auto; background: rgba(var(--primary-rgb), .1); color: var(--primary); font-weight: 800; font-size: calc(14px * var(--fs, 1)); }
 table.rep-modern .rm-date { display: inline-block; padding: 4px 10px; border-radius: 8px; background: var(--sand-soft); color: var(--text); font-variant-numeric: tabular-nums; font-size: calc(13px * var(--fs, 1)); }
@@ -944,12 +949,12 @@ table.rep-modern .rm-zero { color: #b5ab98; font-variant-numeric: tabular-nums; 
 table.rep-modern .rm-tot.our { color: var(--kw-green-dark); }
 table.rep-modern .rm-tot.due { color: #a30d1e; }
 @media screen and (min-width: 761px) {
-  table.rep-modern { table-layout: fixed; }
+  table.rep-fixed { table-layout: fixed; }
   table.rep-modern tfoot td { background: var(--sand-soft); border-top: 2px solid var(--primary); padding: 16px 12px; }
-  table.rep-modern col.c-sup { width: 17%; } table.rep-modern col.c-inv { width: 11%; } table.rep-modern col.c-date { width: 11%; } table.rep-modern col.c-val { width: 13%; }
-  table.rep-modern col.c-place { width: 22%; } table.rep-modern col.c-amt { width: 13%; }
-  table.rep-modern td:first-child { overflow: hidden; text-overflow: ellipsis; }
-  table.rep-modern td:nth-child(5) { white-space: normal; }
+  table.rep-fixed col.c-sup { width: 17%; } table.rep-fixed col.c-inv { width: 11%; } table.rep-fixed col.c-date { width: 11%; } table.rep-fixed col.c-val { width: 13%; }
+  table.rep-fixed col.c-place { width: 22%; } table.rep-fixed col.c-amt { width: 13%; }
+  table.rep-fixed td:first-child { overflow: hidden; text-overflow: ellipsis; }
+  table.rep-fixed td:nth-child(4) { white-space: normal; }
 }
 html[data-theme="dark"] table.rep-modern td { border-bottom-color: #263445; }
 html[data-theme="dark"] table.rep-modern tbody tr:hover { background: #1f2b3b; }
