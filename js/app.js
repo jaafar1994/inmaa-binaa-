@@ -4619,7 +4619,7 @@ async function pageReports(el, tab = 'valuation') {
         $$('tbody tr', tbl).forEach((tr, i) => {
           const o = rows[i]; if (!o) return;
           const c = tr.children; const name = o.suppliers?.name ?? '-';
-          c[0].innerHTML = `<span class="rm-sup"><span class="rm-av">${esc(name.trim().charAt(0))}</span><strong>${esc(name)}</strong></span>`;
+          c[0].innerHTML = `<span class="rm-sup"><strong>${esc(name)}</strong></span>`;
           // supplier invoice number: a link to the purchase order details
           c[1].innerHTML = o.invoice_no ? `<a class="rm-inv" href="#/orders/${o.id}" title="${esc(o.number ?? '')}">🧾 ${esc(o.invoice_no)}</a>` : '<span class="rm-zero">—</span>';
           c[2].innerHTML = `<span class="rm-date">${esc(dt(o.order_date))}</span>`;
