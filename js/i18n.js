@@ -57,7 +57,7 @@ export const dict = {
     dash_top_sup: 'أكثر الموردين طلباً', dash_top_sup_sub: 'حسب عدد أوامر الشراء', dash_top_bld: 'أكثر القسائم طلباً', dash_top_bld_sub: 'حسب عدد طلبات الشراء', dash_requests_n: 'طلبات',
     // reports
     rep_valuation: 'تقييم المخزون', rep_low: 'الأصناف تحت حد الطلب', rep_movements: 'سجل الحركات',
-    rep_purchases: 'المشتريات حسب المورد', rep_returns: 'المرتجعات',
+    rep_purchases: 'المشتريات حسب المورد', rep_returns: 'المرتجعات', rep_payments: 'الفواتير المدفوعة وغير المدفوعة', paid_date: 'تاريخ الدفع',
     ret_new: 'فاتورة مرتجع', ret_doc: 'فاتورة مرتجع', ret_docs: 'فواتير المرتجع', ret_qty: 'الكمية المرتجعة', ret_prev: 'سبق إرجاعه',
     ret_date: 'تاريخ المرتجع', ret_save: 'حفظ المرتجع', ret_count: 'عدد فواتير المرتجع', ret_by: 'أعدّها',
     err_OVER_RETURN: 'الكمية المرتجعة أكبر من المستلم', err_NO_LINES: 'أدخل كمية مرتجعة لصنف واحد على الأقل', date_from: 'من تاريخ', date_to: 'إلى تاريخ', run: 'عرض',
@@ -278,7 +278,7 @@ export const dict = {
     dash_bld_stock: 'Stock value in plots', dash_others: 'Others', dash_orders_n: 'POs', dash_view_all: 'View all',
     dash_top_sup: 'Most ordered suppliers', dash_top_sup_sub: 'By number of purchase orders', dash_top_bld: 'Most requested plots', dash_top_bld_sub: 'By number of purchase requests', dash_requests_n: 'requests',
     rep_valuation: 'Stock valuation', rep_low: 'Below reorder level', rep_movements: 'Movement log',
-    rep_purchases: 'Purchases by supplier', rep_returns: 'Returns',
+    rep_purchases: 'Purchases by supplier', rep_returns: 'Returns', rep_payments: 'Paid & unpaid invoices', paid_date: 'Payment date',
     ret_new: 'Return invoice', ret_doc: 'Return invoice', ret_docs: 'Return invoices', ret_qty: 'Returned qty', ret_prev: 'Already returned',
     ret_date: 'Return date', ret_save: 'Save return', ret_count: 'Return invoices', ret_by: 'Prepared by',
     err_OVER_RETURN: 'Returned quantity exceeds what was received', err_NO_LINES: 'Enter a return quantity for at least one item', date_from: 'From', date_to: 'To', run: 'Run',
