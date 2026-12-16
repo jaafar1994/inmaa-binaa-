@@ -1013,3 +1013,33 @@ html[data-theme="dark"] .bal-w.due, html[data-theme="dark"] .bal-due { color: #f
 .bal-donut .dv-legend { max-width: none; width: 100%; }
 .bal-donut .dv-legend li { grid-template-columns: 12px minmax(0, 1fr) auto auto; }
 .bal-donut .dv-legend li span { white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; line-height: 1.4; }
+
+/* القسائم (البنايات) — جدول بتنسيق حديث */
+.bld-kpis .kpi .value { font-size: calc(21px * var(--fs, 1)); }
+table.bld-table th, table.bld-table td { padding: 12px 9px; }
+table.bld-table .rm-place { white-space: nowrap; padding: 4px 10px; }
+table.bld-table tbody td:first-child { font-weight: 400; }
+table.bld-table .bld-code { display: inline-grid; place-items: center; min-width: 34px; height: 30px; padding: 0 8px; border-radius: 9px;
+  background: linear-gradient(135deg, var(--primary), var(--brand-blue)); color: #fff; font-weight: 800; font-variant-numeric: tabular-nums;
+  box-shadow: 0 3px 8px -3px rgba(var(--primary-rgb), .55); }
+table.bld-table .bld-name { color: var(--primary-dark); font-weight: 700; }
+table.bld-table .bld-guard { display: inline-flex; align-items: center; gap: 8px; }
+table.bld-table .bld-guard .rm-av { width: 28px; height: 28px; font-size: calc(13px * var(--fs, 1)); }
+table.bld-table .bld-tel { display: inline-block; padding: 4px 10px; border-radius: 8px; background: var(--sand-soft); color: var(--text);
+  text-decoration: none; font-variant-numeric: tabular-nums; font-size: calc(13px * var(--fs, 1)); transition: background .15s, color .15s; }
+table.bld-table .bld-tel::before { content: '📞'; margin-inline-end: 6px; font-size: .9em; }
+table.bld-table .bld-tel:hover { background: var(--kw-green); color: #fff; }
+table.bld-table .bld-loc { display: inline-flex; border: 1px solid var(--border); border-radius: 999px; overflow: hidden; background: var(--surface); }
+table.bld-table .bld-loc .btn { border: 0; border-radius: 0; padding: 5px 10px; background: transparent; font-size: calc(12.5px * var(--fs, 1)); }
+table.bld-table .bld-loc .btn + .btn { border-inline-start: 1px solid var(--border); }
+table.bld-table .bld-loc a.btn:hover { background: #fdecee; color: #a30d1e; }
+table.bld-table .bld-loc button.btn:hover { background: #e6f4ec; color: var(--kw-green-dark); }
+table.bld-table .badge { padding: 4px 12px; }
+table.bld-table .bld-open { border-color: rgba(var(--primary-rgb), .3); color: var(--primary); font-weight: 700; border-radius: 999px; padding-inline: 12px; }
+table.bld-table tbody tr:hover .bld-open { background: var(--primary); color: #fff; border-color: var(--primary); }
+table.bld-table tfoot td { font-weight: 700; }
+html[data-theme="dark"] table.bld-table .bld-name { color: #cfe0f7; }
+html[data-theme="dark"] table.bld-table .bld-tel { background: #1c2735; color: inherit; }
+html[data-theme="dark"] table.bld-table .bld-loc { background: transparent; border-color: #2b3a4d; }
+html[data-theme="dark"] table.bld-table .bld-loc .btn + .btn { border-color: #2b3a4d; }
+html[data-theme="dark"] table.bld-table .bld-open { color: #9cc3f5; border-color: #2b4a70; }
