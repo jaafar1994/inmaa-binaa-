@@ -89,7 +89,7 @@ const can = (p) => {
 const prInboxOnly = () => !can('view_requests') && myInbox().length > 0;
 const canOpen = (page) => canView(page) || (page === 'requests' && prInboxOnly());
 // Each report tab has its own permission (view_rep_<tab>); the reports page shows only when one of them is allowed
-const REPORT_TABS = ['valuation', 'low', 'consumption', 'units', 'movements', 'purchases', 'returns'];
+const REPORT_TABS = ['valuation', 'low', 'consumption', 'units', 'movements', 'purchases', 'payments', 'returns'];
 const reportTabs = () => REPORT_TABS.filter((k) => can(`view_rep_${k}`));
 const canView = (page) => page === 'settings' || (page === 'dashboard' ? can('view_dashboard') : (page === 'audit' ? state.profile?.role === 'admin' : page === 'users' ? can('users') : page === 'reports' ? can('view_reports') && reportTabs().length > 0 : can(`view_${page === 'rfq' ? 'requests' : page === 'returns' ? 'orders' : page}`)));
 
@@ -4360,7 +4360,7 @@ async function pageReports(el, tab = 'valuation') {
   const tabs = reportTabs();
   if (!tabs.length) { location.hash = '#/dashboard'; return; }
   if (!tabs.includes(tab)) tab = tabs[0];
-  const labels = { valuation: 'rep_valuation', low: 'rep_low', consumption: 'rep_consumption', units: 'rep_units', movements: 'rep_movements', purchases: 'rep_purchases', returns: 'rep_returns' };
+  const labels = { valuation: 'rep_valuation', low: 'rep_low', consumption: 'rep_consumption', units: 'rep_units', movements: 'rep_movements', purchases: 'rep_purchases', payments: 'rep_payments', returns: 'rep_returns' };
   el.innerHTML = `
     <div class="page-head"><h1>${esc(t('reports'))}</h1>
       <button class="btn" id="csv">${'⤓ ' + esc(t('export_excel'))}</button><button class="btn" id="pdf">${'⤓ ' + esc(t('export_pdf'))}</button><button class="btn" onclick="window.print()">${esc(t('print'))}</button></div>
@@ -4440,6 +4440,11 @@ async function pageReports(el, tab = 'valuation') {
     ${tab === 'returns' ? `<select id="rsup">${options(state.refs.suppliers, { label: (x) => x.name, empty: `${t('supplier')}: ${t('all')}` })}</select>` : ''}
     ${['units', 'purchases'].includes(tab) ? `<select id="rtype"><option value="">${esc(t('req_type'))}: ${esc(t('all'))}</option>
       ${REQ_TYPES.map((x) => `<option value="${x}">${esc(t(`rt_${x}`))}</option>`).join('')}</select>` : ''}
+    ${tab === 'payments' ? `<select id="pstat"><option value="">${esc(t('pay_status'))}: ${esc(t('all'))}</option>
+      <option value="no">${esc(t('paid_no'))}</option><option value="yes">${esc(t('paid_yes'))}</option></select>
+      <select id="pbld">${options(state.refs.buildings, { label: (b) => `${b.code} — ${nm(b)}`, empty: `${t('building')}: ${t('all')}` })}</select>
+      <select id="punit" disabled><option value="">${esc(t('all_units'))}</option></select>
+      <select id="psup">${options(state.refs.suppliers, { label: (x) => x.name, empty: `${t('supplier')}: ${t('all')}` })}</select>` : ''}
     ${tab === 'consumption' ? `<select id="bld">${options(state.refs.buildings, { label: (b) => `${b.code} — ${nm(b)}`, empty: `${t('building')}: ${t('all')}` })}</select>` : ''}
     <button class="btn primary" id="run">${esc(t('run'))}</button></div>`;
   const run = async () => {
@@ -4447,6 +4452,7 @@ async function pageReports(el, tab = 'valuation') {
     const from = $('#from', el).value;
     const to = $('#to', el).value;
     if (tab === 'units') return runUnits(from, to);
+    if (tab === 'payments') return runPayments(from, to);
     if (tab === 'returns') {
       let qry = sb.from('purchase_returns').select('id, number, return_date, invoice_no, order_id, supplier_id, purchase_orders(number), suppliers(name), purchase_return_lines(id, quantity, unit_price, unit, items(sku,name_ar,name_en,unit))')
         .gte('return_date', from).lte('return_date', to).order('return_date').order('id');
@@ -4545,6 +4551,44 @@ async function pageReports(el, tab = 'valuation') {
       }
     }
   };
+  // ---- Paid / unpaid invoices (الفواتير المدفوعة وغير المدفوعة): purchase orders filtered by payment status, plot, unit and supplier ----
+  async function runPayments(from, to) {
+    let qry = sb.from('purchase_orders').select('id, number, order_date, status, warehouse_id, unit_id, supplier_id, invoice_no, payment_method, cheque_no, paid, paid_at, suppliers(name), warehouses(code,name_ar,name_en), purchase_order_lines(quantity,unit_price)')
+      .not('status', 'in', '(draft,cancelled)').order('order_date').order('id');
+    if (from) qry = qry.gte('order_date', from);
+    if (to) qry = qry.lte('order_date', to);
+    const ps = $('#pstat', el).value;
+    if (ps) qry = qry.eq('paid', ps === 'yes');
+    const b = state.refs.buildings.find((x) => String(x.id) === $('#pbld', el).value);
+    if (b) qry = qry.eq('warehouse_id', b.warehouse_id);
+    const uid = $('#punit', el).value;
+    if (uid) qry = qry.eq('unit_id', Number(uid));
+    const sid = $('#psup', el).value;
+    if (sid) qry = qry.eq('supplier_id', Number(sid));
+    const rows = await q(qry);
+    const place = (o) => { const x = state.refs.buildings.find((y) => y.warehouse_id === o.warehouse_id); return x ? `${x.code} — ${nm(x)}` : nm(o.warehouses); };
+    const val = (o) => poTotal(o.purchase_order_lines);
+    const paidSum = rows.filter((o) => o.paid).reduce((s2, o) => s2 + val(o), 0);
+    const unpaidSum = rows.filter((o) => !o.paid).reduce((s2, o) => s2 + val(o), 0);
+    const sup = state.refs.suppliers.find((x) => String(x.id) === sid);
+    const u = uid ? unitById(uid) : null;
+    const parts = [ps ? t(ps === 'yes' ? 'paid_yes' : 'paid_no') : '', b ? `${b.code} ${nm(b)}` : '', u ? `${t('bunit')} ${u.unit_no}` : '', sup ? sup.name : ''].filter(Boolean);
+    csvTitle = [t('rep_payments'), ...parts].join(' — ');
+    $('#rep', el).innerHTML = `<div class="rep-sub">${esc(t('po_count'))}: <strong>${num(rows.length, 0)}</strong>
+        · ${esc(t('paid_yes'))}: <strong>${esc(money(paidSum))}</strong>
+        · ${esc(t('paid_no'))}: <strong>${esc(money(unpaidSum))}</strong></div>`
+      + table([t('po_doc'), t('order_date'), t('supplier'), t('building'), t('bunit'), t('invoice_no'), t('pay_method'), t('cheque_no'), t('pay_status'), t('paid_date'), t('value')],
+        rows.map((o) => [o.number, { v: xlDate(o.order_date), d: dt(o.order_date) }, o.suppliers?.name ?? '', place(o), o.unit_id ? (unitById(o.unit_id)?.unit_no ?? '') : '',
+          o.invoice_no ?? '', o.payment_method ? t(`pm_${o.payment_method}`) : '', o.cheque_no ?? '', t(o.paid ? 'paid_yes' : 'paid_no'),
+          o.paid_at ? { v: xlDate(o.paid_at), d: dt(o.paid_at) } : '', N(val(o))]),
+        [10], [t('total'), '', '', '', '', '', '', '', '', '', money(paidSum + unpaidSum)]);
+    // payment status as a coloured badge on screen; each row opens its purchase order
+    $$('#rep tbody tr', el).forEach((tr, i) => {
+      const o = rows[i]; if (!o) return;
+      tr.children[8].innerHTML = paidBadge(o);
+      tr.style.cursor = 'pointer'; tr.onclick = () => { location.hash = `#/orders/${o.id}`; };
+    });
+  }
   // ---- Units report (تقرير الوحدات): per plot, then per unit ----
   async function runUnits(from, to) {
     const b = state.refs.buildings.find((x) => String(x.id) === $('#ubld', el).value);
@@ -4679,6 +4723,16 @@ async function pageReports(el, tab = 'valuation') {
   ['#from', '#to'].forEach((id) => $(id, el).addEventListener('change', () => { $('#per', el).value = ''; $('#pyear', el).disabled = true; }));
   $('#bld', el)?.addEventListener('change', () => run().catch((e) => toast(errMsg(e), true)));
   $('#rsup', el)?.addEventListener('change', () => run().catch((e) => toast(errMsg(e), true)));
+  if (tab === 'payments') {
+    $('#pbld', el).onchange = () => {
+      const bid = Number($('#pbld', el).value);
+      const us = state.refs.bunits.filter((x) => x.building_id === bid);
+      $('#punit', el).innerHTML = `<option value="">${esc(t('all_units'))}</option>${us.map((x) => `<option value="${x.id}">${esc(unitLabel(x))}</option>`).join('')}`;
+      $('#punit', el).disabled = !bid;
+      run().catch((e) => toast(errMsg(e), true));
+    };
+    ['#pstat', '#punit', '#psup'].forEach((id) => $(id, el).addEventListener('change', () => run().catch((e) => toast(errMsg(e), true))));
+  }
   $('#rtype', el)?.addEventListener('change', () => run().catch((e) => toast(errMsg(e), true)));
   await run();
 }
