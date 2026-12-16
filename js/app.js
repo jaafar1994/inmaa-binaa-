@@ -2586,7 +2586,7 @@ async function pageDashboard(el) {
     </div>
     <div class="grid dash-row dash-row-a">
       ${showBal ? `<div class="card card-pad dash-card">
-        <div class="dash-head"><div><h3>${esc(t('dash_sup_title'))}</h3><small class="dash-sub">${esc(t('dash_sup_bal_sub'))}</small></div></div>
+        <div class="dash-head"><div><h3>${esc(t('dash_sup_title'))}</h3><small class="dash-sub">${esc(t('dash_sup_bal_sub')).replace(esc(t('ss_our_col')), `<em class="bal-w our">${esc(t('ss_our_col'))}</em>`).replace(esc(t('ss_due_col')), `<em class="bal-w due">${esc(t('ss_due_col'))}</em>`)}</small></div></div>
         <div id="sup-chart">${dashBalDonut(balRows, money)}</div>
       </div>` : ''}
       <div class="card card-pad dash-card">
