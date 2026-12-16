@@ -2450,6 +2450,39 @@ function dashDonut(parts, center, centerSub) {
   </div>`;
 }
 
+// Supplier balances donut: one segment per supplier (green shades = لنا, red shades = علينا), totals underneath
+function dashBalDonut(rows, fmtAbs) {
+  if (!rows.length) return `<div class="empty">${esc(t('no_data'))}</div>`;
+  const GREENS = ['#007a3d', '#2e9d5f', '#5cb884', '#8fd1aa', '#bfe5cd'];
+  const REDS = ['#ce1126', '#e0475a', '#ec7a88', '#f5aab3', '#fbd3d8'];
+  let gi = 0, ri = 0;
+  const parts = rows.map((r) => ({ ...r, a: Math.abs(r.v), color: r.v < 0 ? GREENS[Math.min(gi++, 4)] : REDS[Math.min(ri++, 4)] }));
+  const total = parts.reduce((x, p) => x + p.a, 0);
+  const our = parts.filter((p) => p.v < 0).reduce((x, p) => x + p.a, 0);
+  const due = parts.filter((p) => p.v > 0).reduce((x, p) => x + p.a, 0);
+  const net = due - our;
+  const word = (v) => `<em class="bal-w ${v > 0 ? 'due' : 'our'}">${esc(t(v > 0 ? 'ss_due' : 'ss_our'))}</em>`;
+  const R = 42, C = 2 * Math.PI * R, gap = parts.length > 1 ? 2.2 : 0;
+  let off = 0;
+  const segs = parts.map((p) => {
+    const len = (p.a / total) * C;
+    const sg = `<circle r="${R}" cx="60" cy="60" fill="none" stroke="${p.color}" stroke-width="14" stroke-dasharray="${Math.max(0.01, len - gap)} ${C}" stroke-dashoffset="${-off}" data-tip="${esc(`${p.label}: ${fmtAbs(p.a)} ${t(p.v > 0 ? 'ss_due' : 'ss_our')}`)}"/>`;
+    off += len;
+    return sg;
+  }).join('');
+  return `<div class="dv-donut bal-donut">
+    <div class="dv-ring"><svg viewBox="0 0 120 120"><circle r="${R}" cx="60" cy="60" fill="none" class="dv-ring-bg" stroke-width="14"/><g transform="rotate(-90 60 60)">${segs}</g></svg>
+      <div class="dv-center"><b class="${Math.abs(net) < 0.0005 ? '' : net > 0 ? 'bal-due' : 'bal-our'}">${esc(num(Math.abs(net), 3))}</b><small>${Math.abs(net) < 0.0005 ? esc(t('ss_final')) : word(net)}</small></div></div>
+    <div class="bal-side">
+      <ul class="dv-legend">${parts.map((p) => `<li ${p.href ? `onclick="location.hash='${esc(p.href)}'" style="cursor:pointer"` : ''} data-tip="${esc(`${p.label}: ${fmtAbs(p.a)} ${t(p.v > 0 ? 'ss_due' : 'ss_our')}`)}"><i style="background:${p.color}"></i><span>${esc(p.label)}</span><b>${esc(fmtAbs(p.a))}</b><small>${word(p.v)}</small></li>`).join('')}</ul>
+      <div class="bal-tots">
+        <div class="bal-tot our"><small>${esc(t('ss_total_our'))}</small><b>${esc(fmtAbs(our))}</b></div>
+        <div class="bal-tot due"><small>${esc(t('ss_total_due'))}</small><b>${esc(fmtAbs(due))}</b></div>
+      </div>
+    </div>
+  </div>`;
+}
+
 // One floating tooltip for every [data-tip] mark in the page
 function dashTips(el) {
   let tip = $('#dv-tip');
@@ -2554,7 +2587,7 @@ async function pageDashboard(el) {
     <div class="grid dash-row dash-row-a">
       ${showBal ? `<div class="card card-pad dash-card">
         <div class="dash-head"><div><h3>${esc(t('dash_sup_title'))}</h3><small class="dash-sub">${esc(t('dash_sup_bal_sub'))}</small></div></div>
-        <div id="sup-chart">${dashBars(balRows, { fmt: balFmt })}</div>
+        <div id="sup-chart">${dashBalDonut(balRows, money)}</div>
       </div>` : ''}
       <div class="card card-pad dash-card">
         <div class="dash-head"><div><h3>${esc(t('dash_bld_title'))}</h3></div>${canView('buildings') ? `<a class="dash-link" href="#/buildings">${esc(t('dash_view_all'))}</a>` : ''}</div>
