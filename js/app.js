@@ -5206,27 +5206,23 @@ function auditDetails(r) {
 }
 
 async function pageAudit(el) {
+  // same look as the reports page (modern report table)
   if (state.profile.role !== 'admin') { location.hash = '#/dashboard'; return; }
   const users = await q(sb.from('profiles').select('id, full_name, email').order('full_name'));
-  // same layout as the reports page: Excel / PDF / print in the header, filters with a period picker, summary line, modern table
   el.innerHTML = `
     <div class="page-head"><h1>${esc(t('audit'))}</h1>
-      <button class="btn" id="csv">${'⤓ ' + esc(t('export_excel'))}</button><button class="btn" id="pdf">${'⤓ ' + esc(t('export_pdf'))}</button><button class="btn" onclick="window.print()">${esc(t('print'))}</button>
       <p class="hint" style="flex-basis:100%;margin:0">${esc(t('au_hint'))}</p></div>
     <div class="card">
       <div class="toolbar">
-        <label>${esc(t('period'))}</label><select id="per">${periodOptions()}</select>
-        <select id="pyear" disabled>${periodYears().map((y) => `<option value="${y}" ${y === new Date().getFullYear() ? 'selected' : ''}>${y}</option>`).join('')}</select>
-        <label>${esc(t('date_from'))}</label><input type="date" id="f-from">
-        <label>${esc(t('date_to'))}</label><input type="date" id="f-to">
         <select id="f-user"><option value="">${esc(t('user'))}: ${esc(t('all'))}</option>
           ${users.map((u) => `<option value="${u.id}">${esc(u.full_name || u.email)}</option>`).join('')}</select>
         <select id="f-act"><option value="">${esc(t('au_action'))}: ${esc(t('all'))}</option>
           ${['insert', 'update', 'delete'].map((a) => `<option value="${a}">${esc(t(`au_${a}`))}</option>`).join('')}</select>
         <select id="f-tbl"><option value="">${esc(t('au_section'))}: ${esc(t('all'))}</option>
           ${AUDIT_TABLES.map((k) => `<option value="${k}">${esc(auditTable(k))}</option>`).join('')}</select>
+        <input type="date" id="f-from" title="${esc(t('date_from'))}"><input type="date" id="f-to" title="${esc(t('date_to'))}">
         <input type="search" id="f-q" placeholder="${esc(t('search'))}">
-        <button class="btn primary" id="run">${esc(t('run'))}</button>
+        <button class="btn" id="csv">${'⤓ ' + esc(t('export_excel'))}</button>
         <button class="btn sm danger" id="au-clear">🗑 ${esc(t('au_clear'))}</button>
         <button class="btn sm danger" id="au-del-sel" disabled>🗑 ${esc(t('au_del_sel'))} (<span id="au-sel-n">0</span>)</button>
       </div>
@@ -5241,16 +5237,6 @@ async function pageAudit(el) {
     const all = $('#au-all', el);
     if (all) { all.checked = rows.length > 0 && sel.size === rows.length; all.indeterminate = sel.size > 0 && sel.size < rows.length; }
   };
-  // chosen period as text, e.g. "الربع الأول 2026 (01/01/2026 – 31/03/2026)"
-  const periodText = () => {
-    const per = v('#per'); const from = v('#f-from'); const to = v('#f-to');
-    const range = from || to ? `${from ? dt(from) : '…'} – ${to ? dt(to) : '…'}` : '';
-    if (per) return `${t(`per_${per}`)} ${v('#pyear')}${range ? ` (${range})` : ''}`;
-    return range;
-  };
-  const cnt = (a) => rows.filter((r) => r.action === a).length;
-  const summary = () => [`${t('total')}: ${num(rows.length, 0)}`, ...['insert', 'update', 'delete'].map((a) => `${t(`au_${a}`)}: ${num(cnt(a), 0)}`)].join(' · ');
-  const initial = (s) => (String(s || '').trim()[0] || '؟').toUpperCase();
   const load = async () => {
     let qry = sb.from('audit_log').select('id, created_at, user_id, user_name, action, table_name, record_id, label, changed, old_data, new_data')
       .order('created_at', { ascending: false }).limit(500);
@@ -5263,24 +5249,22 @@ async function pageAudit(el) {
     if (term) qry = qry.ilike('label', `%${term}%`);
     rows = await q(qry);
     sel.clear();
-    const p = periodText();
-    $('#list', el).innerHTML = `<div class="rep-sub">${esc(t('total'))}: <strong>${num(rows.length, 0)}</strong>
-        ${['insert', 'update', 'delete'].map((a) => ` · ${esc(t(`au_${a}`))}: <strong>${num(cnt(a), 0)}</strong>`).join('')}${p ? ` · ${esc(p)}` : ''}</div>`
-      + (rows.length ? `<div class="table-wrap"><table class="rep-modern"><thead><tr>
-        <th class="no-print" style="width:1%"><input type="checkbox" id="au-all" title="${esc(t('au_sel_all'))}" style="width:auto;accent-color:var(--primary)"></th>
-        <th>${esc(t('date'))}</th><th>${esc(t('user'))}</th><th>${esc(t('au_action'))}</th><th>${esc(t('au_section'))}</th><th>${esc(t('au_record'))}</th><th>${esc(t('au_changes'))}</th><th class="no-print"></th>
+    const initial = (s) => (String(s || '').trim()[0] || '؟').toUpperCase();
+    $('#list', el).innerHTML = rows.length ? `<div class="table-wrap"><table class="rep-modern"><thead><tr>
+        <th style="width:1%"><input type="checkbox" id="au-all" title="${esc(t('au_sel_all'))}" style="width:auto;accent-color:var(--primary)"></th>
+        <th>${esc(t('date'))}</th><th>${esc(t('user'))}</th><th>${esc(t('au_action'))}</th><th>${esc(t('au_section'))}</th><th>${esc(t('au_record'))}</th><th>${esc(t('au_changes'))}</th><th></th>
       </tr></thead><tbody>
       ${rows.map((r) => `<tr>
-        <td class="no-print"><input type="checkbox" data-au-sel="${r.id}" style="width:auto;accent-color:var(--primary)"></td>
+        <td><input type="checkbox" data-au-sel="${r.id}" style="width:auto;accent-color:var(--primary)"></td>
         <td style="white-space:nowrap"><span class="rm-date">${esc(dt(r.created_at, true))}</span></td>
         <td><span class="rm-sup"><span class="rm-av">${esc(initial(r.user_name || t('au_system')))}</span><strong>${esc(r.user_name || t('au_system'))}</strong></span></td>
         <td>${auditBadge(r.action)}</td>
         <td><span class="rm-place">${esc(auditTable(r.table_name))}</span></td>
         <td><strong>${esc(r.label ?? '')}</strong></td>
         <td><small class="muted">${esc((r.changed ?? []).map(auditField).join('، '))}</small></td>
-        <td class="no-print" style="white-space:nowrap"><button class="btn sm" data-au="${r.id}">${esc(t('au_details'))}</button>
+        <td style="white-space:nowrap"><button class="btn sm" data-au="${r.id}">${esc(t('au_details'))}</button>
           <button class="btn sm danger" data-au-del="${r.id}" title="${esc(t('delete'))}">🗑</button></td></tr>`).join('')}
-      </tbody></table></div>${rows.length === 500 ? `<p class="hint">${esc(t('au_limit'))}</p>` : ''}` : `<div class="empty">${esc(t('no_data'))}</div>`);
+      </tbody></table></div>${rows.length === 500 ? `<p class="hint">${esc(t('au_limit'))}</p>` : ''}` : `<div class="empty">${esc(t('no_data'))}</div>`;
     $$('[data-au-sel]', el).forEach((c) => { c.onchange = () => { if (c.checked) sel.add(c.dataset.auSel); else sel.delete(c.dataset.auSel); syncSel(); }; });
     const all = $('#au-all', el);
     if (all) all.onchange = () => { $$('[data-au-sel]', el).forEach((c) => { c.checked = all.checked; if (all.checked) sel.add(c.dataset.auSel); else sel.delete(c.dataset.auSel); }); syncSel(); };
@@ -5312,42 +5296,12 @@ async function pageAudit(el) {
       toast(t('deleted')); await load();
     } catch (e) { toast(errMsg(e), true); }
   };
-  $('#run', el).onclick = reload;
-  ['#f-user', '#f-act', '#f-tbl', '#f-from', '#f-to'].forEach((id) => { $(id, el).onchange = reload; });
-  // period presets: quarter / half / nine months / year -> fill the dates and run
-  const applyPeriod = () => {
-    const r = periodRange(v('#per'), Number(v('#pyear')));
-    $('#pyear', el).disabled = !r;
-    if (!r) return;
-    $('#f-from', el).value = r[0]; $('#f-to', el).value = r[1];
-    reload();
-  };
-  $('#per', el).onchange = applyPeriod;
-  $('#pyear', el).onchange = applyPeriod;
-  ['#f-from', '#f-to'].forEach((id) => $(id, el).addEventListener('change', () => { $('#per', el).value = ''; $('#pyear', el).disabled = true; }));
+  $$('.toolbar select, .toolbar input[type=date]', el).forEach((i) => { i.onchange = reload; });
   let tm;
   $('#f-q', el).oninput = () => { clearTimeout(tm); tm = setTimeout(reload, 350); };
-  const xlRows = () => rows.map((r) => [xlDate(r.created_at), r.user_name || t('au_system'), t(`au_${r.action}`), auditTable(r.table_name), r.label, (r.changed ?? []).map(auditField).join('، ')]);
-  const heads = () => [t('date'), t('user'), t('au_action'), t('au_section'), t('au_record'), t('au_changes')];
-  $('#csv', el).onclick = () => { const p = periodText(); downloadExcel('activity-log', heads(), xlRows(), t('audit') + (p ? ` — ${p}` : '')); };
-  // PDF: the table shown on screen (same engine as the reports and the purchase order PDF)
-  $('#pdf', el).onclick = async () => {
-    if (!rows.length) { toast(t('no_data'), true); return; }
-    const btn = $('#pdf', el); btn.disabled = true;
-    try {
-      const file = await renderDocPdf({
-        number: '', title: t('audit'), fileName: `activity-log_${today()}.pdf`,
-        subtitle: [summary(), periodText()].filter(Boolean).join(' · '),
-        meta: [[t('date'), dt(today())]],
-        tables: [{ cols: heads().map((h) => [h, null, 'start']),
-          rows: rows.map((r) => [dt(r.created_at, true), r.user_name || t('au_system'), t(`au_${r.action}`), auditTable(r.table_name), r.label ?? '', (r.changed ?? []).map(auditField).join('، ')]) }],
-        fontSize: 16,
-      });
-      const a = document.createElement('a'); a.href = URL.createObjectURL(file); a.download = file.name;
-      document.body.appendChild(a); a.click(); a.remove();
-      setTimeout(() => URL.revokeObjectURL(a.href), 1000);
-    } catch (e) { toast(errMsg(e), true); } finally { btn.disabled = false; }
-  };
+  $('#csv', el).onclick = () => downloadExcel('activity-log',
+    [t('date'), t('user'), t('au_action'), t('au_section'), t('au_record'), t('au_changes')],
+    rows.map((r) => [xlDate(r.created_at), r.user_name || t('au_system'), t(`au_${r.action}`), auditTable(r.table_name), r.label, (r.changed ?? []).map(auditField).join('، ')]), t('audit'));
   await load();
 }
 
