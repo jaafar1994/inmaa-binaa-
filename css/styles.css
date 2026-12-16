@@ -997,3 +997,15 @@ html[data-theme="dark"] .bal-w.due, html[data-theme="dark"] .bal-due { color: #f
 .val-donut .dv-legend li { grid-template-columns: 12px 1fr auto; grid-template-areas: "dot lbl pct" "dot amt amt"; row-gap: 2px; }
 .val-donut .dv-legend li i { grid-area: dot; } .val-donut .dv-legend li span { grid-area: lbl; white-space: normal; }
 .val-donut .dv-legend li b { grid-area: amt; } .val-donut .dv-legend li small { grid-area: pct; }
+
+/* Dashboard amounts column chart */
+.val-cols { width: 100%; }
+.val-cols .vc-plot { display: flex; align-items: flex-end; gap: 10px; height: 240px; padding: 8px 4px 0; border-bottom: 1px solid var(--line, #e3e3e3); }
+.val-cols .vc-col { flex: 1 1 0; min-width: 0; height: 100%; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; position: relative; padding-bottom: 38px; max-width: 110px; margin: 0 auto; }
+.val-cols .vc-bar { width: 70%; max-width: 56px; border-radius: 8px 8px 2px 2px; transition: opacity .15s; }
+.val-cols .vc-col:hover .vc-bar { opacity: .82; }
+.val-cols .vc-amt { font-size: calc(12px * var(--fs, 1)); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.val-cols .vc-pct { font-size: calc(11px * var(--fs, 1)); color: var(--muted, #888); margin-bottom: 4px; }
+.val-cols .vc-lbl { position: absolute; bottom: 0; left: 0; right: 0; height: 34px; font-size: calc(12px * var(--fs, 1)); text-align: center; line-height: 1.35; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.val-cols .vc-total { margin-top: 10px; font-size: calc(13px * var(--fs, 1)); color: var(--muted, #666); }
+.val-cols .vc-total strong { color: inherit; color: var(--text, #1b1b1b); }
