@@ -5206,6 +5206,7 @@ function auditDetails(r) {
 }
 
 async function pageAudit(el) {
+  // same look as the reports page (modern report table)
   if (state.profile.role !== 'admin') { location.hash = '#/dashboard'; return; }
   const users = await q(sb.from('profiles').select('id, full_name, email').order('full_name'));
   el.innerHTML = `
@@ -5248,17 +5249,18 @@ async function pageAudit(el) {
     if (term) qry = qry.ilike('label', `%${term}%`);
     rows = await q(qry);
     sel.clear();
-    $('#list', el).innerHTML = rows.length ? `<div class="table-wrap"><table><thead><tr>
+    const initial = (s) => (String(s || '').trim()[0] || '؟').toUpperCase();
+    $('#list', el).innerHTML = rows.length ? `<div class="table-wrap"><table class="rep-modern"><thead><tr>
         <th style="width:1%"><input type="checkbox" id="au-all" title="${esc(t('au_sel_all'))}" style="width:auto;accent-color:var(--primary)"></th>
         <th>${esc(t('date'))}</th><th>${esc(t('user'))}</th><th>${esc(t('au_action'))}</th><th>${esc(t('au_section'))}</th><th>${esc(t('au_record'))}</th><th>${esc(t('au_changes'))}</th><th></th>
       </tr></thead><tbody>
       ${rows.map((r) => `<tr>
         <td><input type="checkbox" data-au-sel="${r.id}" style="width:auto;accent-color:var(--primary)"></td>
-        <td style="white-space:nowrap">${esc(dt(r.created_at, true))}</td>
-        <td>${esc(r.user_name || t('au_system'))}</td>
+        <td style="white-space:nowrap"><span class="rm-date">${esc(dt(r.created_at, true))}</span></td>
+        <td><span class="rm-sup"><span class="rm-av">${esc(initial(r.user_name || t('au_system')))}</span><strong>${esc(r.user_name || t('au_system'))}</strong></span></td>
         <td>${auditBadge(r.action)}</td>
-        <td>${esc(auditTable(r.table_name))}</td>
-        <td>${esc(r.label ?? '')}</td>
+        <td><span class="rm-place">${esc(auditTable(r.table_name))}</span></td>
+        <td><strong>${esc(r.label ?? '')}</strong></td>
         <td><small class="muted">${esc((r.changed ?? []).map(auditField).join('، '))}</small></td>
         <td style="white-space:nowrap"><button class="btn sm" data-au="${r.id}">${esc(t('au_details'))}</button>
           <button class="btn sm danger" data-au-del="${r.id}" title="${esc(t('delete'))}">🗑</button></td></tr>`).join('')}
