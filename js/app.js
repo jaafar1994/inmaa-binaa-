@@ -4593,7 +4593,7 @@ async function pageReports(el, tab = 'valuation') {
       csvTitle = [t('rep_purchases'), rt ? t(`rt_${rt}`) : '', picked.join('، ')].filter(Boolean).join(' — ');
       const bh = withBal ? [t('ss_our_col'), t('ss_due_col')] : [];
       $('#rep', el).innerHTML = (rt ? `<div class="rep-sub">${esc(t('req_type'))}: ${rtBadge(rt)}</div>` : '') + table([t('supplier'), t('po_count'), t('po_total'), t('received'), ...bh],
-        list.map(([, v]) => [v.name, N(v.n, 0), N(v.total), N(v.recv), ...(withBal ? [v.our ? N(v.our) : '', v.due ? N(v.due) : ''] : [])]), withBal ? [1, 2, 3, 4, 5] : [1, 2, 3],
+        list.map(([, v]) => [v.name, N(v.n, 0), N(v.total), N(v.recv), ...(withBal ? [N(v.our), N(v.due)] : [])]), withBal ? [1, 2, 3, 4, 5] : [1, 2, 3],
         [t('total'), num(tot('n'), 0), money(tot('total')), money(tot('recv')), ...(withBal ? [money(tot('our')), money(tot('due'))] : [])]);
     }
   };
@@ -4630,7 +4630,7 @@ async function pageReports(el, tab = 'valuation') {
           <div class="card kpi"><div class="label">${esc(t('ss_final'))}</div><div class="value ${run < -0.0005 ? 'pos' : ''}">${esc(balTxt(run))}</div></div>
         </div>`
         + table([t('line_no'), t('date'), t('ss_desc'), t('ss_doc'), t('invoice_no'), t('ss_our_col'), t('ss_due_col'), t('ss_balance')],
-          all.map((e, i) => [i + 1, { v: xlDate(e.date), d: dt(e.date) }, e.desc, e.doc, e.inv, e.our ? N(e.our) : '', e.due ? N(e.due) : '', balCell(e.run)]),
+          all.map((e, i) => [i + 1, { v: xlDate(e.date), d: dt(e.date) }, e.desc, e.doc, e.inv, N(e.our), N(e.due), balCell(e.run)]),
           [0, 5, 6, 7], [t('total'), '', '', '', '', money(all.reduce((s2, e) => s2 + e.our, 0)), money(all.reduce((s2, e) => s2 + e.due, 0)), balTxt(run)]);
       $$('#rep tbody tr', el).forEach((tr, i) => {
         const e = all[i]; if (!e) return;
@@ -4665,7 +4665,7 @@ async function pageReports(el, tab = 'valuation') {
         <div class="card kpi"><div class="label">${esc(t('ss_final'))}</div><div class="value ${dueSum - ourSum < -0.0005 ? 'pos' : ''}">${esc(balTxt(dueSum - ourSum))}</div></div>
       </div>`
       + table([t('supplier'), ...(from ? [t('ss_opening')] : []), t('ss_purchases'), t('ss_returns'), t('ss_paid'), t('ss_deposits'), t('ss_due_col'), t('ss_our_col')],
-        list.map((r) => [r.s.name, ...(from ? [balCell(r.open)] : []), N(r.buy), N(r.ret), N(r.paid), N(r.dep), r.net > 0.0005 ? N(r.net) : '', r.net < -0.0005 ? N(-r.net) : '']),
+        list.map((r) => [r.s.name, ...(from ? [balCell(r.open)] : []), N(r.buy), N(r.ret), N(r.paid), N(r.dep), N(r.net > 0.0005 ? r.net : 0), N(r.net < -0.0005 ? -r.net : 0)]),
         from ? [1, 2, 3, 4, 5, 6, 7] : [1, 2, 3, 4, 5, 6],
         [t('total'), ...(from ? [balTxt(sum('open'))] : []), money(sum('buy')), money(sum('ret')), money(sum('paid')), money(sum('dep')), money(dueSum), money(ourSum)]);
     // each supplier opens its detailed statement
