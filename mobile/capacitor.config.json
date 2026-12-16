@@ -1,0 +1,26 @@
+{
+  "appId": "com.inmaabinaa.procurement",
+  "appName": "الإنماء والبناء",
+  "webDir": "www",
+  "server": {
+    "url": "https://jaafar1994.github.io/inmaa-binaa-/",
+    "errorPath": "index.html"
+  },
+  "ios": {
+    "contentInset": "never",
+    "backgroundColor": "#03234a",
+    "limitsNavigationsToAppBoundDomains": false
+  },
+  "plugins": {
+    "SplashScreen": {
+      "launchShowDuration": 800,
+      "backgroundColor": "#03234a",
+      "showSpinner": false
+    },
+    "StatusBar": {
+      "style": "LIGHT",
+      "backgroundColor": "#03234a",
+      "overlaysWebView": true
+    }
+  }
+}

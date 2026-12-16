@@ -1,0 +1,29 @@
+# فحص أن مشروع تطبيق الآيفون يُبنى بدون أخطاء (بدون توقيع، على المحاكي)
+name: iOS build check
+on:
+  workflow_dispatch:
+  pull_request:
+    paths: ['mobile/**', '.github/workflows/ios-build.yml']
+  push:
+    branches: [main]
+    paths: ['mobile/**', '.github/workflows/ios-build.yml']
+jobs:
+  build:
+    runs-on: macos-latest
+    defaults:
+      run:
+        working-directory: mobile
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci
+      - run: npx cap sync ios
+      - name: Build for simulator (unsigned)
+        working-directory: mobile/ios/App
+        run: |
+          xcodebuild -project App.xcodeproj -scheme App -configuration Debug \
+            -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
+            CODE_SIGNING_ALLOWED=NO build | tail -30
+          exit ${PIPESTATUS[0]}
