@@ -988,3 +988,12 @@ html[data-theme="dark"] .bal-tot.our { background: #12321f; color: #7fd4a1; }
 html[data-theme="dark"] .bal-tot.due { background: #3a1419; color: #f29aa4; }
 html[data-theme="dark"] .bal-w.our, html[data-theme="dark"] .bal-our { color: #7fd4a1; }
 html[data-theme="dark"] .bal-w.due, html[data-theme="dark"] .bal-due { color: #f29aa4; }
+/* Dashboard amounts donut (suppliers / plots) */
+.val-donut { width: 100%; }
+.val-donut .dv-legend { max-width: none; flex: 1 1 240px; min-width: 0; }
+.val-donut .dv-legend li span, .bal-donut .dv-legend li span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.val-donut .dv-legend li b { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.val-donut .dv-center b { font-size: calc(16px * var(--fs, 1)); }
+.val-donut .dv-legend li { grid-template-columns: 12px 1fr auto; grid-template-areas: "dot lbl pct" "dot amt amt"; row-gap: 2px; }
+.val-donut .dv-legend li i { grid-area: dot; } .val-donut .dv-legend li span { grid-area: lbl; white-space: normal; }
+.val-donut .dv-legend li b { grid-area: amt; } .val-donut .dv-legend li small { grid-area: pct; }
