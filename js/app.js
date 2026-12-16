@@ -1707,8 +1707,8 @@ async function pageBuildings(el, id) {
         <select id="f-st"><option value="">${esc(t('status'))}: ${esc(t('all'))}</option>${B_STATUSES.map((s) => `<option value="${s}">${esc(t(`bst_${s}`))}</option>`).join('')}</select></div>
       <div class="table-wrap"><table class="rep-modern bld-table"><thead><tr>
         <th>${esc(t('plot_code'))}</th><th>${esc(t('building'))}</th><th>${esc(t('address'))}</th><th>${esc(t('client_name'))}</th>
-        <th>${esc(t('engineer'))}</th><th>${esc(t('guard_phone'))}</th><th>${esc(t('plot_location'))}</th><th>${esc(t('status'))}</th><th class="num">${esc(t('bunits'))}</th><th class="num">${esc(t('plot_spent'))}</th><th></th>
-      </tr></thead><tbody id="tbody"></tbody><tfoot id="tfoot"></tfoot></table></div>
+        <th>${esc(t('engineer'))}</th><th>${esc(t('guard_phone'))}</th><th>${esc(t('plot_location'))}</th><th>${esc(t('status'))}</th><th class="num">${esc(t('bunits'))}</th><th></th>
+      </tr></thead><tbody id="tbody"></tbody></table></div>
     </div>`;
   let list = [];
   const draw = () => {
@@ -1723,15 +1723,13 @@ async function pageBuildings(el, id) {
       <td><strong class="bld-name">${esc(nm(b))}</strong></td>
       <td>${bAddress(b) ? `<span class="rm-place">${esc(bAddress(b))}</span>` : dash}</td>
       <td>${b.client_name ? esc(b.client_name) : dash}</td>
-      <td>${b.engineer ? `<span class="bld-guard"><span class="rm-av">${esc([...b.engineer.trim()][0] || '')}</span>${esc(b.engineer)}</span>` : dash}</td>
+      <td>${b.engineer ? `<span class="bld-guard">${esc(b.engineer)}</span>` : dash}</td>
       <td>${b.guard_phone ? `<a href="tel:${esc(b.guard_phone)}" class="bld-tel" dir="ltr" onclick="event.stopPropagation()">${esc(b.guard_phone)}</a>` : dash}</td>
       <td>${plotMapUrl(b) ? `<span class="bld-loc">${plotLocButtons(b)}</span>` : dash}</td>
       <td>${bBadge(b.status)}</td>
       <td class="num">${nz(sumOf(b).units, 0)}</td>
-      <td class="num">${Number(sumOf(b).spent) ? `<span class="rm-num">${esc(num(sumOf(b).spent))}</span> <span class="rm-cur">${esc(CURRENCY[state.lang])}</span>` : nz(0, 3)}</td>
       <td><button class="btn sm bld-open" data-open="${b.id}">${esc(t('open_site'))} ${state.lang === 'ar' ? '←' : '→'}</button></td></tr>`).join('')
       : `<tr><td colspan="99" class="empty">${esc(t('no_buildings'))}</td></tr>`;
-    $('#tfoot', el).innerHTML = list.length ? `<tr><td colspan="9">${esc(t('total'))}</td><td class="num"><strong>${esc(money(list.reduce((s2, b) => s2 + sumOf(b).spent, 0)))}</strong></td><td></td></tr>` : '';
     const cnt = (st) => list.filter((b) => b.status === st).length;
     $('#bld-kpis', el).innerHTML = `
       <div class="card kpi"><div class="label">${esc(t('bld_count'))}</div><div class="value">${num(list.length, 0)}</div></div>
