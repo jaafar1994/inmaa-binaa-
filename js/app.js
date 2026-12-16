@@ -2577,12 +2577,8 @@ async function pageDashboard(el) {
     </section>
     ${state.profile.role === 'viewer' ? `<div class="notice">${esc(t('viewer_notice'))}</div>` : ''}
     <div class="grid kpis">
-      ${kpi('items', t('kpi_items'), num(totals.length, 0))}
-      ${kpi('value', t('kpi_value'), `${esc(money(totalValue).replace(` ${CURRENCY[state.lang]}`, ''))} <small>${esc(CURRENCY[state.lang])}</small>`)}
-      ${kpi('low', t('kpi_low'), num(low.length, 0), canView('reports') && reportTabs().includes('low') ? '#/reports/low' : '', low.length ? 'warn' : '')}
       ${kpi('po', t('kpi_open_po'), num(openPO, 0), '#/orders')}
       ${kpi('pr', t('kpi_pending_pr'), num(pendingPR, 0), '#/requests')}
-      ${kpi('sites', t('kpi_sites'), num(activeSites, 0), '#/buildings')}
     </div>
     <div class="grid dash-row dash-row-a">
       ${showBal ? `<div class="card card-pad dash-card">
