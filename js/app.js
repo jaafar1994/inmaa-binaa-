@@ -2573,10 +2573,6 @@ async function pageDashboard(el) {
     <div class="grid dash-row dash-row-b">
       <div class="card card-pad dash-card"><div class="dash-head"><h3>${esc(t('dash_bld_stock'))}</h3></div>${dashBars(bldStock)}</div>
       <div class="card card-pad dash-card"><div class="dash-head"><h3>${esc(t('stock_by_wh'))}</h3></div>${dashBars(byWh.map(({ w, v }) => ({ label: nm(w), v })))}</div>
-      <div class="card card-pad dash-card"><div class="dash-head"><h3>${esc(t('low_stock'))}</h3>${low.length ? `<span class="dash-count">${num(low.length, 0)}</span>` : ''}</div>
-        ${low.length ? `<ul class="dash-low">${low.slice(0, 8).map((r) => `<li><span><b>${esc(r.sku)}</b> ${esc(nm(r))}</span><span class="num"><span class="qty ${qtyCls(r.total_qty, r.reorder_level)}">${num(r.total_qty, 3)}</span> / ${num(r.reorder_level, 3)}</span></li>`).join('')}</ul>`
-          : `<div class="dash-ok"><span>✓</span></div>`}
-      </div>
     </div>
     <div class="card card-pad dash-card" style="margin-top:16px"><div class="dash-head"><h3>${esc(t('recent_movements'))}</h3>${canView('movements') ? `<a class="dash-link" href="#/movements">${esc(t('dash_view_all'))}</a>` : ''}</div>${movementsTable(recent)}</div>
   </div>`;

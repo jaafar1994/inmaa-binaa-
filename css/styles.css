@@ -805,7 +805,7 @@ html .dash .hero {
 
 .dash-row { margin-bottom: 16px; }
 .dash-row-a { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); }
-.dash-row-b { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.dash-row-b { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .dash-row-c { grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); }
 .dash-row-c .dv-row { grid-template-columns: minmax(80px, 40%) 1fr 44px; }
 .dash-card { display: flex; flex-direction: column; min-width: 0; }
