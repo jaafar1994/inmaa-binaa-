@@ -91,7 +91,8 @@ const canOpen = (page) => canView(page) || (page === 'requests' && prInboxOnly()
 // Each report tab has its own permission (view_rep_<tab>); the reports page shows only when one of them is allowed
 const REPORT_TABS = ['valuation', 'low', 'consumption', 'units', 'movements', 'purchases', 'payments', 'returns', 'suppliers'];
 // supplier statement also needs the supplier-balance permission (it reads the prepayment ledger)
-const reportTabs = () => REPORT_TABS.filter((k) => can(`view_rep_${k}`) && (k !== 'suppliers' || can('suppliers') || can('po') || can('finance')));
+const canSupStatement = () => can('suppliers') || can('po') || can('finance');
+const reportTabs = () => REPORT_TABS.filter((k) => can(`view_rep_${k}`) && (k !== 'suppliers' || canSupStatement()));
 const canView = (page) => page === 'settings' || (page === 'dashboard' ? can('view_dashboard') : (page === 'audit' ? state.profile?.role === 'admin' : page === 'users' ? can('users') : page === 'reports' ? can('view_reports') && reportTabs().length > 0 : can(`view_${page === 'rfq' ? 'requests' : page === 'returns' ? 'orders' : page}`)));
 
 function toast(msg, isError = false) {
@@ -2912,14 +2913,14 @@ function rfqSuppliersPicker(selected = [], exclude = []) {
       </div>
     </div></div>`;
 }
-function bindSuppliersPicker(form) {
+function bindSuppliersPicker(form, placeholder = null) {
   const box = $('.msel', form);
   if (!box) return;
   const panel = $('.msel-panel', box); const f = $('.sup-filter', box); const chips = $('.msel-chips', box);
   const draw = () => {
     const on = $$('[name=sup]:checked', box);
     chips.innerHTML = on.length ? on.map((c) => `<span class="msel-chip">${esc(c.dataset.label)}<b data-un="${c.value}">×</b></span>`).join('')
-      : `<span class="muted">— ${esc(t('rfq_pick_placeholder'))} —</span>`;
+      : `<span class="muted">${placeholder ? esc(placeholder) : `— ${esc(t('rfq_pick_placeholder'))} —`}</span>`;
   };
   const openP = (v) => { panel.hidden = !v; box.classList.toggle('open', v); if (v) { f.value = ''; f.dispatchEvent(new Event('input')); f.focus(); } };
   $('.msel-box', box).onclick = (e) => {
@@ -4357,6 +4358,39 @@ const periodOptions = () => `<option value="">${esc(t('per_custom'))}</option>
   <optgroup label="${esc(t('per_g_half'))}">${['h1', 'h2'].map((k) => `<option value="${k}">${esc(t(`per_${k}`))}</option>`).join('')}</optgroup>
   <optgroup label="${esc(t('per_g_other'))}">${['9m', 'year'].map((k) => `<option value="${k}">${esc(t(`per_${k}`))}</option>`).join('')}</optgroup>`;
 
+// Supplier account movements (كشف حساب المورد) for the given suppliers (all when empty), sorted by date.
+// علينا (due): purchase orders and manual withdrawals from our prepaid balance; لنا (our): PO payments, deposits and returns.
+// A PO paid "from the supplier balance" is covered by the deposit already counted, so neither it nor its withdrawal is counted again.
+async function supplierEntries(sids = null) {
+  let pq = sb.from('purchase_orders').select('id, number, order_date, supplier_id, invoice_no, payment_method, cheque_no, paid, paid_at, purchase_order_lines(quantity,unit_price)')
+    .not('status', 'in', '(draft,cancelled)');
+  let rq = sb.from('purchase_returns').select('id, number, return_date, supplier_id, invoice_no, purchase_orders(number), purchase_return_lines(quantity,unit_price)');
+  let lq = sb.from('supplier_ledger').select('id, supplier_id, kind, amount, entry_date, order_id, payment_method, cheque_no, notes');
+  if (sids?.length) { pq = pq.in('supplier_id', sids); rq = rq.in('supplier_id', sids); lq = lq.in('supplier_id', sids); }
+  const [pos, rets, led] = await Promise.all([q(pq), q(rq), q(lq)]);
+  const day = (v) => String(v ?? '').slice(0, 10);
+  const pm = (m, c) => (m ? `${t(`pm_${m}`)}${c ? ` ${c}` : ''}` : '');
+  // every movement: { sid, date, desc, doc, inv, our (لنا), due (علينا), href, k (sort) }
+  const ents = [];
+  pos.forEach((o) => {
+    const v = poTotal(o.purchase_order_lines);
+    if (!v) return;
+    const fromBal = o.paid && o.payment_method === 'balance';
+    ents.push({ sid: o.supplier_id, date: day(o.order_date), desc: t('ss_purchase') + (fromBal ? ` (${t('ss_paid_bal')})` : ''), doc: o.number, inv: o.invoice_no ?? '', our: 0, due: v, href: `#/orders/${o.id}`, k: 0 });
+    if (o.paid && !fromBal) ents.push({ sid: o.supplier_id, date: day(o.paid_at || o.order_date), desc: [t('ss_payment'), pm(o.payment_method, o.cheque_no)].filter(Boolean).join(' — '), doc: o.number, inv: o.invoice_no ?? '', our: v, due: 0, href: `#/orders/${o.id}`, k: 1 });
+  });
+  rets.forEach((r) => {
+    const v = r.purchase_return_lines.reduce((s2, l) => s2 + Number(l.quantity) * Number(l.unit_price), 0);
+    if (v) ents.push({ sid: r.supplier_id, date: day(r.return_date), desc: `${t('ss_return')}${r.purchase_orders?.number ? ` — ${r.purchase_orders.number}` : ''}`, doc: r.number, inv: r.invoice_no ?? '', our: v, due: 0, href: `#/returns/${r.id}`, k: 2 });
+  });
+  led.filter((x) => !x.order_id).forEach((x) => {
+    const dep = x.kind === 'deposit';
+    ents.push({ sid: x.supplier_id, date: day(x.entry_date), desc: [t(dep ? 'ss_deposit' : 'ss_withdraw'), pm(x.payment_method, x.cheque_no), x.notes ?? ''].filter(Boolean).join(' — '),
+      doc: '', inv: '', our: dep ? Number(x.amount) : 0, due: dep ? 0 : Number(x.amount), href: `#/suppliers/${x.supplier_id}`, k: 3 });
+  });
+  return ents.sort((a, b) => a.date.localeCompare(b.date) || a.k - b.k || String(a.doc).localeCompare(String(b.doc)));
+}
+
 async function pageReports(el, tab = 'valuation') {
   const tabs = reportTabs();
   if (!tabs.length) { location.hash = '#/dashboard'; return; }
@@ -4440,6 +4474,13 @@ async function pageReports(el, tab = 'valuation') {
     ${tab === 'movements' ? `<select id="wh">${whOptions({ all: true, empty: `${t('warehouse')}: ${t('all')}` })}</select>` : ''}
     ${tab === 'suppliers' ? `<select id="ssup">${options(state.refs.suppliers, { label: (x) => x.name, selected: preset.s, empty: `${t('supplier')}: ${t('all')}` })}</select>` : ''}
     ${tab === 'returns' ? `<select id="rsup">${options(state.refs.suppliers, { label: (x) => x.name, empty: `${t('supplier')}: ${t('all')}` })}</select>` : ''}
+    ${tab === 'purchases' ? `<div class="msel rep-msel">
+      <div class="msel-box" tabindex="0" role="button"><span class="msel-chips"></span><span class="msel-caret">▾</span></div>
+      <div class="msel-panel" hidden>
+        <input type="search" class="sup-filter" placeholder="🔍 ${esc(t('search'))}">
+        <div class="msel-list">${state.refs.suppliers.map((x) => `<label class="sup-opt" data-name="${esc(normAr(`${x.name} ${x.phone ?? ''}`))}"><input type="checkbox" name="sup" value="${x.id}" data-label="${esc(x.name)}">
+          <span>${esc(x.name)}</span>${x.phone ? `<small class="muted" dir="ltr">${esc(x.phone)}</small>` : ''}</label>`).join('') || `<div class="empty">${esc(t('no_data'))}</div>`}</div>
+      </div></div>` : ''}
     ${['units', 'purchases'].includes(tab) ? `<select id="rtype"><option value="">${esc(t('req_type'))}: ${esc(t('all'))}</option>
       ${REQ_TYPES.map((x) => `<option value="${x}">${esc(t(`rt_${x}`))}</option>`).join('')}</select>` : ''}
     ${tab === 'payments' ? `<select id="pstat"><option value="">${esc(t('pay_status'))}: ${esc(t('all'))}</option>
@@ -4449,6 +4490,7 @@ async function pageReports(el, tab = 'valuation') {
       <select id="psup">${options(state.refs.suppliers, { label: (x) => x.name, empty: `${t('supplier')}: ${t('all')}` })}</select>` : ''}
     ${tab === 'consumption' ? `<select id="bld">${options(state.refs.buildings, { label: (b) => `${b.code} — ${nm(b)}`, empty: `${t('building')}: ${t('all')}` })}</select>` : ''}
     <button class="btn primary" id="run">${esc(t('run'))}</button></div>`;
+  if (tab === 'purchases') bindSuppliersPicker($('#rep-filters', el), `${t('supplier')}: ${t('all')}`);
   const run = async () => {
     csvTitle = ''; pdfTabs = [];
     const from = $('#from', el).value;
@@ -4523,14 +4565,21 @@ async function pageReports(el, tab = 'valuation') {
         [t('total'), '', '', sum('sup'), sum('use'), sum('ret')]);
     } else {
       const rt = $('#rtype', el).value;
-      let qry = sb.from('purchase_orders').select('status, request_type, suppliers(name), purchase_order_lines(quantity,unit_price,received_qty)')
+      const sids = pickedSuppliers($('#rep-filters', el));
+      let qry = sb.from('purchase_orders').select('status, request_type, supplier_id, suppliers(name), purchase_order_lines(quantity,unit_price,received_qty)')
         .gte('order_date', from).lte('order_date', to).not('status', 'in', '(draft,cancelled)');
       if (rt) qry = qry.eq('request_type', rt);
-      const rows = (await q(qry)).filter((o) => !rt || o.request_type === rt);
+      if (sids.length) qry = qry.in('supplier_id', sids);
+      const withBal = canSupStatement();
+      const [rows0, ents] = await Promise.all([q(qry), withBal ? supplierEntries(sids) : []]);
+      const rows = rows0.filter((o) => !rt || o.request_type === rt);
+      // لنا / علينا: each supplier's account balance up to the "to" date (as in the supplier statement)
+      const net = new Map();
+      ents.filter((e) => !to || e.date <= to).forEach((e) => net.set(e.sid, (net.get(e.sid) ?? 0) + e.due - e.our));
       const agg = {};
       rows.forEach((o) => {
-        const k = o.suppliers?.name ?? '-';
-        agg[k] ??= { n: 0, total: 0, recv: 0, maintenance: 0, contracting: 0, none: 0 };
+        const k = o.supplier_id;
+        agg[k] ??= { name: o.suppliers?.name ?? '-', n: 0, total: 0, recv: 0, maintenance: 0, contracting: 0, none: 0, sid: o.supplier_id };
         const v = poTotal(o.purchase_order_lines);
         agg[k].n += 1;
         agg[k].total += v;
@@ -4538,20 +4587,14 @@ async function pageReports(el, tab = 'valuation') {
         agg[k].recv += o.purchase_order_lines.reduce((s, l) => s + Number(l.received_qty) * Number(l.unit_price), 0);
       });
       const list = Object.entries(agg).sort((a, b) => b[1].total - a[1].total);
+      list.forEach(([, v]) => { const x = net.get(v.sid) ?? 0; v.due = x > 0.0005 ? x : 0; v.our = x < -0.0005 ? -x : 0; });
       const tot = (f) => list.reduce((s, [, v]) => s + v[f], 0);
-      if (rt) {
-        csvTitle = `${t('rep_purchases')} — ${t(`rt_${rt}`)}`;
-        $('#rep', el).innerHTML = `<div class="rep-sub">${esc(t('req_type'))}: ${rtBadge(rt)}</div>` + table([t('supplier'), t('po_count'), t('po_total'), t('received')],
-          list.map(([k, v]) => [k, N(v.n, 0), N(v.total), N(v.recv)]), [1, 2, 3],
-          [t('total'), num(tot('n'), 0), money(tot('total')), money(tot('recv'))]);
-      } else {
-        // all types: each type in its own column
-        const none = tot('none') > 0;
-        $('#rep', el).innerHTML = table([t('supplier'), t('po_count'), t('rt_maintenance'), t('rt_contracting'), ...(none ? [t('no_type')] : []), t('po_total'), t('received')],
-          list.map(([k, v]) => [k, N(v.n, 0), N(v.maintenance), N(v.contracting), ...(none ? [N(v.none)] : []), N(v.total), N(v.recv)]),
-          none ? [1, 2, 3, 4, 5, 6] : [1, 2, 3, 4, 5],
-          [t('total'), num(tot('n'), 0), money(tot('maintenance')), money(tot('contracting')), ...(none ? [money(tot('none'))] : []), money(tot('total')), money(tot('recv'))]);
-      }
+      const picked = sids.map((x) => state.refs.suppliers.find((y) => y.id === x)?.name).filter(Boolean);
+      csvTitle = [t('rep_purchases'), rt ? t(`rt_${rt}`) : '', picked.join('، ')].filter(Boolean).join(' — ');
+      const bh = withBal ? [t('ss_our_col'), t('ss_due_col')] : [];
+      $('#rep', el).innerHTML = (rt ? `<div class="rep-sub">${esc(t('req_type'))}: ${rtBadge(rt)}</div>` : '') + table([t('supplier'), t('po_count'), t('po_total'), t('received'), ...bh],
+        list.map(([, v]) => [v.name, N(v.n, 0), N(v.total), N(v.recv), ...(withBal ? [v.our ? N(v.our) : '', v.due ? N(v.due) : ''] : [])]), withBal ? [1, 2, 3, 4, 5] : [1, 2, 3],
+        [t('total'), num(tot('n'), 0), money(tot('total')), money(tot('recv')), ...(withBal ? [money(tot('our')), money(tot('due'))] : [])]);
     }
   };
   // ---- Supplier statement (كشف حساب الموردين): what we owe the supplier (علينا) and what we have with them (لنا) ----
@@ -4560,33 +4603,7 @@ async function pageReports(el, tab = 'valuation') {
   // A PO paid "from the supplier balance" is covered by the deposit already counted, so neither it nor its withdrawal is counted again.
   async function runSuppliers(from, to) {
     const sid = $('#ssup', el).value ? Number($('#ssup', el).value) : null;
-    let pq = sb.from('purchase_orders').select('id, number, order_date, supplier_id, invoice_no, payment_method, cheque_no, paid, paid_at, purchase_order_lines(quantity,unit_price)')
-      .not('status', 'in', '(draft,cancelled)');
-    let rq = sb.from('purchase_returns').select('id, number, return_date, supplier_id, invoice_no, purchase_orders(number), purchase_return_lines(quantity,unit_price)');
-    let lq = sb.from('supplier_ledger').select('id, supplier_id, kind, amount, entry_date, order_id, payment_method, cheque_no, notes');
-    if (sid) { pq = pq.eq('supplier_id', sid); rq = rq.eq('supplier_id', sid); lq = lq.eq('supplier_id', sid); }
-    const [pos, rets, led] = await Promise.all([q(pq), q(rq), q(lq)]);
-    const day = (v) => String(v ?? '').slice(0, 10);
-    const pm = (m, c) => (m ? `${t(`pm_${m}`)}${c ? ` ${c}` : ''}` : '');
-    // every movement: { sid, date, desc, doc, inv, our (لنا), due (علينا), href, k (sort) }
-    const ents = [];
-    pos.forEach((o) => {
-      const v = poTotal(o.purchase_order_lines);
-      if (!v) return;
-      const fromBal = o.paid && o.payment_method === 'balance';
-      ents.push({ sid: o.supplier_id, date: day(o.order_date), desc: t('ss_purchase') + (fromBal ? ` (${t('ss_paid_bal')})` : ''), doc: o.number, inv: o.invoice_no ?? '', our: 0, due: v, href: `#/orders/${o.id}`, k: 0 });
-      if (o.paid && !fromBal) ents.push({ sid: o.supplier_id, date: day(o.paid_at || o.order_date), desc: [t('ss_payment'), pm(o.payment_method, o.cheque_no)].filter(Boolean).join(' — '), doc: o.number, inv: o.invoice_no ?? '', our: v, due: 0, href: `#/orders/${o.id}`, k: 1 });
-    });
-    rets.forEach((r) => {
-      const v = r.purchase_return_lines.reduce((s2, l) => s2 + Number(l.quantity) * Number(l.unit_price), 0);
-      if (v) ents.push({ sid: r.supplier_id, date: day(r.return_date), desc: `${t('ss_return')}${r.purchase_orders?.number ? ` — ${r.purchase_orders.number}` : ''}`, doc: r.number, inv: r.invoice_no ?? '', our: v, due: 0, href: `#/returns/${r.id}`, k: 2 });
-    });
-    led.filter((x) => !x.order_id).forEach((x) => {
-      const dep = x.kind === 'deposit';
-      ents.push({ sid: x.supplier_id, date: day(x.entry_date), desc: [t(dep ? 'ss_deposit' : 'ss_withdraw'), pm(x.payment_method, x.cheque_no), x.notes ?? ''].filter(Boolean).join(' — '),
-        doc: '', inv: '', our: dep ? Number(x.amount) : 0, due: dep ? 0 : Number(x.amount), href: `#/suppliers/${x.supplier_id}`, k: 3 });
-    });
-    ents.sort((a, b) => a.date.localeCompare(b.date) || a.k - b.k || String(a.doc).localeCompare(String(b.doc)));
+    const ents = await supplierEntries(sid ? [sid] : null);
     const inTo = (e) => !to || e.date <= to;
     const before = (e) => from && e.date < from;
     // balance as text: positive = علينا (we owe), negative = لنا
