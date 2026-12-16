@@ -103,7 +103,7 @@ function toast(msg, isError = false) {
 function errMsg(e) {
   const m = e?.message || String(e);
   for (const code of ['INSUFFICIENT_STOCK', 'NOT_ALLOWED', 'OVER_RECEIPT', 'SAME_WAREHOUSE', 'LAST_ADMIN',
-    'PR_NOT_APPROVED', 'INVALID_STATUS', 'PO_NOT_RECEIVABLE', 'NEED_SUPPLIER', 'NEED_PRICES', 'NEED_LINES', 'RFQ_EMPTY', 'NEED_COMMENT', 'NEED_CHEQUE', 'UNIT_MISMATCH', 'PR_HAS_PO', 'LINE_RECEIVED', 'QTY_BELOW_RECEIVED', 'PO_RECEIVED_WH', 'OVER_RETURN', 'NO_LINES', 'INSUFFICIENT_BALANCE', 'BALANCE_NEED_PO', 'AMOUNT_POSITIVE', 'MV_LINKED_RETURN', 'MV_BELOW_RETURNED', 'MV_NOT_FOUND', 'OLD_XLS', 'NOT_XLSX', 'NO_HEADER', 'EMAIL_DOMAIN_NOT_ALLOWED']) {
+    'PR_NOT_APPROVED', 'INVALID_STATUS', 'PO_NOT_RECEIVABLE', 'NEED_SUPPLIER', 'NEED_PRICES', 'NEED_LINES', 'RFQ_EMPTY', 'NEED_COMMENT', 'NEED_CHEQUE', 'UNIT_MISMATCH', 'DIRECT_NEEDS_UNIT', 'PR_HAS_PO', 'LINE_RECEIVED', 'QTY_BELOW_RECEIVED', 'PO_RECEIVED_WH', 'OVER_RETURN', 'NO_LINES', 'INSUFFICIENT_BALANCE', 'BALANCE_NEED_PO', 'AMOUNT_POSITIVE', 'MV_LINKED_RETURN', 'MV_BELOW_RETURNED', 'MV_NOT_FOUND', 'OLD_XLS', 'NOT_XLSX', 'NO_HEADER', 'EMAIL_DOMAIN_NOT_ALLOWED']) {
     if (m.includes(code)) return t(`err_${code}`);
   }
   const dupName = m.match(/DUP_ITEM_NAME:(\S*)/);
@@ -3318,6 +3318,8 @@ async function pageRequestDetail(el, id) {
   const canFinal = can('price') && s === 'fin_approved';
   const lines = r.purchase_request_lines;
   const hasPrices = lines.some((l) => l.unit_price != null);
+  // وجهة الطلب داخل القسيمة: مخزن القسيمة أو إحدى وحداتها (بدون تخزين)
+  const destUnits = canPrice && r.warehouses?.kind === 'site' ? unitsOfWh(r.warehouse_id) : [];
 
   const readOnlyLines = `<div class="table-wrap"><table><thead><tr>
       <th class="ln-col">${esc(t('line_no'))}</th><th>${esc(t('item'))}</th><th class="num">${esc(t('quantity'))}</th><th>${esc(t('unit'))}</th>
@@ -3347,6 +3349,7 @@ async function pageRequestDetail(el, id) {
       <div><small>${esc(t('date'))}</small>${esc(dt(r.created_at))}</div>
       <div><small>${esc(t('deliver_to'))}</small>${esc(r.warehouses ? whLabel(r.warehouses) : '—')}</div>
       ${r.unit_id ? `<div><small>${esc(t('bunit'))}</small>${esc(unitLabel(unitById(r.unit_id)))}</div>` : ''}
+      ${r.warehouses?.kind === 'site' && ['priced', 'gm_approved', 'fin_approved', 'ordered'].includes(s) ? `<div><small>${esc(t('pr_dest'))}</small>${esc(t(r.direct_unit ? 'dest_unit_direct' : 'dest_store'))}</div>` : ''}
       <div><small>${esc(t('needed_by'))}</small>${esc(dt(r.needed_by) || '—')}</div>
       <div><small>${esc(t('supplier'))}</small>${esc(r.suppliers?.name ?? '—')}</div>
       ${invoiceMeta(r)}
@@ -3361,6 +3364,10 @@ async function pageRequestDetail(el, id) {
       <div class="form-grid">
         <label class="field req"><span>${esc(t('supplier'))}</span><select name="supplier_id">${options(activeS(), { label: (x) => x.name, selected: r.supplier_id, empty: '—' })}</select></label>
         <label class="field"><span>${esc(t('notes'))}</span><input name="notes" value="${esc(r.notes ?? '')}"></label>
+        ${destUnits.length ? `<label class="field req"><span>${esc(t('pr_dest'))}</span><select name="dest">
+          <option value="">${esc(t('dest_store'))}</option>
+          ${destUnits.map((u) => `<option value="${u.id}" ${u.id === r.unit_id ? 'selected' : ''}>${esc(t('dest_unit'))}: ${esc(unitLabel(u))}</option>`).join('')}
+        </select></label>` : ''}
       </div>
       ${invoiceFieldsHtml(r)}
       ${paymentFieldsHtml(r)}
@@ -3424,7 +3431,8 @@ async function pageRequestDetail(el, id) {
     const getLines = initLinesEditor(form, true, lines);
     bindInvoiceFields(form);
     bindPaymentFields(form);
-    const wCheck = r.unit_id ? bindWarrantyWarn(form, () => r.unit_id, () => getLines(), { pr: r.id }) : () => true;
+    const unitNow = () => (form.dest ? (form.dest.value ? Number(form.dest.value) : null) : r.unit_id);
+    const wCheck = bindWarrantyWarn(form, () => unitNow(), () => getLines(), { pr: r.id });
     $$('[data-save]', form).forEach((b) => { b.onclick = async () => {
       if (b.dataset.save === 'send' && !wCheck()) return;
       if (!checkPayment(form)) return;
@@ -3435,6 +3443,7 @@ async function pageRequestDetail(el, id) {
         const inv = await readInvoice(form, 'pr', r.id);
         await q(sb.from('purchase_requests').update({
           supplier_id: form.supplier_id.value ? Number(form.supplier_id.value) : null, notes: form.notes.value.trim() || null, ...inv,
+          ...(form.dest ? { unit_id: unitNow(), direct_unit: !!unitNow() } : {}),
         }).eq('id', r.id));
         await savePayment(form, 'pr', r.id, r);
         await q(sb.from('purchase_request_lines').delete().eq('request_id', r.id));
@@ -4078,6 +4087,7 @@ async function pageOrderDetail(el, id) {
       <div><small>${esc(t('supplier'))}</small><strong>${esc(po.suppliers?.name)}</strong><br>${esc(po.suppliers?.phone ?? '')} ${esc(po.suppliers?.email ?? '')}</div>
       <div><small>${esc(t('warehouse'))}</small>${esc(nm(po.warehouses))}</div>
       ${po.unit_id ? `<div><small>${esc(t('bunit'))}</small>${esc(unitLabel(unitById(po.unit_id)))}</div>` : ''}
+      ${po.direct_unit ? `<div><small>${esc(t('pr_dest'))}</small>${esc(t('dest_unit_direct'))}</div>` : ''}
       <div><small>${esc(t('req_type'))}</small>${rtBadge(po.request_type) || '—'}</div>
       <div><small>${esc(t('order_date'))}</small>${esc(dt(po.order_date))}</div>
       <div><small>${esc(t('expected_date'))}</small>${esc(dt(po.expected_date))}</div>
