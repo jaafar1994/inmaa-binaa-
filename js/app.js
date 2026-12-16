@@ -734,6 +734,10 @@ function bindUnitField(form, whName, selected = null) {
   return () => (sel.value ? Number(sel.value) : null);
 }
 const activeW = () => state.refs.warehouses.filter((w) => w.active);
+// وجهة طلب/أمر شراء على قسيمة: القسيمة نفسها أو وحدة (بدون تخزين)، أو مخزن القسيمة (تخزين)
+const destText = (rec) => (rec.direct_unit
+  ? `${rec.unit_id ? `${t('dest_unit')}: ${unitById(rec.unit_id)?.unit_no ?? ''}` : t('dest_plot')} — ${t('no_storage')}`
+  : t('dest_store'));
 const poCounts = (o) => !['draft', 'cancelled'].includes(o.status);
 const activeI = () => state.refs.items.filter((i) => i.active);
 const activeS = () => state.refs.suppliers.filter((s) => s.active);
@@ -1753,7 +1757,7 @@ async function pageBuildingDetail(el, id) {
     <div class="card" id="tab-orders" hidden><div class="table-wrap"><table><thead><tr>
       <th>${esc(t('number'))}</th><th>${esc(t('order_date'))}</th><th>${esc(t('supplier'))}</th><th>${esc(t('pr_dest'))}</th><th class="num">${esc(t('total'))}</th><th>${esc(t('status'))}</th></tr></thead><tbody>
       ${orders.map((o) => `<tr style="cursor:pointer" onclick="location.hash='#/orders/${o.id}'"><td><strong>${esc(o.number)}</strong></td><td>${esc(dt(o.order_date))}</td>
-        <td>${esc(o.suppliers?.name)}</td><td>${esc(o.unit_id ? `${t('dest_unit')}: ${unitById(o.unit_id)?.unit_no ?? ''}` : t('dest_store'))}</td><td class="num">${num(poTotal(o.purchase_order_lines))}</td><td>${badge(o.status)}</td></tr>`).join('')
+        <td>${esc(o.suppliers?.name)}</td><td>${esc(destText(o))}</td><td class="num">${num(poTotal(o.purchase_order_lines))}</td><td>${badge(o.status)}</td></tr>`).join('')
         || `<tr><td colspan="99" class="empty">${esc(t('no_data'))}</td></tr>`}
     </tbody>${spentPos.length ? `<tfoot><tr><td colspan="4">${esc(t('plot_spent'))}</td><td class="num">${esc(money(spent))}</td><td></td></tr></tfoot>` : ''}</table></div></div>
     <div class="card" id="tab-units">
@@ -1811,7 +1815,7 @@ async function pageBuildingDetail(el, id) {
     try {
       if (act === 'excel') {
         downloadExcel(`plot_${b.code}`, [t('number'), t('order_date'), t('supplier'), t('pr_dest'), t('total'), t('status')],
-          spentPos.map((o) => [o.number, o.order_date, o.suppliers?.name, o.unit_id ? `${t('dest_unit')}: ${unitById(o.unit_id)?.unit_no ?? ''}` : t('dest_store'), poTotal(o.purchase_order_lines), t(`st_${o.status}`)]),
+          spentPos.map((o) => [o.number, o.order_date, o.suppliers?.name, destText(o), poTotal(o.purchase_order_lines), t(`st_${o.status}`)]),
           `${t('plot_spent')} — ${nm(b)}`);
         return;
       }
@@ -3303,7 +3307,9 @@ async function pageRequestDetail(el, id) {
   const lines = r.purchase_request_lines;
   const hasPrices = lines.some((l) => l.unit_price != null);
   // وجهة الطلب داخل القسيمة: مخزن القسيمة أو إحدى وحداتها (بدون تخزين)
-  const destUnits = canPrice && r.warehouses?.kind === 'site' ? unitsOfWh(r.warehouse_id) : [];
+  const isSite = r.warehouses?.kind === 'site';
+  const destUnits = canPrice && isSite ? unitsOfWh(r.warehouse_id) : [];
+  const destNow = r.direct_unit ? (r.unit_id ? String(r.unit_id) : 'plot') : 'store';
 
   const readOnlyLines = `<div class="table-wrap"><table><thead><tr>
       <th class="ln-col">${esc(t('line_no'))}</th><th>${esc(t('item'))}</th><th class="num">${esc(t('quantity'))}</th><th>${esc(t('unit'))}</th>
@@ -3333,7 +3339,7 @@ async function pageRequestDetail(el, id) {
       <div><small>${esc(t('date'))}</small>${esc(dt(r.created_at))}</div>
       <div><small>${esc(t('deliver_to'))}</small>${esc(r.warehouses ? whLabel(r.warehouses) : '—')}</div>
       ${r.unit_id ? `<div><small>${esc(t('bunit'))}</small>${esc(unitLabel(unitById(r.unit_id)))}</div>` : ''}
-      ${r.warehouses?.kind === 'site' && ['priced', 'gm_approved', 'fin_approved', 'ordered'].includes(s) ? `<div><small>${esc(t('pr_dest'))}</small>${esc(t(r.direct_unit ? 'dest_unit_direct' : 'dest_store'))}</div>` : ''}
+      ${r.warehouses?.kind === 'site' ? `<div><small>${esc(t('pr_dest'))}</small>${esc(destText(r))}</div>` : ''}
       <div><small>${esc(t('needed_by'))}</small>${esc(dt(r.needed_by) || '—')}</div>
       <div><small>${esc(t('supplier'))}</small>${esc(r.suppliers?.name ?? '—')}</div>
       ${invoiceMeta(r)}
@@ -3348,9 +3354,10 @@ async function pageRequestDetail(el, id) {
       <div class="form-grid">
         <label class="field req"><span>${esc(t('supplier'))}</span><select name="supplier_id">${options(activeS(), { label: (x) => x.name, selected: r.supplier_id, empty: '—' })}</select></label>
         <label class="field"><span>${esc(t('notes'))}</span><input name="notes" value="${esc(r.notes ?? '')}"></label>
-        ${destUnits.length ? `<label class="field req"><span>${esc(t('pr_dest'))}</span><select name="dest">
-          <option value="">${esc(t('dest_store'))}</option>
-          ${destUnits.map((u) => `<option value="${u.id}" ${u.id === r.unit_id ? 'selected' : ''}>${esc(t('dest_unit'))}: ${esc(unitLabel(u))}</option>`).join('')}
+        ${isSite ? `<label class="field req"><span>${esc(t('pr_dest'))}</span><select name="dest">
+          <option value="plot" ${destNow === 'plot' ? 'selected' : ''}>${esc(t('dest_plot'))} — ${esc(t('no_storage'))}</option>
+          ${destUnits.map((u) => `<option value="${u.id}" ${String(u.id) === destNow ? 'selected' : ''}>${esc(t('dest_unit'))}: ${esc(unitLabel(u))} — ${esc(t('no_storage'))}</option>`).join('')}
+          <option value="store" ${destNow === 'store' ? 'selected' : ''}>${esc(t('dest_store'))}</option>
         </select></label>` : ''}
       </div>
       ${invoiceFieldsHtml(r)}
@@ -3415,7 +3422,7 @@ async function pageRequestDetail(el, id) {
     const getLines = initLinesEditor(form, true, lines);
     bindInvoiceFields(form);
     bindPaymentFields(form);
-    const unitNow = () => (form.dest ? (form.dest.value ? Number(form.dest.value) : null) : r.unit_id);
+    const unitNow = () => (form.dest ? (/^\d+$/.test(form.dest.value) ? Number(form.dest.value) : null) : r.unit_id);
     const wCheck = bindWarrantyWarn(form, () => unitNow(), () => getLines(), { pr: r.id });
     $$('[data-save]', form).forEach((b) => { b.onclick = async () => {
       if (b.dataset.save === 'send' && !wCheck()) return;
@@ -3427,7 +3434,7 @@ async function pageRequestDetail(el, id) {
         const inv = await readInvoice(form, 'pr', r.id);
         await q(sb.from('purchase_requests').update({
           supplier_id: form.supplier_id.value ? Number(form.supplier_id.value) : null, notes: form.notes.value.trim() || null, ...inv,
-          ...(form.dest ? { unit_id: unitNow(), direct_unit: !!unitNow() } : {}),
+          ...(form.dest ? { unit_id: unitNow(), direct_unit: form.dest.value !== 'store' } : {}),
         }).eq('id', r.id));
         await savePayment(form, 'pr', r.id, r);
         await q(sb.from('purchase_request_lines').delete().eq('request_id', r.id));
@@ -4036,7 +4043,7 @@ const sendPoToStorekeeper = (po) => whatsappDialog({
 
 async function pageOrderDetail(el, id) {
   const po = await q(sb.from('purchase_orders')
-    .select('*, suppliers(*), warehouses(code,name_ar,name_en), purchase_requests(number), creator:profiles!purchase_orders_created_by_fkey(full_name, signature), approver:profiles!purchase_orders_approved_by_fkey(full_name, signature), purchase_order_lines(*, items(sku,name_ar,name_en,unit))')
+    .select('*, suppliers(*), warehouses(code,name_ar,name_en,kind), purchase_requests(number), creator:profiles!purchase_orders_created_by_fkey(full_name, signature), approver:profiles!purchase_orders_approved_by_fkey(full_name, signature), purchase_order_lines(*, items(sku,name_ar,name_en,unit))')
     .eq('id', id).single());
   po.purchase_order_lines.sort((a, b) => a.id - b.id);
   const returns = await q(sb.from('purchase_returns')
@@ -4071,7 +4078,7 @@ async function pageOrderDetail(el, id) {
       <div><small>${esc(t('supplier'))}</small><strong>${esc(po.suppliers?.name)}</strong><br>${esc(po.suppliers?.phone ?? '')} ${esc(po.suppliers?.email ?? '')}</div>
       <div><small>${esc(t('warehouse'))}</small>${esc(nm(po.warehouses))}</div>
       ${po.unit_id ? `<div><small>${esc(t('bunit'))}</small>${esc(unitLabel(unitById(po.unit_id)))}</div>` : ''}
-      ${po.direct_unit ? `<div><small>${esc(t('pr_dest'))}</small>${esc(t('dest_unit_direct'))}</div>` : ''}
+      ${po.warehouses?.kind === 'site' ? `<div><small>${esc(t('pr_dest'))}</small>${esc(destText(po))}</div>` : ''}
       <div><small>${esc(t('req_type'))}</small>${rtBadge(po.request_type) || '—'}</div>
       <div><small>${esc(t('order_date'))}</small>${esc(dt(po.order_date))}</div>
       <div><small>${esc(t('expected_date'))}</small>${esc(dt(po.expected_date))}</div>
