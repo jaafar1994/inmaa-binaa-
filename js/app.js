@@ -4596,7 +4596,16 @@ async function pageReports(el, tab = 'valuation') {
       const tot = (f) => rows.reduce((s2, o) => s2 + o[f], 0);
       const picked = sids.map((x) => state.refs.suppliers.find((y) => y.id === x)?.name).filter(Boolean);
       csvTitle = [t('rep_purchases'), rt ? t(`rt_${rt}`) : '', picked.join('، ')].filter(Boolean).join(' — ');
-      $('#rep', el).innerHTML = (rt ? `<div class="rep-sub">${esc(t('req_type'))}: ${rtBadge(rt)}</div>` : '') + table([t('supplier'), t('invoice_no'), t('req_date'), t('delivery_place'), t('ss_our_col'), t('ss_due_col'), t('po_total')],
+      // summary cards on top, like the supplier statement
+      const net = tot('due') - tot('our');
+      const cards = `<div class="rep-sub">${esc(t('po_count'))}: <strong>${num(rows.length, 0)}</strong>${rt ? ` · ${esc(t('req_type'))}: ${rtBadge(rt)}` : ''} · ${esc(dt(from))} – ${esc(dt(to))}</div>
+        <div class="grid kpis rep-kpis">
+          <div class="card kpi"><div class="label">${esc(t('po_total'))}</div><div class="value">${esc(money(tot('val')))}</div></div>
+          <div class="card kpi"><div class="label">${esc(t('ss_total_our'))}</div><div class="value pos">${esc(money(tot('our')))}</div></div>
+          <div class="card kpi"><div class="label">${esc(t('ss_total_due'))}</div><div class="value">${esc(money(tot('due')))}</div></div>
+          <div class="card kpi"><div class="label">${esc(t('ss_final'))}</div><div class="value ${net < -0.0005 ? 'pos' : ''}">${esc(Math.abs(net) < 0.0005 ? money(0) : `${money(Math.abs(net))} ${t(net > 0 ? 'ss_due' : 'ss_our')}`)}</div></div>
+        </div>`;
+      $('#rep', el).innerHTML = cards + table([t('supplier'), t('invoice_no'), t('req_date'), t('delivery_place'), t('ss_our_col'), t('ss_due_col'), t('po_total')],
         rows.map((o) => [o.suppliers?.name ?? '-', o.invoice_no ?? '', { v: xlDate(o.order_date), d: dt(o.order_date) }, place(o), N(o.our), N(o.due), N(o.val)]), [4, 5, 6],
         [t('total'), '', '', '', money(tot('our')), money(tot('due')), money(tot('val'))]);
       // modern look: balanced columns, supplier initial, date / place chips, amounts with currency, لنا / علينا pills
