@@ -1495,8 +1495,25 @@ const BUILDING_FIELDS = [
   { k: 'name_ar', req: true }, { k: 'name_en' },
   { k: 'area' }, { k: 'block' }, { k: 'plot_no' }, { k: 'client_name' },
   { k: 'engineer' }, { k: 'guard_phone', type: 'tel' }, { k: 'active', type: 'checkbox' },
+  { k: 'location_url', label: 'plot_location', full: true, hint: 'plot_location_hint' },
   { k: 'notes', type: 'textarea', full: true },
 ];
+// لوكيشن القسيمة: رابط خرائط، أو إحداثيات/عنوان يتحوّل إلى رابط خرائط جوجل
+const plotMapUrl = (b) => {
+  const v = String(b?.location_url ?? '').trim();
+  if (!v) return '';
+  return /^https?:\/\//i.test(v) ? v : `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(v)}`;
+};
+const plotLocButtons = (b, sm = true) => plotMapUrl(b)
+  ? `<a class="btn ${sm ? 'sm' : ''} no-print" href="${esc(plotMapUrl(b))}" target="_blank" rel="noopener" data-noopen>📍 ${esc(t('open_map'))}</a>
+     <button type="button" class="btn ${sm ? 'sm' : ''} no-print" data-loc-wa="${b.id}" data-noopen>📲 ${esc(t('send_location'))}</button>` : '';
+function sendPlotLocation(b) {
+  const msg = [`📍 ${t('plot_location')}: ${nm(b)} (${b.code})`, bAddress(b), plotMapUrl(b)].filter(Boolean).join('\n');
+  return whatsappDialog({
+    title: `${t('send_location')} — ${nm(b)}`, message: msg,
+    extra: b.guard_phone ? [{ name: b.engineer || t('engineer'), sub: t('engineer'), phone: b.guard_phone }] : [],
+  });
+}
 
 const UNIT_TYPES = ['apartment', 'floor', 'shop', 'office', 'basement', 'annex', 'roof', 'other'];
 const UNIT_FIELDS = [
@@ -1687,7 +1704,7 @@ async function pageBuildings(el, id) {
         <select id="f-st"><option value="">${esc(t('status'))}: ${esc(t('all'))}</option>${B_STATUSES.map((s) => `<option value="${s}">${esc(t(`bst_${s}`))}</option>`).join('')}</select></div>
       <div class="table-wrap"><table><thead><tr>
         <th>${esc(t('plot_code'))}</th><th>${esc(t('building'))}</th><th>${esc(t('address'))}</th><th>${esc(t('client_name'))}</th>
-        <th>${esc(t('engineer'))}</th><th>${esc(t('guard_phone'))}</th><th>${esc(t('status'))}</th><th class="num">${esc(t('bunits'))}</th><th class="num">${esc(t('plot_spent'))}</th><th></th>
+        <th>${esc(t('engineer'))}</th><th>${esc(t('guard_phone'))}</th><th>${esc(t('plot_location'))}</th><th>${esc(t('status'))}</th><th class="num">${esc(t('bunits'))}</th><th class="num">${esc(t('plot_spent'))}</th><th></th>
       </tr></thead><tbody id="tbody"></tbody><tfoot id="tfoot"></tfoot></table></div>
     </div>`;
   let list = [];
@@ -1695,20 +1712,25 @@ async function pageBuildings(el, id) {
     const term = $('#search', el).value.trim().toLowerCase();
     const st = $('#f-st', el).value;
     list = state.refs.buildings.filter((b) => (!st || b.status === st)
-      && (!term || `${b.code} ${b.name_ar} ${b.name_en ?? ''} ${b.area ?? ''} ${b.client_name ?? ''} ${b.engineer ?? ''} ${b.guard_phone ?? ''}`.toLowerCase().includes(term)));
+      && (!term || `${b.code} ${b.name_ar} ${b.name_en ?? ''} ${b.area ?? ''} ${b.client_name ?? ''} ${b.engineer ?? ''} ${b.guard_phone ?? ''} ${b.location_url ?? ''}`.toLowerCase().includes(term)));
     $('#tbody', el).innerHTML = list.length ? list.map((b) => `<tr style="cursor:pointer" data-id="${b.id}">
       <td><strong>${esc(b.code)}</strong></td><td>${esc(nm(b))}</td><td>${esc(bAddress(b))}</td><td>${esc(b.client_name)}</td>
-      <td>${esc(b.engineer)}</td><td>${b.guard_phone ? `<a href="tel:${esc(b.guard_phone)}" class="tel" onclick="event.stopPropagation()">${esc(b.guard_phone)}</a>` : ''}</td><td>${bBadge(b.status)}</td><td class="num">${num(sumOf(b).units, 0)}</td>
+      <td>${esc(b.engineer)}</td><td>${b.guard_phone ? `<a href="tel:${esc(b.guard_phone)}" class="tel" onclick="event.stopPropagation()">${esc(b.guard_phone)}</a>` : ''}</td><td>${plotLocButtons(b)}</td><td>${bBadge(b.status)}</td><td class="num">${num(sumOf(b).units, 0)}</td>
       <td class="num">${num(sumOf(b).spent)}</td><td><button class="btn sm" data-open="${b.id}">${esc(t('open_site'))}</button></td></tr>`).join('')
       : `<tr><td colspan="99" class="empty">${esc(t('no_buildings'))}</td></tr>`;
-    $('#tfoot', el).innerHTML = list.length ? `<tr><td colspan="8">${esc(t('total'))}</td><td class="num">${esc(money(list.reduce((s2, b) => s2 + sumOf(b).spent, 0)))}</td><td></td></tr>` : '';
+    $('#tfoot', el).innerHTML = list.length ? `<tr><td colspan="9">${esc(t('total'))}</td><td class="num">${esc(money(list.reduce((s2, b) => s2 + sumOf(b).spent, 0)))}</td><td></td></tr>` : '';
   };
   draw();
   $('#search', el).oninput = draw; $('#f-st', el).onchange = draw;
-  $('#tbody', el).onclick = (e) => { const tr = e.target.closest('tr[data-id]'); if (tr) location.hash = `#/buildings/${tr.dataset.id}`; };
+  $('#tbody', el).onclick = (e) => {
+    const wa = e.target.closest('[data-loc-wa]');
+    if (wa) { sendPlotLocation(state.refs.buildings.find((x) => x.id === Number(wa.dataset.locWa))); return; }
+    if (e.target.closest('[data-noopen]')) return;
+    const tr = e.target.closest('tr[data-id]'); if (tr) location.hash = `#/buildings/${tr.dataset.id}`;
+  };
   if ($('#csv', el)) $('#csv', el).onclick = () => downloadExcel('buildings',
-    [t('plot_code'), t('building'), t('area'), t('block'), t('plot_no'), t('client_name'), t('engineer'), t('guard_phone'), t('status'), t('plot_spent')],
-    list.map((b) => [b.code, nm(b), b.area, b.block, b.plot_no, b.client_name, b.engineer, b.guard_phone, t(`bst_${b.status}`), sumOf(b).spent]), t('buildings'));
+    [t('plot_code'), t('building'), t('area'), t('block'), t('plot_no'), t('client_name'), t('engineer'), t('guard_phone'), t('status'), t('plot_spent'), t('plot_location')],
+    list.map((b) => [b.code, nm(b), b.area, b.block, b.plot_no, b.client_name, b.engineer, b.guard_phone, t(`bst_${b.status}`), sumOf(b).spent, plotMapUrl(b)]), t('buildings'));
   $('#add', el)?.addEventListener('click', async () => { const nid = await buildingForm(); if (nid) location.hash = `#/buildings/${nid}`; });
   $('#xl-import', el)?.addEventListener('click', async () => { if (await importBuildings()) route(); });
 }
@@ -1745,6 +1767,7 @@ async function pageBuildingDetail(el, id) {
       <div><small>${esc(t('client_name'))}</small>${esc(b.client_name || '—')}</div>
       <div><small>${esc(t('engineer'))}</small>${esc(b.engineer || '—')}</div>
       <div><small>${esc(t('guard_phone'))}</small>${b.guard_phone ? `<a href="tel:${esc(b.guard_phone)}" class="tel">📞 ${esc(b.guard_phone)}</a>` : '—'}</div>
+      <div><small>${esc(t('plot_location'))}</small>${plotMapUrl(b) ? `<span class="btn-row">${plotLocButtons(b)}</span>` : '—'}</div>
       ${b.notes ? `<div><small>${esc(t('notes'))}</small>${esc(b.notes)}</div>` : ''}
     </div></div>
     <div class="grid kpis">
@@ -1813,6 +1836,7 @@ async function pageBuildingDetail(el, id) {
     try { await q(sb.from('building_units').delete().eq('id', Number(btn.dataset.udel))); toast(t('deleted')); refresh('units'); }
     catch (e) { toast(errMsg(e), true); }
   }; });
+  $('[data-loc-wa]', el)?.addEventListener('click', () => sendPlotLocation(b));
   $$('[data-act]', el).forEach((btn) => { btn.onclick = async () => {
     const act = btn.dataset.act;
     try {
@@ -2096,13 +2120,14 @@ const BUILDING_IMPORT_FIELDS = {
   guard_phone: [...both('guard_phone'), 'هاتف الحارس', 'جوال الحارس', 'رقم الحارس', 'guard phone'],
   status: [...both('status'), 'status'],
   notes: [...both('notes'), 'ملاحظة', 'note', 'notes'],
+  location_url: [...both('plot_location'), 'اللوكيشن', 'لوكيشن', 'الموقع', 'رابط الموقع', 'location', 'map', 'google maps'],
 };
 function buildingTemplate() {
   return {
     name: 'plots_template',
-    headers: [t('plot_code'), t('building'), t('area'), t('block'), t('plot_no'), t('client_name'), t('engineer'), t('guard_phone'), t('status'), t('notes')],
-    rows: [['Q-125', 'فيلا الخيران', 'الخيران', '3', '125', 'أبو محمد', 'أبو سعد', '99123456', t('bst_active'), ''],
-      ['Q-88', 'عمارة السالمية', 'السالمية', '10', '88', 'شركة الريان', 'راجو', '66554433', t('bst_planned'), '']],
+    headers: [t('plot_code'), t('building'), t('area'), t('block'), t('plot_no'), t('client_name'), t('engineer'), t('guard_phone'), t('status'), t('notes'), t('plot_location')],
+    rows: [['Q-125', 'فيلا الخيران', 'الخيران', '3', '125', 'أبو محمد', 'أبو سعد', '99123456', t('bst_active'), '', 'https://maps.app.goo.gl/...'],
+      ['Q-88', 'عمارة السالمية', 'السالمية', '10', '88', 'شركة الريان', 'راجو', '66554433', t('bst_planned'), '', '']],
     lists: { 8: B_STATUSES.map((st) => t(`bst_${st}`)) },
   };
 }
@@ -2120,7 +2145,7 @@ function importBuildings() {
       const h = findHeader(rows, BUILDING_IMPORT_FIELDS, ['code']);
       await loadRefs();
       const existing = new Map(state.refs.buildings.map((b) => [b.code.toLowerCase(), b]));
-      const KEYS = ['name_ar', 'name_en', 'area', 'block', 'plot_no', 'client_name', 'engineer', 'guard_phone', 'notes'];
+      const KEYS = ['name_ar', 'name_en', 'area', 'block', 'plot_no', 'client_name', 'engineer', 'guard_phone', 'notes', 'location_url'];
       const seen = new Map();
       const lines = h.data.map(({ r, line }) => {
         const code = str(h.get(r, 'code'));
