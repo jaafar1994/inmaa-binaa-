@@ -971,3 +971,20 @@ html[data-theme="dark"] table.rep-modern tfoot td { background: #1a2431; }
 .dv-row.due .dv-val { color: #a30d1e; }
 html[data-theme="dark"] .dv-row.our .dv-val { color: #7fd4a1; }
 html[data-theme="dark"] .dv-row.due .dv-val { color: #f29aa4; }
+/* Dashboard supplier balances donut */
+.bal-donut .bal-side { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 12px; }
+.bal-donut .dv-legend li b { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.bal-w { font-style: normal; font-weight: 800; }
+.bal-w.our, .bal-our { color: var(--kw-green); }
+.bal-w.due, .bal-due { color: var(--kw-red); }
+.bal-donut .dv-center b { font-size: calc(17px * var(--fs, 1)); }
+.bal-tots { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.bal-tot { border-radius: 12px; padding: 10px 12px; display: flex; flex-direction: column; gap: 2px; }
+.bal-tot small { font-weight: 600; }
+.bal-tot b { font-size: calc(16px * var(--fs, 1)); font-variant-numeric: tabular-nums; }
+.bal-tot.our { background: #e6f4ec; color: var(--kw-green-dark); }
+.bal-tot.due { background: #fdecee; color: #a30d1e; }
+html[data-theme="dark"] .bal-tot.our { background: #12321f; color: #7fd4a1; }
+html[data-theme="dark"] .bal-tot.due { background: #3a1419; color: #f29aa4; }
+html[data-theme="dark"] .bal-w.our, html[data-theme="dark"] .bal-our { color: #7fd4a1; }
+html[data-theme="dark"] .bal-w.due, html[data-theme="dark"] .bal-due { color: #f29aa4; }
