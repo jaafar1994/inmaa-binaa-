@@ -52,11 +52,36 @@ a { color: var(--primary); text-decoration: none; }
 h1, h2, h3, .brand-name, .kpi .value, .modal-head { font-family: var(--head-font); }
 .boot { display: grid; place-items: center; height: 100vh; color: var(--muted); }
 /* شاشة البدء والانتظار: شعار الشركة فقط وهو يلف ويدور */
-.page-loader { display: grid; place-items: center; min-height: 60vh; }
-.spin-logo { width: 72px; height: auto; animation: logo-spin 1.6s cubic-bezier(.45, 0, .55, 1) infinite;
-  filter: drop-shadow(0 6px 10px rgba(3, 35, 74, .18)); }
-@keyframes logo-spin { from { transform: perspective(400px) rotateY(0); } to { transform: perspective(400px) rotateY(360deg); } }
-@media (prefers-reduced-motion: reduce) { .spin-logo { animation-duration: 4s; } }
+.page-loader { display: grid; place-items: center; align-content: center; gap: 26px; min-height: 60vh; }
+.boot .page-loader { min-height: 100vh; }
+.logo-loader { position: relative; width: 112px; height: 112px; display: grid; place-items: center;
+  animation: ll-in .5s ease-out both; }
+.logo-loader img { position: relative; width: 46px; height: auto; animation: ll-float 2.4s ease-in-out infinite;
+  filter: drop-shadow(0 8px 14px rgba(3, 60, 140, .22)); }
+/* حلقة متدرّجة رفيعة حول الشعار */
+.ll-ring { position: absolute; inset: 0; border-radius: 50%;
+  background: conic-gradient(from 0deg, transparent 0 55%, rgba(26, 140, 255, .15) 65%, #1a8cff 92%, #63c6ff 100%);
+  -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 2.5px));
+          mask: radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 2.5px));
+  animation: ll-turn 1.4s linear infinite; }
+.ll-glow { position: absolute; inset: 14px; border-radius: 50%; background: radial-gradient(circle, rgba(26, 140, 255, .16), transparent 70%);
+  animation: ll-pulse 2.4s ease-in-out infinite; }
+/* لمعة تمرّ على الشعار نفسه */
+.ll-shine { position: absolute; width: 46px; aspect-ratio: 44 / 67.4; pointer-events: none;
+  background: linear-gradient(110deg, transparent 35%, rgba(255, 255, 255, .85) 50%, transparent 65%) -150% 0 / 250% 100% no-repeat;
+  -webkit-mask: url('../assets/logo-mark.svg') center / contain no-repeat; mask: url('../assets/logo-mark.svg') center / contain no-repeat; }
+.ll-shine { animation: ll-float 2.4s ease-in-out infinite, ll-sweep 2.4s ease-in-out infinite; }
+/* شريط تقدّم رفيع أسفل الشعار */
+.ll-bar { position: relative; width: 120px; height: 3px; border-radius: 3px; overflow: hidden; background: rgba(26, 140, 255, .12); }
+.ll-bar::after { content: ''; position: absolute; inset-block: 0; width: 40%; border-radius: 3px;
+  background: linear-gradient(90deg, transparent, #1a8cff, transparent); animation: ll-slide 1.4s ease-in-out infinite; }
+@keyframes ll-turn { to { transform: rotate(360deg); } }
+@keyframes ll-float { 0%, 100% { transform: translateY(0) scale(1); } 50% { transform: translateY(-4px) scale(1.04); } }
+@keyframes ll-pulse { 0%, 100% { opacity: .5; transform: scale(.9); } 50% { opacity: 1; transform: scale(1.08); } }
+@keyframes ll-sweep { 0%, 35% { background-position: 250% 0; } 75%, 100% { background-position: -150% 0; } }
+@keyframes ll-slide { from { inset-inline-start: -40%; } to { inset-inline-start: 100%; } }
+@keyframes ll-in { from { opacity: 0; transform: scale(.85); } }
+@media (prefers-reduced-motion: reduce) { .logo-loader *, .ll-bar::after { animation-duration: 4s !important; } }
 body:has(.page-loader) .bg-mark { display: none; }
 
 /* ---------- Identity elements ---------- */
