@@ -4568,7 +4568,7 @@ async function pageReports(el, tab = 'valuation') {
       // علينا: what is still unpaid on the order (value − its returns); لنا: returns on a paid order, or returns above an unpaid order's value
       const rt = $('#rtype', el).value;
       const sids = pickedSuppliers($('#rep-filters', el));
-      let qry = sb.from('purchase_orders').select('id, number, order_date, status, request_type, supplier_id, warehouse_id, unit_id, paid, suppliers(name), warehouses(code,name_ar,name_en), purchase_order_lines(quantity,unit_price), purchase_returns(purchase_return_lines(quantity,unit_price))')
+      let qry = sb.from('purchase_orders').select('id, number, order_date, status, request_type, supplier_id, warehouse_id, unit_id, paid, invoice_no, suppliers(name), warehouses(code,name_ar,name_en), purchase_order_lines(quantity,unit_price), purchase_returns(purchase_return_lines(quantity,unit_price))')
         .gte('order_date', from).lte('order_date', to).not('status', 'in', '(draft,cancelled)').order('order_date').order('id');
       if (rt) qry = qry.eq('request_type', rt);
       if (sids.length) qry = qry.in('supplier_id', sids);
@@ -4587,14 +4587,14 @@ async function pageReports(el, tab = 'valuation') {
       const tot = (f) => rows.reduce((s2, o) => s2 + o[f], 0);
       const picked = sids.map((x) => state.refs.suppliers.find((y) => y.id === x)?.name).filter(Boolean);
       csvTitle = [t('rep_purchases'), rt ? t(`rt_${rt}`) : '', picked.join('، ')].filter(Boolean).join(' — ');
-      $('#rep', el).innerHTML = (rt ? `<div class="rep-sub">${esc(t('req_type'))}: ${rtBadge(rt)}</div>` : '') + table([t('supplier'), t('req_date'), t('po_total'), t('delivery_place'), t('ss_our_col'), t('ss_due_col')],
-        rows.map((o) => [o.suppliers?.name ?? '-', { v: xlDate(o.order_date), d: dt(o.order_date) }, N(o.val), place(o), N(o.our), N(o.due)]), [2, 4, 5],
-        [t('total'), '', money(tot('val')), '', money(tot('our')), money(tot('due'))]);
+      $('#rep', el).innerHTML = (rt ? `<div class="rep-sub">${esc(t('req_type'))}: ${rtBadge(rt)}</div>` : '') + table([t('supplier'), t('invoice_no'), t('req_date'), t('po_total'), t('delivery_place'), t('ss_our_col'), t('ss_due_col')],
+        rows.map((o) => [o.suppliers?.name ?? '-', o.invoice_no ?? '', { v: xlDate(o.order_date), d: dt(o.order_date) }, N(o.val), place(o), N(o.our), N(o.due)]), [3, 5, 6],
+        [t('total'), '', '', money(tot('val')), '', money(tot('our')), money(tot('due'))]);
       // modern look: balanced columns, supplier initial, date / place chips, amounts with currency, لنا / علينا pills
       const tbl = $('#rep table', el);
       if (tbl) {
         tbl.classList.add('rep-modern');
-        tbl.insertAdjacentHTML('afterbegin', '<colgroup><col class="c-sup"><col class="c-date"><col class="c-val"><col class="c-place"><col class="c-amt"><col class="c-amt"></colgroup>');
+        tbl.insertAdjacentHTML('afterbegin', '<colgroup><col class="c-sup"><col class="c-inv"><col class="c-date"><col class="c-val"><col class="c-place"><col class="c-amt"><col class="c-amt"></colgroup>');
         const f3 = (v) => new Intl.NumberFormat(locale(), { minimumFractionDigits: 3, maximumFractionDigits: 3 }).format(Number(v || 0));
         const amt = (v) => `<span class="rm-amt"><span class="rm-num">${esc(f3(v))}</span> <small class="rm-cur">${esc(CURRENCY[state.lang])}</small></span>`;
         const pill = (v, cls) => (v > 0.0005 ? `<span class="rm-pill ${cls}">${amt(v)}</span>` : '<span class="rm-zero">0</span>');
@@ -4602,16 +4602,18 @@ async function pageReports(el, tab = 'valuation') {
           const o = rows[i]; if (!o) return;
           const c = tr.children; const name = o.suppliers?.name ?? '-';
           c[0].innerHTML = `<span class="rm-sup"><span class="rm-av">${esc(name.trim().charAt(0))}</span><strong>${esc(name)}</strong></span>`;
-          c[1].innerHTML = `<span class="rm-date">${esc(dt(o.order_date))}</span>`;
-          c[2].innerHTML = amt(o.val);
-          c[3].innerHTML = place(o) ? `<span class="rm-place">📍 ${esc(place(o))}</span>` : '<span class="rm-zero">—</span>';
-          c[4].innerHTML = pill(o.our, 'our');
-          c[5].innerHTML = pill(o.due, 'due');
+          // supplier invoice number: a link to the purchase order details
+          c[1].innerHTML = o.invoice_no ? `<a class="rm-inv" href="#/orders/${o.id}" title="${esc(o.number ?? '')}">🧾 ${esc(o.invoice_no)}</a>` : '<span class="rm-zero">—</span>';
+          c[2].innerHTML = `<span class="rm-date">${esc(dt(o.order_date))}</span>`;
+          c[3].innerHTML = amt(o.val);
+          c[4].innerHTML = place(o) ? `<span class="rm-place">📍 ${esc(place(o))}</span>` : '<span class="rm-zero">—</span>';
+          c[5].innerHTML = pill(o.our, 'our');
+          c[6].innerHTML = pill(o.due, 'due');
           // each line opens its purchase order
           tr.style.cursor = 'pointer'; tr.onclick = () => { location.hash = `#/orders/${o.id}`; };
         });
         const ft = $('tfoot tr', tbl);
-        if (ft) { ft.children[2].innerHTML = amt(tot('val')); ft.children[4].innerHTML = `<span class="rm-tot our">${amt(tot('our'))}</span>`; ft.children[5].innerHTML = `<span class="rm-tot due">${amt(tot('due'))}</span>`; }
+        if (ft) { ft.children[3].innerHTML = amt(tot('val')); ft.children[5].innerHTML = `<span class="rm-tot our">${amt(tot('our'))}</span>`; ft.children[6].innerHTML = `<span class="rm-tot due">${amt(tot('due'))}</span>`; }
       }
     }
   };
