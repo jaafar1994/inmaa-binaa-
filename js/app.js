@@ -1508,7 +1508,9 @@ const plotLocButtons = (b, sm = true) => plotMapUrl(b)
   ? `<a class="btn ${sm ? 'sm' : ''} no-print" href="${esc(plotMapUrl(b))}" target="_blank" rel="noopener" data-noopen>📍 ${esc(t('open_map'))}</a>
      <button type="button" class="btn ${sm ? 'sm' : ''} no-print" data-loc-wa="${b.id}" data-noopen>📲 ${esc(t('send_location'))}</button>` : '';
 function sendPlotLocation(b) {
-  const msg = [`📍 ${t('plot_location')}: ${nm(b)} (${b.code})`, bAddress(b), plotMapUrl(b)].filter(Boolean).join('\n');
+  const msg = [`📍 ${t('plot_location')}: ${nm(b)} (${b.code})`, bAddress(b),
+    (b.engineer || b.guard_phone) ? `👤 ${t('engineer')}: ${[b.engineer, b.guard_phone && `📞 ${b.guard_phone}`].filter(Boolean).join(' — ')}` : '',
+    plotMapUrl(b)].filter(Boolean).join('\n');
   return whatsappDialog({
     title: `${t('send_location')} — ${nm(b)}`, message: msg,
     extra: b.guard_phone ? [{ name: b.engineer || t('engineer'), sub: t('engineer'), phone: b.guard_phone }] : [],
