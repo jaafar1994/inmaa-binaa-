@@ -4441,8 +4441,17 @@ async function pageReports(el, tab = 'valuation') {
     pdfTabs.push({ cols: headers.map((h, i) => [h, null, numCols.includes(i) ? 'end' : 'start']),
       rows: rows.map((r) => r.map((c) => String((typeof c === 'object' && c ? c.d : c) ?? ''))), foot: foot?.map((c) => String(c ?? '')) });
     if (!rows.length) return `<div class="empty">${esc(t('no_data'))}</div>`;
-    return `<div class="table-wrap"><table><thead><tr>${headers.map((h, i) => `<th class="${numCols.includes(i) ? 'num' : ''}">${esc(h)}</th>`).join('')}</tr></thead>
-      <tbody>${rows.map((r) => `<tr>${r.map((c, i) => `<td class="${numCols.includes(i) ? 'num' : ''}">${esc(typeof c === 'object' && c ? c.d : c)}</td>`).join('')}</tr>`).join('')}</tbody>
+    // modern look for every report: numbers bold, لنا (green) / علينا (red) pills, zero faded
+    const pillCol = headers.map((h) => (h === t('ss_our_col') ? 'our' : h === t('ss_due_col') ? 'due' : ''));
+    const cell = (c, i) => {
+      const d = esc(typeof c === 'object' && c ? c.d : c);
+      if (!numCols.includes(i) || d === '') return d;
+      const v = typeof c === 'object' && c ? Number(c.v) : Number(c);
+      if (pillCol[i]) return v > 0.0005 ? `<span class="rm-pill ${pillCol[i]}"><span class="rm-num">${d}</span></span>` : `<span class="rm-zero">${d}</span>`;
+      return `<span class="rm-num">${d}</span>`;
+    };
+    return `<div class="table-wrap"><table class="rep-modern"><thead><tr>${headers.map((h, i) => `<th class="${numCols.includes(i) ? 'num' : ''}">${esc(h)}</th>`).join('')}</tr></thead>
+      <tbody>${rows.map((r) => `<tr>${r.map((c, i) => `<td class="${numCols.includes(i) ? 'num' : ''}">${cell(c, i)}</td>`).join('')}</tr>`).join('')}</tbody>
       ${foot ? `<tfoot><tr>${foot.map((c, i) => `<td class="${numCols.includes(i) ? 'num' : ''}">${esc(c)}</td>`).join('')}</tr></tfoot>` : ''}</table></div>`;
   };
   const N = (v, d = 3) => ({ v, d: num(v, d) });
@@ -4587,14 +4596,14 @@ async function pageReports(el, tab = 'valuation') {
       const tot = (f) => rows.reduce((s2, o) => s2 + o[f], 0);
       const picked = sids.map((x) => state.refs.suppliers.find((y) => y.id === x)?.name).filter(Boolean);
       csvTitle = [t('rep_purchases'), rt ? t(`rt_${rt}`) : '', picked.join('، ')].filter(Boolean).join(' — ');
-      $('#rep', el).innerHTML = (rt ? `<div class="rep-sub">${esc(t('req_type'))}: ${rtBadge(rt)}</div>` : '') + table([t('supplier'), t('invoice_no'), t('req_date'), t('po_total'), t('delivery_place'), t('ss_our_col'), t('ss_due_col')],
-        rows.map((o) => [o.suppliers?.name ?? '-', o.invoice_no ?? '', { v: xlDate(o.order_date), d: dt(o.order_date) }, N(o.val), place(o), N(o.our), N(o.due)]), [3, 5, 6],
-        [t('total'), '', '', money(tot('val')), '', money(tot('our')), money(tot('due'))]);
+      $('#rep', el).innerHTML = (rt ? `<div class="rep-sub">${esc(t('req_type'))}: ${rtBadge(rt)}</div>` : '') + table([t('supplier'), t('invoice_no'), t('req_date'), t('delivery_place'), t('ss_our_col'), t('ss_due_col'), t('po_total')],
+        rows.map((o) => [o.suppliers?.name ?? '-', o.invoice_no ?? '', { v: xlDate(o.order_date), d: dt(o.order_date) }, place(o), N(o.our), N(o.due), N(o.val)]), [4, 5, 6],
+        [t('total'), '', '', '', money(tot('our')), money(tot('due')), money(tot('val'))]);
       // modern look: balanced columns, supplier initial, date / place chips, amounts with currency, لنا / علينا pills
       const tbl = $('#rep table', el);
       if (tbl) {
-        tbl.classList.add('rep-modern');
-        tbl.insertAdjacentHTML('afterbegin', '<colgroup><col class="c-sup"><col class="c-inv"><col class="c-date"><col class="c-val"><col class="c-place"><col class="c-amt"><col class="c-amt"></colgroup>');
+        tbl.classList.add('rep-fixed');
+        tbl.insertAdjacentHTML('afterbegin', '<colgroup><col class="c-sup"><col class="c-inv"><col class="c-date"><col class="c-place"><col class="c-amt"><col class="c-amt"><col class="c-val"></colgroup>');
         const f3 = (v) => new Intl.NumberFormat(locale(), { minimumFractionDigits: 3, maximumFractionDigits: 3 }).format(Number(v || 0));
         const amt = (v) => `<span class="rm-amt"><span class="rm-num">${esc(f3(v))}</span> <small class="rm-cur">${esc(CURRENCY[state.lang])}</small></span>`;
         const pill = (v, cls) => (v > 0.0005 ? `<span class="rm-pill ${cls}">${amt(v)}</span>` : '<span class="rm-zero">0</span>');
@@ -4605,15 +4614,15 @@ async function pageReports(el, tab = 'valuation') {
           // supplier invoice number: a link to the purchase order details
           c[1].innerHTML = o.invoice_no ? `<a class="rm-inv" href="#/orders/${o.id}" title="${esc(o.number ?? '')}">🧾 ${esc(o.invoice_no)}</a>` : '<span class="rm-zero">—</span>';
           c[2].innerHTML = `<span class="rm-date">${esc(dt(o.order_date))}</span>`;
-          c[3].innerHTML = amt(o.val);
-          c[4].innerHTML = place(o) ? `<span class="rm-place">📍 ${esc(place(o))}</span>` : '<span class="rm-zero">—</span>';
-          c[5].innerHTML = pill(o.our, 'our');
-          c[6].innerHTML = pill(o.due, 'due');
+          c[3].innerHTML = place(o) ? `<span class="rm-place">📍 ${esc(place(o))}</span>` : '<span class="rm-zero">—</span>';
+          c[4].innerHTML = pill(o.our, 'our');
+          c[5].innerHTML = pill(o.due, 'due');
+          c[6].innerHTML = amt(o.val);
           // each line opens its purchase order
           tr.style.cursor = 'pointer'; tr.onclick = () => { location.hash = `#/orders/${o.id}`; };
         });
         const ft = $('tfoot tr', tbl);
-        if (ft) { ft.children[3].innerHTML = amt(tot('val')); ft.children[5].innerHTML = `<span class="rm-tot our">${amt(tot('our'))}</span>`; ft.children[6].innerHTML = `<span class="rm-tot due">${amt(tot('due'))}</span>`; }
+        if (ft) { ft.children[4].innerHTML = `<span class="rm-tot our">${amt(tot('our'))}</span>`; ft.children[5].innerHTML = `<span class="rm-tot due">${amt(tot('due'))}</span>`; ft.children[6].innerHTML = amt(tot('val')); }
       }
     }
   };
