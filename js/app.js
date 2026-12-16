@@ -2505,7 +2505,6 @@ async function pageDashboard(el) {
     a.v += poTotal(o.purchase_order_lines || []); a.n += 1;
     spendAgg.set(o.supplier_id, a);
   });
-  const spendRows = topN([...spendAgg].map(([id, a]) => ({ label: supName(id), v: a.v, tip: `${supName(id)}: ${money(a.v)} · ${num(a.n, 0)} ${t('dash_orders_n')}` })));
   // each supplier's account balance (as in the supplier statement): positive = علينا (we owe), negative = لنا
   const netBy = new Map();
   supEnts.forEach((e) => netBy.set(e.sid, (netBy.get(e.sid) ?? 0) + e.due - e.our));
@@ -2553,11 +2552,9 @@ async function pageDashboard(el) {
       ${kpi('sites', t('kpi_sites'), num(activeSites, 0), '#/buildings')}
     </div>
     <div class="grid dash-row dash-row-a">
-      ${showSpend || showBal ? `<div class="card card-pad dash-card">
-        <div class="dash-head"><div><h3>${esc(t('dash_sup_title'))}</h3><small class="dash-sub" id="sup-sub">${esc(t(showSpend ? 'dash_sup_spend_sub' : 'dash_sup_bal_sub'))}</small></div>
-          ${showSpend && showBal ? `<div class="seg seg-sm" role="tablist"><button type="button" class="on" data-sup="spend">${esc(t('dash_sup_spend'))}</button><button type="button" data-sup="bal">${esc(t('dash_sup_bal'))}</button></div>` : ''}
-        </div>
-        <div id="sup-chart">${showSpend ? dashBars(spendRows) : dashBars(balRows, { fmt: balFmt })}</div>
+      ${showBal ? `<div class="card card-pad dash-card">
+        <div class="dash-head"><div><h3>${esc(t('dash_sup_title'))}</h3><small class="dash-sub">${esc(t('dash_sup_bal_sub'))}</small></div></div>
+        <div id="sup-chart">${dashBars(balRows, { fmt: balFmt })}</div>
       </div>` : ''}
       <div class="card card-pad dash-card">
         <div class="dash-head"><div><h3>${esc(t('dash_bld_title'))}</h3></div>${canView('buildings') ? `<a class="dash-link" href="#/buildings">${esc(t('dash_view_all'))}</a>` : ''}</div>
@@ -2577,14 +2574,6 @@ async function pageDashboard(el) {
     <div class="card card-pad dash-card" style="margin-top:16px"><div class="dash-head"><h3>${esc(t('recent_movements'))}</h3>${canView('movements') ? `<a class="dash-link" href="#/movements">${esc(t('dash_view_all'))}</a>` : ''}</div>${movementsTable(recent)}</div>
   </div>`;
 
-  $$('[data-sup]', el).forEach((b) => {
-    b.onclick = () => {
-      const spend = b.dataset.sup === 'spend';
-      $$('[data-sup]', el).forEach((x) => x.classList.toggle('on', x === b));
-      $('#sup-sub', el).textContent = t(spend ? 'dash_sup_spend_sub' : 'dash_sup_bal_sub');
-      $('#sup-chart', el).innerHTML = spend ? dashBars(spendRows) : dashBars(balRows, { fmt: balFmt });
-    };
-  });
   dashTips(el);
   startHeroClock();
 }
