@@ -4047,3 +4047,9 @@ begin
   perform setval('public.po_number_seq', greatest(i, 1), i > 0);
   insert into public.app_settings(key, value) values ('po_renumbered', '"done"'::jsonb);
 end $$;
+
+-- =====================================================================
+--  لوكيشن القسيمة: رابط خرائط جوجل (أو إحداثيات) لكل قسيمة
+--  لا يحذف أي بيانات، ويمكن تشغيله أكثر من مرة.
+-- =====================================================================
+alter table public.buildings add column if not exists location_url text;
