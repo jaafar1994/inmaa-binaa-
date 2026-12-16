@@ -45,7 +45,7 @@ export const dict = {
     receive: 'استلام', receive_qty: 'الكمية المستلمة', recv_confirm: 'تأكيد الاستلام', recv_hint: 'اكتب الكمية التي وصلت فعلاً لكل بند. لا يمكن أن تزيد عن كمية أمر الشراء.', recv_over: 'لا يمكن استلام كمية أكبر من أمر الشراء', recv_nothing: 'اكتب كمية لبند واحد على الأقل', convert_po: 'تحويل إلى أمر شراء', new_request: 'طلب شراء جديد',
     new_order: 'أمر شراء جديد', choose_supplier: 'اختر المورد',
     // roles
-    role_admin: 'مدير النظام', role_purchasing: 'مدير المشتريات', role_storekeeper: 'أمين مخزن', role_viewer: 'مشاهد فقط',
+    role_admin: 'مدير النظام', role_purchasing: 'مدير المشتريات', role_storekeeper: 'أمين مخزن', role_guard: 'حارس القسيمة', role_viewer: 'مشاهد فقط',
     viewer_notice: 'حسابك بصلاحية "مشاهد فقط". اطلب من مدير النظام تعديل صلاحيتك.',
     // dashboard
     kpi_items: 'عدد الأصناف', kpi_value: 'قيمة المخزون', kpi_low: 'أصناف تحت حد الطلب', kpi_open_po: 'أوامر شراء مفتوحة',
@@ -268,7 +268,7 @@ export const dict = {
     approve: 'Approve', reject: 'Reject', send_supplier: 'Mark as sent', cancel_order: 'Cancel order',
     receive: 'Receive', receive_qty: 'Quantity received', recv_confirm: 'Confirm receipt', recv_hint: 'Enter the quantity that actually arrived for each line. It cannot exceed the PO quantity.', recv_over: 'Cannot receive more than the PO quantity', recv_nothing: 'Enter a quantity for at least one line', convert_po: 'Convert to PO', new_request: 'New request',
     new_order: 'New purchase order', choose_supplier: 'Choose supplier',
-    role_admin: 'Administrator', role_purchasing: 'Purchasing manager', role_storekeeper: 'Storekeeper', role_viewer: 'Viewer',
+    role_admin: 'Administrator', role_purchasing: 'Purchasing manager', role_storekeeper: 'Storekeeper', role_guard: 'Plot guard', role_viewer: 'Viewer',
     viewer_notice: 'Your account is "Viewer" only. Ask an administrator to change your role.',
     kpi_items: 'Items', kpi_value: 'Stock value', kpi_low: 'Below reorder level', kpi_open_po: 'Open POs',
     kpi_pending_pr: 'Requests waiting for you', low_stock: 'Items to reorder', recent_movements: 'Recent movements',
