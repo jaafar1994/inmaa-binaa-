@@ -2682,8 +2682,8 @@ async function pageMovements(el) {
   const canMove = can('move');
   el.innerHTML = `
     <div class="page-head"><h1>${esc(t('movements'))}</h1>
-      ${canMove || can('pr') ? `<div class="btn-row">
-        ${can('pr') ? `<button class="btn" id="pr-store">🛒 ${esc(t('pr_for_store'))}</button>` : ''}
+      ${canMove || (can('po') && can('price')) ? `<div class="btn-row">
+        ${can('po') && can('price') ? `<button class="btn" id="pr-store">🛒 ${esc(t('pr_for_store'))}</button>` : ''}
         ${canMove ? `
         <button class="btn primary" data-mv="receipt">+ ${esc(t('new_receipt'))}</button>
         <button class="btn" data-mv="issue">− ${esc(t('new_issue'))}</button>
@@ -2729,7 +2729,10 @@ async function pageMovements(el) {
   $('#csv', el).onclick = () => downloadExcel('movements',
     [t('date'), t('type'), t('sku'), t('item'), t('warehouse'), t('quantity'), t('note'), t('user')],
     rows.map((m) => [xlDate(m.created_at), t(`mv_${m.movement_type}`), m.items?.sku, nm(m.items), m.warehouses?.code, m.quantity, m.note, m.profiles?.full_name]), t('movements'));
-  $('#pr-store', el)?.addEventListener('click', () => newRequestDialog({ store: true }));
+  $('#pr-store', el)?.addEventListener('click', async () => {
+    const nid = await orderForm(null, { store: true });
+    if (nid) { toast(t('saved')); location.hash = `#/orders/${nid}`; }
+  });
   $$('[data-mv]', el).forEach((b) => { b.onclick = async () => { if (await movementForm(b.dataset.mv)) { toast(t('saved')); load(); } }; });
   await load();
 }
@@ -3249,22 +3252,22 @@ async function pageRequests(el, id) {
   $('#add', el)?.addEventListener('click', () => newRequestDialog());
 }
 
-// طلب شراء جديد. store = طلب شراء للمخزن (يُخزَّن، بدون وحدة)
-async function newRequestDialog({ store = false } = {}) {
+// طلب شراء جديد
+async function newRequestDialog() {
   let getLines;
   let wCheck = () => true;
   const newId = await openModal({
-    title: t(store ? 'pr_for_store' : 'new_request'), wide: true,
+    title: t('new_request'), wide: true,
     body: `<div class="form-grid">
-        <label class="field req"><span>${esc(t(store ? 'warehouse' : 'deliver_to'))}</span><select name="warehouse_id" required>${whOptions({ empty: '—' })}</select></label>
-        ${store ? '' : unitFieldHtml()}
+        <label class="field req"><span>${esc(t('deliver_to'))}</span><select name="warehouse_id" required>${whOptions({ empty: '—' })}</select></label>
+        ${unitFieldHtml()}
         ${reqTypeField('')}
         <label class="field"><span>${esc(t('needed_by'))}</span><input type="date" name="needed_by"></label>
         <label class="field full"><span>${esc(t('notes'))}</span><input name="notes"></label></div>
       <h3>${esc(t('lines'))}</h3>${linesEditorHtml(false)}`,
     submitLabel: t('submit_request'),
     onOpen: (form) => {
-      getLines = initLinesEditor(form, false); if (store) return;
+      getLines = initLinesEditor(form, false);
       bindUnitField(form, 'warehouse_id');
       wCheck = bindWarrantyWarn(form, () => form.unit_id.value, () => getLines());
     },
@@ -3273,9 +3276,9 @@ async function newRequestDialog({ store = false } = {}) {
       if (!lines.length) { toast(t('err_NEED_LINES'), true); return false; }
       if (!wCheck()) return false;
       const pr = await q(sb.from('purchase_requests').insert({
-        warehouse_id: Number(form.warehouse_id.value), unit_id: !store && form.unit_id.value ? Number(form.unit_id.value) : null,
-        // على القسيمة بدون تخزين، إلا طلب الشراء للمخزن
-        direct_unit: !store && state.refs.warehouses.find((w) => w.id === Number(form.warehouse_id.value))?.kind === 'site',
+        warehouse_id: Number(form.warehouse_id.value), unit_id: form.unit_id.value ? Number(form.unit_id.value) : null,
+        // طلب الشراء على القسيمة بدون تخزين (مدير المشتريات يغيّره عند التسعير)
+        direct_unit: state.refs.warehouses.find((w) => w.id === Number(form.warehouse_id.value))?.kind === 'site',
         request_type: form.request_type.value, needed_by: form.needed_by.value || null,
         notes: form.notes.value.trim() || null, requested_by: state.session.user.id,
       }).select().single());
@@ -3608,11 +3611,11 @@ function orderForm(po = null, preset = {}) {
   const admin = !!(po && po.status !== 'draft');   // completed PO corrected by the system admin
   const recvd = admin && po.purchase_order_lines.some((l) => Number(l.received_qty) > 0);
   return openModal({
-    title: po ? `${admin ? t('admin_edit') : t('edit')} — ${po.number}` : t('new_order'), wide: true,
+    title: po ? `${admin ? t('admin_edit') : t('edit')} — ${po.number}` : t(preset.store ? 'pr_for_store' : 'new_order'), wide: true,
     body: `${admin ? `<div class="notice">${esc(t(recvd ? 'admin_po_hint_recv' : 'admin_po_hint'))}</div>` : ''}<div class="form-grid">
         <label class="field req"><span>${esc(t('supplier'))}</span><select name="supplier_id" required>${options(activeS(), { label: (s) => s.name, selected: po?.supplier_id, empty: '—' })}</select></label>
         <label class="field req"><span>${esc(t('warehouse'))}</span><select name="warehouse_id" required ${recvd ? 'disabled' : ''}>${whOptions({ selected: po?.warehouse_id ?? preset.warehouse_id, empty: '—' })}</select></label>
-        ${unitFieldHtml()}
+        ${preset.store ? `<div class="notice full">${esc(t('store_po_hint'))}</div>` : unitFieldHtml()}
         ${reqTypeField(po?.request_type ?? preset.request_type ?? '', !po?.request_id)}
         <label class="field req"><span>${esc(t('order_date'))}</span><input type="date" name="order_date" value="${esc(po?.order_date ?? today())}" required></label>
         <label class="field"><span>${esc(t('expected_date'))}</span><input type="date" name="expected_date" value="${esc(po?.expected_date ?? '')}"></label>
@@ -3621,8 +3624,11 @@ function orderForm(po = null, preset = {}) {
       ${paymentFieldsHtml(po ?? {})}
       <h3>${esc(t('lines'))}</h3>${linesEditorHtml(true)}`,
     onOpen: (form) => {
-      getLines = initLinesEditor(form, true, po?.purchase_order_lines ?? [], { keepIds: admin }); bindUnitField(form, 'warehouse_id', po?.unit_id ?? preset.unit_id);
-      wCheck = bindWarrantyWarn(form, () => form.unit_id.value, () => getLines(), { po: po?.id, pr: po?.request_id });
+      getLines = initLinesEditor(form, true, po?.purchase_order_lines ?? [], { keepIds: admin });
+      if (!preset.store) {
+        bindUnitField(form, 'warehouse_id', po?.unit_id ?? preset.unit_id);
+        wCheck = bindWarrantyWarn(form, () => form.unit_id.value, () => getLines(), { po: po?.id, pr: po?.request_id });
+      }
       bindInvoiceFields(form);
       bindPaymentFields(form);
     },
@@ -3642,7 +3648,7 @@ function orderForm(po = null, preset = {}) {
       };
       const head = {
         supplier_id: Number(form.supplier_id.value), warehouse_id: Number(form.warehouse_id.value),
-        unit_id: form.unit_id.value ? Number(form.unit_id.value) : null,
+        unit_id: form.unit_id?.value ? Number(form.unit_id.value) : null,
         request_type: form.request_type.value || null,
         order_date: form.order_date.value, expected_date: form.expected_date.value || null, notes: form.notes.value.trim() || null,
       };
@@ -3664,6 +3670,8 @@ function orderForm(po = null, preset = {}) {
         await q(sb.from('purchase_order_lines').insert(lines.map((l) => ({ ...l, order_id: row.id }))));
       } catch (e) { await sb.from('purchase_orders').delete().eq('id', row.id); throw e; }
       try { await saveInvoice(row.id); } catch (e) { toast(errMsg(e), true); }
+      // طلب شراء للمخزن: بدون موافقات، يُعتمد فوراً ويُخزَّن عند الاستلام
+      if (preset.store) await q(sb.rpc('store_po_approve', { p_id: row.id }));
       return row.id;
     },
   });
