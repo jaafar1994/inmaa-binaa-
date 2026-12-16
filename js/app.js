@@ -1701,10 +1701,11 @@ async function pageBuildings(el, id) {
       ${canWrite ? `<button class="btn" id="xl-import">⤒ ${esc(t('upload_excel'))}</button>` : ''}
       <button class="btn" id="csv">${'⤓ ' + esc(t('export_excel'))}</button>
       ${canWrite ? `<button class="btn primary" id="add">+ ${esc(t('add_building'))}</button>` : ''}</div>
+    <div class="grid kpis bld-kpis" id="bld-kpis"></div>
     <div class="card">
       <div class="toolbar"><input id="search" placeholder="${esc(t('search'))}">
         <select id="f-st"><option value="">${esc(t('status'))}: ${esc(t('all'))}</option>${B_STATUSES.map((s) => `<option value="${s}">${esc(t(`bst_${s}`))}</option>`).join('')}</select></div>
-      <div class="table-wrap"><table><thead><tr>
+      <div class="table-wrap"><table class="rep-modern bld-table"><thead><tr>
         <th>${esc(t('plot_code'))}</th><th>${esc(t('building'))}</th><th>${esc(t('address'))}</th><th>${esc(t('client_name'))}</th>
         <th>${esc(t('engineer'))}</th><th>${esc(t('guard_phone'))}</th><th>${esc(t('plot_location'))}</th><th>${esc(t('status'))}</th><th class="num">${esc(t('bunits'))}</th><th class="num">${esc(t('plot_spent'))}</th><th></th>
       </tr></thead><tbody id="tbody"></tbody><tfoot id="tfoot"></tfoot></table></div>
@@ -1715,12 +1716,28 @@ async function pageBuildings(el, id) {
     const st = $('#f-st', el).value;
     list = state.refs.buildings.filter((b) => (!st || b.status === st)
       && (!term || `${b.code} ${b.name_ar} ${b.name_en ?? ''} ${b.area ?? ''} ${b.client_name ?? ''} ${b.engineer ?? ''} ${b.guard_phone ?? ''} ${b.location_url ?? ''}`.toLowerCase().includes(term)));
+    const dash = '<span class="rm-zero">—</span>';
+    const nz = (v, d) => (Number(v) ? `<span class="rm-num">${esc(num(v, d))}</span>` : `<span class="rm-zero">${esc(num(0, d))}</span>`);
     $('#tbody', el).innerHTML = list.length ? list.map((b) => `<tr style="cursor:pointer" data-id="${b.id}">
-      <td><strong>${esc(b.code)}</strong></td><td>${esc(nm(b))}</td><td>${esc(bAddress(b))}</td><td>${esc(b.client_name)}</td>
-      <td>${esc(b.engineer)}</td><td>${b.guard_phone ? `<a href="tel:${esc(b.guard_phone)}" class="tel" onclick="event.stopPropagation()">${esc(b.guard_phone)}</a>` : ''}</td><td>${plotLocButtons(b)}</td><td>${bBadge(b.status)}</td><td class="num">${num(sumOf(b).units, 0)}</td>
-      <td class="num">${num(sumOf(b).spent)}</td><td><button class="btn sm" data-open="${b.id}">${esc(t('open_site'))}</button></td></tr>`).join('')
+      <td><span class="bld-code">${esc(b.code)}</span></td>
+      <td><strong class="bld-name">${esc(nm(b))}</strong></td>
+      <td>${bAddress(b) ? `<span class="rm-place">${esc(bAddress(b))}</span>` : dash}</td>
+      <td>${b.client_name ? esc(b.client_name) : dash}</td>
+      <td>${b.engineer ? `<span class="bld-guard"><span class="rm-av">${esc([...b.engineer.trim()][0] || '')}</span>${esc(b.engineer)}</span>` : dash}</td>
+      <td>${b.guard_phone ? `<a href="tel:${esc(b.guard_phone)}" class="bld-tel" dir="ltr" onclick="event.stopPropagation()">${esc(b.guard_phone)}</a>` : dash}</td>
+      <td>${plotMapUrl(b) ? `<span class="bld-loc">${plotLocButtons(b)}</span>` : dash}</td>
+      <td>${bBadge(b.status)}</td>
+      <td class="num">${nz(sumOf(b).units, 0)}</td>
+      <td class="num">${Number(sumOf(b).spent) ? `<span class="rm-num">${esc(num(sumOf(b).spent))}</span> <span class="rm-cur">${esc(CURRENCY[state.lang])}</span>` : nz(0, 3)}</td>
+      <td><button class="btn sm bld-open" data-open="${b.id}">${esc(t('open_site'))} ${state.lang === 'ar' ? '←' : '→'}</button></td></tr>`).join('')
       : `<tr><td colspan="99" class="empty">${esc(t('no_buildings'))}</td></tr>`;
-    $('#tfoot', el).innerHTML = list.length ? `<tr><td colspan="9">${esc(t('total'))}</td><td class="num">${esc(money(list.reduce((s2, b) => s2 + sumOf(b).spent, 0)))}</td><td></td></tr>` : '';
+    $('#tfoot', el).innerHTML = list.length ? `<tr><td colspan="9">${esc(t('total'))}</td><td class="num"><strong>${esc(money(list.reduce((s2, b) => s2 + sumOf(b).spent, 0)))}</strong></td><td></td></tr>` : '';
+    const cnt = (st) => list.filter((b) => b.status === st).length;
+    $('#bld-kpis', el).innerHTML = `
+      <div class="card kpi"><div class="label">${esc(t('bld_count'))}</div><div class="value">${num(list.length, 0)}</div></div>
+      <div class="card kpi"><div class="label">${esc(t('bst_active'))}</div><div class="value">${num(cnt('active'), 0)}</div></div>
+      <div class="card kpi"><div class="label">${esc(t('bst_completed'))}</div><div class="value">${num(cnt('completed'), 0)}</div></div>
+      <div class="card kpi"><div class="label">${esc(t('plot_spent'))}</div><div class="value">${esc(money(list.reduce((s2, b) => s2 + sumOf(b).spent, 0)))}</div></div>`;
   };
   draw();
   $('#search', el).oninput = draw; $('#f-st', el).onchange = draw;
