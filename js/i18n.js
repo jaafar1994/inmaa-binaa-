@@ -231,7 +231,7 @@ export const dict = {
     choose_image: 'اختر صورة (PNG أو JPG)', sig_empty: 'ارسم التوقيع أو ارفع صورة أولاً', sig_created: 'أعدّه (مدير المشتريات)',
     err_NOT_IMAGE: 'تعذّرت قراءة الصورة',
     lang_switch: 'English',
-    tagline: 'الكويت', welcome: 'هلا والله', hero_sub: 'نظرة سريعة على المخزون والمشتريات اليوم',
+    tagline: 'الكويت', welcome: 'هلا والله', welcome_morning: 'صباح الخير', welcome_evening: 'مساء الخير', hero_sub: 'نظرة سريعة على المخزون والمشتريات اليوم',
   },
   en: {
     dashboard: 'Dashboard', items: 'Items', categories: 'Categories', warehouses: 'Warehouses',
@@ -459,6 +459,6 @@ export const dict = {
     choose_image: 'Choose an image (PNG or JPG)', sig_empty: 'Draw a signature or upload an image first', sig_created: 'Prepared by (purchasing)',
     err_NOT_IMAGE: 'Could not read the image',
     lang_switch: 'العربية',
-    tagline: 'Kuwait', welcome: 'Welcome', hero_sub: "A quick look at today's stock and purchasing",
+    tagline: 'Kuwait', welcome: 'Welcome', welcome_morning: 'Good morning', welcome_evening: 'Good evening', hero_sub: "A quick look at today's stock and purchasing",
   },
 };

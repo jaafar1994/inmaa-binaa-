@@ -1039,7 +1039,7 @@ function renderAuth(mode = 'login') {
     <div class="auth">
       ${FLAG}
       <button class="btn sm lang" id="lang-btn">${esc(t('lang_switch'))}</button>
-      <div class="auth-hero">${TOWERS_SVG}<div class="auth-hero-text">${esc(t('welcome'))}</div></div>
+      <div class="auth-hero">${TOWERS_SVG}<div class="auth-hero-text">${esc(greeting())}</div></div>
       <form class="card" id="auth-form">
         ${SADU}
         <img class="auth-logo" src="${LOGO.dark}" alt="${esc(COMPANY_NAME[state.lang])}">
@@ -2663,7 +2663,7 @@ async function pageDashboard(el) {
     <section class="hero">
       <div class="hero-text">
         <div class="hero-date"><span id="hero-day">${esc(heroDay())}</span><span class="hero-sep">•</span><span class="hero-clock" id="hero-clock">${esc(heroTime())}</span></div>
-        <h1>${esc(t('welcome'))}${state.lang === 'ar' ? '،' : ','} ${esc(state.profile.full_name || '')}</h1>
+        <h1><span id="hero-greet">${esc(greeting())}</span>${state.lang === 'ar' ? '،' : ','} ${esc(state.profile.full_name || '')}</h1>
         <p>${esc(t('hero_sub'))}</p>
       </div>
       <div class="hero-logo"><img src="${LOGO.light}" alt="${esc(COMPANY_NAME[state.lang])}"></div>
@@ -3837,6 +3837,8 @@ const loadImg = (src) => new Promise((res) => { if (!src) { res(null); return; }
 // spec: { number, title, status, meta: [[label, value]], cols: [[label, widthFraction, align]], rows: [[...]],
 //         total: { label, value } | null, notes, sigTitle, sigs: [{ label, name, sig, at }], fileName }
 // live clock in the welcome banner
+// morning greeting from 4:00 until noon, evening greeting otherwise (device local time)
+function greeting() { const h = new Date().getHours(); return t(h >= 4 && h < 12 ? 'welcome_morning' : 'welcome_evening'); }
 const heroDay = () => new Date().toLocaleDateString(locale(), { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
 const heroTime = () => new Date().toLocaleTimeString(locale(), { hour: 'numeric', minute: '2-digit', second: '2-digit' });
 let heroClockTimer = null;
@@ -3848,6 +3850,8 @@ function startHeroClock() {
     c.textContent = heroTime();
     const d = document.getElementById('hero-day'); const day = heroDay();
     if (d && d.textContent !== day) d.textContent = day;
+    const g = document.getElementById('hero-greet'); const gr = greeting();
+    if (g && g.textContent !== gr) g.textContent = gr;
   }, 1000);
 }
 
