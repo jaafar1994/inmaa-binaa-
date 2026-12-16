@@ -4564,37 +4564,34 @@ async function pageReports(el, tab = 'valuation') {
         list.map((a) => [a.b.code, nm(a.b), a.b.area ?? '', N(a.sup), N(a.use), N(a.ret)]), [3, 4, 5],
         [t('total'), '', '', sum('sup'), sum('use'), sum('ret')]);
     } else {
+      // one line per purchase order: supplier, order date, value, delivery place (plot / warehouse + unit), لنا / علينا
+      // علينا: what is still unpaid on the order (value − its returns); لنا: returns on a paid order, or returns above an unpaid order's value
       const rt = $('#rtype', el).value;
       const sids = pickedSuppliers($('#rep-filters', el));
-      let qry = sb.from('purchase_orders').select('status, request_type, supplier_id, suppliers(name), purchase_order_lines(quantity,unit_price,received_qty)')
-        .gte('order_date', from).lte('order_date', to).not('status', 'in', '(draft,cancelled)');
+      let qry = sb.from('purchase_orders').select('id, number, order_date, status, request_type, supplier_id, warehouse_id, unit_id, paid, suppliers(name), warehouses(code,name_ar,name_en), purchase_order_lines(quantity,unit_price), purchase_returns(purchase_return_lines(quantity,unit_price))')
+        .gte('order_date', from).lte('order_date', to).not('status', 'in', '(draft,cancelled)').order('order_date').order('id');
       if (rt) qry = qry.eq('request_type', rt);
       if (sids.length) qry = qry.in('supplier_id', sids);
-      const withBal = canSupStatement();
-      const [rows0, ents] = await Promise.all([q(qry), withBal ? supplierEntries(sids) : []]);
-      const rows = rows0.filter((o) => !rt || o.request_type === rt);
-      // لنا / علينا: each supplier's account balance up to the "to" date (as in the supplier statement)
-      const net = new Map();
-      ents.filter((e) => !to || e.date <= to).forEach((e) => net.set(e.sid, (net.get(e.sid) ?? 0) + e.due - e.our));
-      const agg = {};
+      const rows = (await q(qry)).filter((o) => !rt || o.request_type === rt);
+      const place = (o) => {
+        const b = state.refs.buildings.find((y) => y.warehouse_id === o.warehouse_id);
+        const u = o.unit_id ? unitById(o.unit_id) : null;
+        return [b ? `${t('place_plot')} ${nm(b)}` : nm(o.warehouses), u ? `${t('place_unit')} ${u.unit_no}` : ''].filter(Boolean).join(' — ');
+      };
       rows.forEach((o) => {
-        const k = o.supplier_id;
-        agg[k] ??= { name: o.suppliers?.name ?? '-', n: 0, total: 0, recv: 0, maintenance: 0, contracting: 0, none: 0, sid: o.supplier_id };
-        const v = poTotal(o.purchase_order_lines);
-        agg[k].n += 1;
-        agg[k].total += v;
-        agg[k][REQ_TYPES.includes(o.request_type) ? o.request_type : 'none'] += v;
-        agg[k].recv += o.purchase_order_lines.reduce((s, l) => s + Number(l.received_qty) * Number(l.unit_price), 0);
+        o.val = poTotal(o.purchase_order_lines);
+        const ret = (o.purchase_returns ?? []).reduce((s2, r) => s2 + poTotal(r.purchase_return_lines ?? []), 0);
+        const bal = (o.paid ? 0 : o.val) - ret;
+        o.due = bal > 0.0005 ? bal : 0; o.our = bal < -0.0005 ? -bal : 0;
       });
-      const list = Object.entries(agg).sort((a, b) => b[1].total - a[1].total);
-      list.forEach(([, v]) => { const x = net.get(v.sid) ?? 0; v.due = x > 0.0005 ? x : 0; v.our = x < -0.0005 ? -x : 0; });
-      const tot = (f) => list.reduce((s, [, v]) => s + v[f], 0);
+      const tot = (f) => rows.reduce((s2, o) => s2 + o[f], 0);
       const picked = sids.map((x) => state.refs.suppliers.find((y) => y.id === x)?.name).filter(Boolean);
       csvTitle = [t('rep_purchases'), rt ? t(`rt_${rt}`) : '', picked.join('، ')].filter(Boolean).join(' — ');
-      const bh = withBal ? [t('ss_our_col'), t('ss_due_col')] : [];
-      $('#rep', el).innerHTML = (rt ? `<div class="rep-sub">${esc(t('req_type'))}: ${rtBadge(rt)}</div>` : '') + table([t('supplier'), t('po_count'), t('po_total'), t('received'), ...bh],
-        list.map(([, v]) => [v.name, N(v.n, 0), N(v.total), N(v.recv), ...(withBal ? [N(v.our), N(v.due)] : [])]), withBal ? [1, 2, 3, 4, 5] : [1, 2, 3],
-        [t('total'), num(tot('n'), 0), money(tot('total')), money(tot('recv')), ...(withBal ? [money(tot('our')), money(tot('due'))] : [])]);
+      $('#rep', el).innerHTML = (rt ? `<div class="rep-sub">${esc(t('req_type'))}: ${rtBadge(rt)}</div>` : '') + table([t('supplier'), t('req_date'), t('po_total'), t('delivery_place'), t('ss_our_col'), t('ss_due_col')],
+        rows.map((o) => [o.suppliers?.name ?? '-', { v: xlDate(o.order_date), d: dt(o.order_date) }, N(o.val), place(o), N(o.our), N(o.due)]), [2, 4, 5],
+        [t('total'), '', money(tot('val')), '', money(tot('our')), money(tot('due'))]);
+      // each line opens its purchase order
+      $$('#rep tbody tr', el).forEach((tr, i) => { const o = rows[i]; if (!o) return; tr.style.cursor = 'pointer'; tr.onclick = () => { location.hash = `#/orders/${o.id}`; }; });
     }
   };
   // ---- Supplier statement (كشف حساب الموردين): what we owe the supplier (علينا) and what we have with them (لنا) ----
