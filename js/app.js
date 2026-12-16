@@ -2614,16 +2614,12 @@ async function pageDashboard(el) {
       ${kpi('po', t('kpi_open_po'), num(openPO, 0), '#/orders')}
       ${kpi('pr', t('kpi_pending_pr'), num(pendingPR, 0), '#/requests')}
     </div>
-    <div class="grid dash-row dash-row-a">
-      ${showBal ? `<div class="card card-pad dash-card">
+    ${showBal ? `<div class="grid dash-row dash-row-a">
+      <div class="card card-pad dash-card">
         <div class="dash-head"><div><h3>${esc(t('dash_sup_title'))}</h3><small class="dash-sub">${esc(t('dash_sup_bal_sub')).replace(esc(t('ss_our_col')), `<em class="bal-w our">${esc(t('ss_our_col'))}</em>`).replace(esc(t('ss_due_col')), `<em class="bal-w due">${esc(t('ss_due_col'))}</em>`)}</small></div></div>
         <div id="sup-chart">${dashBalDonut(balRows, money)}</div>
-      </div>` : ''}
-      <div class="card card-pad dash-card">
-        <div class="dash-head"><div><h3>${esc(t('dash_bld_title'))}</h3></div>${canView('buildings') ? `<a class="dash-link" href="#/buildings">${esc(t('dash_view_all'))}</a>` : ''}</div>
-        ${dashDonut(stParts, blds.length, t('dash_bld_total'))}
       </div>
-    </div>
+    </div>` : ''}
     ${showSpend || canView('requests') ? `<div class="grid dash-row dash-row-c">
       ${showSpend ? `<div class="card card-pad dash-card"><div class="dash-head"><div><h3>${esc(t('dash_top_sup'))}</h3><small class="dash-sub">${esc(t('dash_top_val_sub'))}</small></div></div>
         ${dashValDonut(supVal)}</div>` : ''}

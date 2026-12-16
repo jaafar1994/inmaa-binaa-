@@ -804,7 +804,7 @@ html .dash .hero {
 .dash a.kpi:hover { transform: translateY(-3px); box-shadow: 0 16px 30px -18px rgba(var(--primary-rgb), .55); border-color: color-mix(in srgb, var(--k) 40%, var(--border)); }
 
 .dash-row { margin-bottom: 16px; }
-.dash-row-a { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); }
+.dash-row-a { grid-template-columns: minmax(0, 1fr); }
 .dash-row-b { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .dash-row-c { grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); }
 .dash-row-c .dv-row { grid-template-columns: minmax(80px, 40%) 1fr 44px; }
