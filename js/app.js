@@ -890,6 +890,46 @@ function setFontScale(v) {
 }
 applyPrefs();
 
+// الربط مع نظام التكاليف: قائمة المسموح لهم (اختيارية) — للمدير فقط (supabase/costing_link.sql)
+async function costingLinkSettings(el) {
+  const on = $('#cl-on', el), box = $('#cl-items', el), st = $('#cl-state', el);
+  const load = async () => {
+    const [{ data: setting }, { data: list, error }] = await Promise.all([
+      sb.from('app_settings').select('value').eq('key', 'costing_allowlist').maybeSingle(),
+      sb.from('costing_allowed_emails').select('email, added_at').order('added_at'),
+    ]);
+    if (error) { st.textContent = errMsg(error); return; }
+    on.checked = !!setting?.value?.on;
+    st.textContent = on.checked ? t('cl_state_on') : t('cl_state_off');
+    $('#cl-list-row', el).style.opacity = on.checked ? '' : '.6';
+    box.innerHTML = (list || []).length
+      ? list.map((r) => `<span class="badge info" style="display:inline-flex;align-items:center;gap:6px;padding:4px 10px" dir="ltr">${esc(r.email)}
+          <button type="button" class="icon-btn" data-cl-del="${esc(r.email)}" title="${esc(t('cl_remove'))}" style="padding:0 4px">✕</button></span>`).join('')
+      : `<small class="hint">${esc(t('cl_empty'))}</small>`;
+    $$('[data-cl-del]', box).forEach((b) => { b.onclick = async () => {
+      const { error: e } = await sb.from('costing_allowed_emails').delete().eq('email', b.dataset.clDel);
+      if (e) toast(errMsg(e), true); else load();
+    }; });
+  };
+  on.onchange = async () => {
+    const { error } = await sb.from('app_settings').upsert({ key: 'costing_allowlist', value: { on: on.checked }, updated_at: new Date().toISOString() });
+    if (error) { toast(errMsg(error), true); on.checked = !on.checked; return; }
+    toast(t('saved'));
+    load();
+  };
+  $('#cl-add', el).onsubmit = async (e) => {
+    e.preventDefault();
+    const inp = $('#cl-new', el);
+    const v = inp.value.trim().toLowerCase();
+    if (!v) return;
+    const { error } = await sb.from('costing_allowed_emails').insert({ email: v });
+    if (error && error.code !== '23505') { toast(errMsg(error), true); return; }
+    inp.value = '';
+    load();
+  };
+  load();
+}
+
 async function pageSettings(el) {
   const DOTS = { default: '#e9dcc0', light: '#ffffff', dark: '#0f1621' };
   el.innerHTML = `
@@ -927,6 +967,20 @@ async function pageSettings(el) {
         <div class="set-label"><b>${esc(t('bk_title'))}</b><small>${esc(t('bk_hint'))}</small><small id="bk-last"></small></div>
         <button type="button" class="btn primary" id="bk-send">${esc(t('bk_send'))}</button>
       </div>
+    </div>
+    <div class="set-panel" style="margin-top:14px" id="cl-panel">
+      <div class="set-row">
+        <div class="set-label"><b>${esc(t('cl_title'))}</b><small>${esc(t('cl_hint'))}</small></div>
+        <label style="display:flex;align-items:center;gap:8px;cursor:pointer"><input type="checkbox" id="cl-on" style="width:auto">${esc(t('cl_on'))}</label>
+      </div>
+      <div class="set-row" id="cl-list-row">
+        <div class="set-label"><b>${esc(t('cl_list'))}</b><small id="cl-state"></small></div>
+        <form id="cl-add" style="display:flex;gap:8px;flex-wrap:wrap">
+          <input id="cl-new" dir="ltr" placeholder="${esc(t('cl_placeholder'))}" style="min-width:220px" required>
+          <button class="btn primary" type="submit">${esc(t('cl_add'))}</button>
+        </form>
+        <div id="cl-items" style="flex-basis:100%;display:flex;flex-wrap:wrap;gap:8px"></div>
+      </div>
     </div>` : ''}`;
   if (state.profile?.role === 'admin') {
     const showLast = async () => {
@@ -939,6 +993,7 @@ async function pageSettings(el) {
       box.style.color = v.ok ? '' : 'var(--danger, #c0392b)';
     };
     showLast();
+    costingLinkSettings(el);
     $('#bk-send', el).onclick = async (e) => {
       const b = e.currentTarget;
       b.disabled = true;
