@@ -73,6 +73,8 @@ const PERMS = {
 function permDefault(role, key) {
   if (role === 'admin') return true;
   if (key.startsWith('view_')) return true;
+  // "control" (edit) of a section follows its "entry" permission unless set on its own
+  if (key.endsWith('_edit')) return permDefault(role, key.slice(0, -5));
   if (key === 'see_all_pr') return role !== 'requester';
   return (PERMS[key] ?? []).includes(role);
 }
@@ -82,7 +84,9 @@ const can = (p) => {
   if (!pr || !pr.active) return false;
   if (pr.role === 'admin') return true;
   const o = pr.perms?.[p];
-  return typeof o === 'boolean' ? o : permDefault(pr.role, p);
+  if (typeof o === 'boolean') return o;
+  const ob = p.endsWith('_edit') ? pr.perms?.[p.slice(0, -5)] : undefined;
+  return typeof ob === 'boolean' ? ob : permDefault(pr.role, p);
 };
 // Approval inbox only: the "purchase requests" page is hidden for the account, but it holds an approval
 // step (finance / general manager / purchasing) → it still sees the requests waiting for its action.
@@ -1231,6 +1235,8 @@ const WRAP_COLS = ['name_ar', 'name_en', 'name', 'notes', 'address', 'location',
 const colCls = (c) => [c.num ? 'num' : '', c.wrap || WRAP_COLS.includes(c.k) ? 'wrap' : ''].filter(Boolean).join(' ');
 async function crudPage(el, cfg) {
   const canWrite = can(cfg.perm);
+  const canEdit = can(`${cfg.perm}_edit`);
+  const canDel = canEdit && can('delete');
   const fetchRows = () => { const qb = sb.from(cfg.table).select(cfg.select || '*').order(cfg.order || 'id'); return q(cfg.filter ? cfg.filter(qb) : qb).then((r) => (cfg.order === 'sku' ? sortSku(r) : r)); };
   let rows = await fetchRows();
   let term = '';
@@ -1245,7 +1251,7 @@ async function crudPage(el, cfg) {
       <div class="toolbar"><input id="search" placeholder="${esc(t('search'))}"></div>
       <div class="table-wrap"><table class="crud-table">
         <thead><tr>${cfg.columns.map((c) => `<th class="${colCls(c)}">${esc(t(c.label || c.k))}</th>`).join('')}
-          ${canWrite || cfg.extra ? `<th class="act">${esc(t('actions'))}</th>` : ''}</tr></thead>
+          ${canEdit || canDel || cfg.extra ? `<th class="act">${esc(t('actions'))}</th>` : ''}</tr></thead>
         <tbody id="tbody"></tbody>
       </table></div>
     </div>`;
@@ -1256,10 +1262,10 @@ async function crudPage(el, cfg) {
     const list = rows.filter((r) => (!cfg.rowFilter || cfg.rowFilter(r)) && (!term || cfg.columns.some((c) => String(c.text ? c.text(r) : r[c.k] ?? '').toLowerCase().includes(term))));
     $('#tbody', el).innerHTML = list.length ? list.map((r) => `
       <tr>${cfg.columns.map((c) => `<td class="${colCls(c)}">${cell(c, r)}</td>`).join('')}
-        ${canWrite || cfg.extra ? `<td class="act"><div class="act-btns">
+        ${canEdit || canDel || cfg.extra ? `<td class="act"><div class="act-btns">
           ${extras.map((x, i) => (x.show && !x.show(r) ? '' : `<button class="btn sm" data-extra="${i}:${r.id}">${x.label(r)}</button>`)).join('')}
-          ${canWrite ? `<button class="btn sm" data-edit="${r.id}" title="${esc(t('edit'))}">✎ <span>${esc(t('edit'))}</span></button>` : ''}
-          ${canWrite && can('delete') ? `<button class="btn sm danger" data-del="${r.id}" title="${esc(t('delete'))}">✕ <span>${esc(t('delete'))}</span></button>` : ''}
+          ${canEdit ? `<button class="btn sm" data-edit="${r.id}" title="${esc(t('edit'))}">✎ <span>${esc(t('edit'))}</span></button>` : ''}
+          ${canDel ? `<button class="btn sm danger" data-del="${r.id}" title="${esc(t('delete'))}">✕ <span>${esc(t('delete'))}</span></button>` : ''}
         </div></td>` : ''}
       </tr>`).join('') : `<tr><td colspan="99" class="empty">${esc(t('no_data'))}</td></tr>`;
   };
@@ -1298,8 +1304,8 @@ async function crudPage(el, cfg) {
       if (await extras[Number(i)].onClick(row)) await reload();
     });
   }
-  if (canWrite) {
-    $('#add', el).onclick = () => edit(null);
+  if (canWrite) $('#add', el).onclick = () => edit(null);
+  if (canEdit || canDel) {
     $('#tbody', el).onclick = async (e) => {
       const b = e.target.closest('[data-edit],[data-del]');
       if (!b) return;
@@ -1339,6 +1345,7 @@ function pageCategories(el) {
 
 async function supplierItemsDialog(sup) {
   const canW = can('suppliers') || can('po') || can('price');
+  const canD = can('suppliers_edit') || can('po') || can('price');
   for (;;) {
     const rows = await q(sb.from('supplier_items').select('id, item_id, last_price, last_date, items(sku,name_ar,name_en,unit)').eq('supplier_id', sup.id));
     rows.sort((a, b) => String(a.items?.sku ?? '').localeCompare(String(b.items?.sku ?? ''), undefined, { numeric: true }));
@@ -1351,7 +1358,7 @@ async function supplierItemsDialog(sup) {
         <div class="table-wrap"><table><thead><tr><th class="ln">#</th><th>${esc(t('item'))}</th><th>${esc(t('unit'))}</th><th class="num">${esc(t('last_price'))}</th><th>${esc(t('date'))}</th><th></th></tr></thead><tbody>
         ${rows.map((r, i) => `<tr><td class="ln">${i + 1}</td><td>${esc(`${r.items?.sku ?? ''} — ${nm(r.items)}`)}</td><td>${esc(r.items?.unit ?? '')}</td>
           <td class="num">${r.last_price != null ? num(r.last_price) : '—'}</td><td>${esc(r.last_date ? dt(r.last_date) : '—')}</td>
-          <td class="actions">${canW ? `<button type="button" class="btn sm danger" data-si-del="${r.id}">✕</button>` : ''}</td></tr>`).join('')
+          <td class="actions">${canD ? `<button type="button" class="btn sm danger" data-si-del="${r.id}">✕</button>` : ''}</td></tr>`).join('')
           || `<tr><td colspan="99" class="empty">${esc(t('sup_items_empty'))}</td></tr>`}
         </tbody></table></div>`,
       onOpen: (form, close) => {
@@ -1656,6 +1663,7 @@ async function warrantyList(b, u) {
   for (;;) {
     const ws = unitWarranties(u.id);
     const canW = can('buildings');
+    const canE = can('buildings_edit');
     let pick = null;
     await openModal({
       title: `${t('warranties')} — ${nm(b)} · ${t('bunit')} ${unitLabel(u)}`, wide: true, footer: true,
@@ -1666,8 +1674,8 @@ async function warrantyList(b, u) {
             <td>${esc(state.refs.suppliers.find((x) => x.id === w.supplier_id)?.name ?? '—')}</td>
             <td>${esc(dt(w.start_date))}</td><td>${esc(dt(w.end_date))}</td><td>${wBadge(w)}</td><td>${esc(w.notes ?? '')}</td>
             <td class="actions"><div class="w-acts">${w.doc_path ? `<button type="button" class="btn sm" data-inv="${esc(w.doc_path)}">🖼 ${esc(t('view_wdoc'))}</button>` : ''}
-              ${canW ? `<label class="btn sm inv-pick">📷 ${esc(t(w.doc_path ? 'replace_wdoc' : 'upload_wdoc'))}<input type="file" data-wdoc="${w.id}" accept=".pdf,image/*" hidden></label>
-              <button type="button" class="btn sm" data-wedit="${w.id}">${esc(t('edit'))}</button>
+              ${canE || (canW && !w.doc_path) ? `<label class="btn sm inv-pick">📷 ${esc(t(w.doc_path ? 'replace_wdoc' : 'upload_wdoc'))}<input type="file" data-wdoc="${w.id}" accept=".pdf,image/*" hidden></label>` : ''}
+              ${canE ? `<button type="button" class="btn sm" data-wedit="${w.id}">${esc(t('edit'))}</button>
               <button type="button" class="btn sm danger" data-wdel="${w.id}">${esc(t('delete'))}</button>` : ''}</div></td></tr>`).join('')
             || `<tr><td colspan="99" class="empty">${esc(t('w_empty'))}</td></tr>`}
         </tbody></table></div>`,
@@ -1732,6 +1740,7 @@ async function unitItemsList(b, u) {
   for (;;) {
     const rows = unitBasicItems(u.id);
     const canW = can('buildings');
+    const canE = can('buildings_edit');
     let pick = null;
     await openModal({
       title: `${t('unit_items')} — ${nm(b)} · ${t('bunit')} ${unitLabel(u)}`, wide: true, footer: true,
@@ -1742,7 +1751,7 @@ async function unitItemsList(b, u) {
             <td class="num">${num(x.quantity, 3)}</td><td>${esc(it?.unit ?? '')}</td>
             <td>${activeWarranty(u.id, x.item_id) ? `<span class="badge ok">${esc(t('w_active'))}</span>` : '<span class="muted">—</span>'}</td>
             <td>${esc(x.notes ?? '')}</td>
-            <td class="actions">${canW ? `<button type="button" class="btn sm" data-uiedit="${x.id}">${esc(t('edit'))}</button>
+            <td class="actions">${canE ? `<button type="button" class="btn sm" data-uiedit="${x.id}">${esc(t('edit'))}</button>
               <button type="button" class="btn sm danger" data-uidel="${x.id}">${esc(t('delete'))}</button>` : ''}</td></tr>`; }).join('')
             || `<tr><td colspan="99" class="empty">${esc(t('ui_empty'))}</td></tr>`}
         </tbody></table></div>`,
@@ -1884,7 +1893,7 @@ async function pageBuildingDetail(el, id) {
       <div class="btn-row">
         ${can('po') ? `<button class="btn" data-act="po">+ ${esc(t('po_for_site'))}</button>` : ''}
         ${can('buildings') ? `<button class="btn" data-act="unit">+ ${esc(t('add_bunit'))}</button>` : ''}
-        ${can('buildings') ? `<button class="btn" data-act="edit">${esc(t('edit'))}</button>` : ''}
+        ${can('buildings_edit') ? `<button class="btn" data-act="edit">${esc(t('edit'))}</button>` : ''}
         ${can('delete') ? `<button class="btn danger" data-act="delete">${esc(t('delete'))}</button>` : ''}
         <button class="btn" data-act="excel">⤓ ${esc(t('export_excel'))}</button>
         <button class="btn" onclick="window.print()">${esc(t('print'))}</button>
@@ -1929,7 +1938,7 @@ async function pageBuildingDetail(el, id) {
         <td class="actions no-print"><button class="btn sm" data-uitems="${u.id}">🔧 ${esc(t('unit_items'))}${unitBasicItems(u.id).length ? ` (${unitBasicItems(u.id).length})` : ''}</button>
           <button class="btn sm" data-uwar="${u.id}">🛡 ${esc(t('warranties'))}</button>
           ${canView('reports') && reportTabs().includes('units') ? `<button class="btn sm primary" data-urep="${u.id}">▤ ${esc(t('unit_report'))}</button>` : ''}
-          ${can('buildings') ? `<button class="btn sm" data-uedit="${u.id}">${esc(t('edit'))}</button>
+          ${can('buildings_edit') ? `<button class="btn sm" data-uedit="${u.id}">${esc(t('edit'))}</button>
           <button class="btn sm danger" data-udel="${u.id}">${esc(t('delete'))}</button>` : ''}</td></tr>`).join('')
         || `<tr><td colspan="99" class="empty">${esc(t('bunits_empty'))}</td></tr>`}
     </tbody></table></div></div>`;
@@ -2127,6 +2136,7 @@ function importItems() {
         const nk = normName(name);
         if (nk && seenNames.has(nk) && seenNames.get(nk) !== sku.toLowerCase()) return { ...L, status: 'error', msg: `${t('dup_name_file')}: ${seenNames.get(nk)}` };
         if (nk) seenNames.set(nk, sku.toLowerCase());
+        if (ex && !can('items_edit')) return { ...L, status: 'error', msg: t('imp_no_edit_perm') };
         L.status = ex ? 'update' : 'new';
         L.existing = ex;
         if (cat && !cats.has(normalizeHeader(cat))) L.msg = t('imp_new_category');
@@ -2203,6 +2213,7 @@ function importSuppliers() {
         if (d.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(d.email)) return { ...L, status: 'error', msg: t('imp_bad_email') };
         const ex = byName.get(normalizeHeader(d.name));
         L.existing = ex;
+        if (ex && !can('suppliers_edit')) return { ...L, status: 'error', msg: t('imp_no_edit_perm') };
         L.status = ex ? 'update' : 'new';
         const key = ex ? `id:${ex.id}` : `n:${normalizeHeader(d.name)}`;
         if (seen.has(key)) {
@@ -2285,6 +2296,7 @@ function importBuildings() {
         const ex = existing.get(code.toLowerCase());
         if (!ex && !d.name_ar) return { ...L, status: 'error', msg: t('imp_no_name') };
         L.existing = ex;
+        if (ex && !can('buildings_edit')) return { ...L, status: 'error', msg: t('imp_no_edit_perm') };
         L.status = ex ? 'update' : 'new';
         if (seen.has(code.toLowerCase())) {
           const prev = seen.get(code.toLowerCase());
@@ -2363,6 +2375,7 @@ function importUnits(b) {
         if (type === null) return { ...L, status: 'error', msg: `${t('imp_bad_unit_type')}: ${UNIT_TYPES.map((x) => t(`ut_${x}`)).join('، ')}` };
         const key = no.toLowerCase();
         L.existing = existing.get(key);
+        if (L.existing && !can('buildings_edit')) return { ...L, status: 'error', msg: t('imp_no_edit_perm') };
         L.status = L.existing ? 'update' : 'new';
         if (seen.has(key)) {
           const prev = seen.get(key);
@@ -2414,6 +2427,7 @@ function importWarehouses() {
         if (ex && ex.kind === 'site') return { ...L, status: 'error', msg: t('imp_site_wh') };
         if (!ex && !d.name_ar) return { ...L, status: 'error', msg: t('imp_no_name') };
         L.existing = ex;
+        if (ex && !can('warehouses_edit')) return { ...L, status: 'error', msg: t('imp_no_edit_perm') };
         L.status = ex ? 'update' : 'new';
         const key = code.toLowerCase();
         if (seen.has(key)) {
@@ -2536,7 +2550,7 @@ function importStock() {
             created.forEach((it) => items.set(it.sku.toLowerCase(), it));
           }
           // update item cost when the file gives one
-          if (can('items')) {
+          if (can('items_edit')) {
             const costs = new Map(good.filter((l) => l.cost !== null && l.item).map((l) => [l.item.id, l.cost]));
             for (const [id, cost] of costs) await q(sb.from('items').update({ unit_cost: cost }).eq('id', id));
           }
@@ -5185,28 +5199,54 @@ async function pageReports(el, tab = 'valuation') {
 //  Users (admin)
 // =====================================================================
 // ---- Per-account permissions (ضبط الصلاحيات) ----
+// Each section: [page, view (رؤية), entry (إدخال), control (تحكم)] — null = not applicable
+const PERM_MATRIX = [
+  ['dashboard', 'view_dashboard', null, null],
+  ['stock', 'view_stock', null, null],
+  ['movements', 'view_movements', 'move', null],
+  ['buildings', 'view_buildings', 'buildings', 'buildings_edit'],
+  ['items', 'view_items', 'items', 'items_edit'],
+  ['categories', 'view_categories', 'categories', 'categories_edit'],
+  ['warehouses', 'view_warehouses', 'warehouses', 'warehouses_edit'],
+  ['suppliers', 'view_suppliers', 'suppliers', 'suppliers_edit'],
+  ['requests', 'view_requests', 'pr', null],
+  ['orders', 'view_orders', 'po', null],
+  ['reports', 'view_reports', null, null],
+];
 const PERM_GROUPS = [
-  { title: 'perm_pages', keys: ['view_dashboard', 'view_stock', 'view_movements', 'view_buildings', 'view_items', 'view_categories', 'view_warehouses', 'view_requests', 'view_orders', 'view_suppliers', 'view_reports'] },
   { title: 'perm_reports', keys: REPORT_TABS.map((k) => `view_rep_${k}`) },
-  { title: 'perm_purchasing', keys: ['pr', 'pr_store', 'see_all_pr', 'rfq', 'price', 'gm', 'finance', 'po', 'approve'] },
-  { title: 'perm_inventory', keys: ['receive', 'move', 'warehouses', 'buildings', 'items', 'categories', 'suppliers'] },
+  { title: 'perm_purchasing', keys: ['pr_store', 'see_all_pr', 'rfq', 'price', 'gm', 'finance', 'approve', 'receive'] },
   { title: 'perm_other', keys: ['delete'] },
 ];
+const PERM_KEYS = [...PERM_MATRIX.flatMap((r) => r.slice(1).filter(Boolean)), ...PERM_GROUPS.flatMap((g) => g.keys)];
 const permLabel = (k) => (k.startsWith('view_') ? t(k.slice(5)) : t(`perm_${k}`));
 function permissionsDialog(u, role) {
   const isAdm = role === 'admin';
   const ov = { ...(u.perms || {}) };
-  const eff = (k) => (typeof ov[k] === 'boolean' ? ov[k] : permDefault(role, k));
+  const eff = (k) => {
+    if (typeof ov[k] === 'boolean') return ov[k];
+    const b = k.endsWith('_edit') ? ov[k.slice(0, -5)] : undefined;
+    return typeof b === 'boolean' ? b : permDefault(role, k);
+  };
+  const isCustom = (k) => !isAdm && eff(k) !== permDefault(role, k);
+  const cell = (k) => (!k ? '<td class="perm-na">—</td>' : `<td><label class="perm-item perm-cell ${isCustom(k) ? 'custom' : ''}" data-k="${k}" title="${esc(permLabel(k))}">
+      <input type="checkbox" name="${k}" ${eff(k) || isAdm ? 'checked' : ''} ${isAdm ? 'disabled' : ''}>
+      <small class="perm-src">${esc(isAdm ? '' : t(isCustom(k) ? 'perm_custom' : 'perm_default'))}</small></label></td>`);
   const bset = new Set((u.building_ids || []).map(Number));
   return openModal({
     title: `🔐 ${t('permissions')} — ${u.full_name || u.email}`, wide: true,
     submitLabel: t('save'),
     body: `<div class="notice">${esc(isAdm ? t('perm_admin_all') : t('perm_help').replace('{role}', t(`role_${role}`)))}</div>
+      <h4 class="perm-h">${esc(t('perm_pages'))}</h4>
+      <div class="notice">${esc(t('perm_matrix_help'))}</div>
+      <div class="table-wrap"><table class="perm-matrix"><thead><tr><th>${esc(t('perm_section'))}</th>
+        <th>👁 ${esc(t('perm_col_view'))}</th><th>✏️ ${esc(t('perm_col_entry'))}</th><th>⚙️ ${esc(t('perm_col_control'))}</th></tr></thead>
+        <tbody>${PERM_MATRIX.map(([pg, ...ks]) => `<tr><td class="perm-sec">${esc(t(pg))}</td>${ks.map(cell).join('')}</tr>`).join('')}</tbody></table></div>
       ${PERM_GROUPS.map((g) => `<h4 class="perm-h">${esc(t(g.title))}</h4><div class="perm-grid">
-        ${g.keys.map((k) => `<label class="perm-item ${typeof ov[k] === 'boolean' && !isAdm ? 'custom' : ''}" data-k="${k}">
+        ${g.keys.map((k) => `<label class="perm-item ${isCustom(k) ? 'custom' : ''}" data-k="${k}">
           <input type="checkbox" name="${k}" ${eff(k) || isAdm ? 'checked' : ''} ${isAdm ? 'disabled' : ''}>
           <span>${esc(permLabel(k))}</span>
-          <small class="perm-src">${esc(isAdm ? '' : t(typeof ov[k] === 'boolean' ? 'perm_custom' : 'perm_default'))}</small></label>`).join('')}
+          <small class="perm-src">${esc(isAdm ? '' : t(isCustom(k) ? 'perm_custom' : 'perm_default'))}</small></label>`).join('')}
       </div>`).join('')}
       ${isAdm ? '' : `<button type="button" class="btn sm" id="perm-reset" style="margin-top:12px">↺ ${esc(t('perm_reset'))}</button>`}
       ${isAdm ? '' : `<h4 class="perm-h">🏢 ${esc(t('perm_scope'))}</h4><div class="notice">${esc(t('perm_scope_help'))}</div>
@@ -5230,9 +5270,13 @@ function permissionsDialog(u, role) {
       if (isAdm) return true;
       // store only what differs from the role's defaults
       const perms = {};
-      PERM_GROUPS.flatMap((g) => g.keys).forEach((k) => {
+      PERM_KEYS.forEach((k) => {
         const v = form.elements[k].checked;
         if (v !== permDefault(role, k)) perms[k] = v;
+      });
+      // a control key not stored would follow its entry key's override → store it as ticked
+      PERM_KEYS.filter((k) => k.endsWith('_edit')).forEach((k) => {
+        if (typeof perms[k.slice(0, -5)] === 'boolean') perms[k] = form.elements[k].checked;
       });
       const building_ids = state.refs.buildings.filter((b) => form.elements[`bld_${b.id}`]?.checked).map((b) => b.id);
       await q(sb.from('profiles').update({ perms, building_ids }).eq('id', u.id));
