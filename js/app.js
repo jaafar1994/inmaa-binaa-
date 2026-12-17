@@ -329,7 +329,9 @@ function searchableSelect(sel) {
   const inp = document.createElement('input');
   inp.className = 'ss-input';
   inp.autocomplete = 'off';
-  inp.placeholder = `🔍 ${t('search_item')}`;
+  const isItem = sel.name === 'litem';
+  const addSup = sel.querySelector(`option[value="${ADD_SUP}"]`) ? true : false;   // supplier list with "➕ add new supplier"
+  inp.placeholder = `🔍 ${t(isItem ? 'search_item' : 'search_supplier')}`;
   inp.disabled = sel.disabled;
   wrap.appendChild(inp);
   const list = document.createElement('div');
@@ -338,7 +340,7 @@ function searchableSelect(sel) {
   document.body.appendChild(list);
   const label = () => (sel.value ? sel.selectedOptions[0]?.textContent ?? '' : '');
   const hay = (o) => {
-    const it = itemById(o.value);
+    const it = isItem ? itemById(o.value) : null;
     return normAr(`${o.textContent} ${it ? `${it.sku} ${it.name_ar ?? ''} ${it.name_en ?? ''}` : ''}`);
   };
   let shown = [];
@@ -359,7 +361,7 @@ function searchableSelect(sel) {
     const words = normAr(inp.value === label() ? '' : inp.value).split(' ').filter(Boolean);
     const pref = preferred();
     const usePref = !!(pref && pref.size && !allItems);
-    shown = [...sel.options].filter((o) => o.value && words.every((w) => hay(o).includes(w)) && (!usePref || pref.has(Number(o.value))));
+    shown = [...sel.options].filter((o) => o.value && o.value !== ADD_SUP && words.every((w) => hay(o).includes(w)) && (!usePref || pref.has(Number(o.value))));
     active = Math.max(0, shown.findIndex((o) => o.value === sel.value));
     const toggle = pref && pref.size ? `<div class="ss-toggle" data-toggle="1">${usePref
       ? `📦 ${esc(t('sup_items_only').replace('{n}', pref.size))} — <u>${esc(t('show_all_items'))}</u>`
@@ -368,7 +370,7 @@ function searchableSelect(sel) {
       ? shown.slice(0, 80).map((o, i) => `<div class="ss-opt ${i === active ? 'on' : ''} ${o.value === sel.value ? 'sel' : ''}" data-v="${esc(o.value)}">${esc(o.textContent)}</div>`).join('')
         + (shown.length > 80 ? `<div class="ss-more">+${shown.length - 80}</div>` : '')
       : `<div class="ss-empty">${esc(t('no_results'))}${usePref ? ` — <u data-toggle="1">${esc(t('show_all_items'))}</u>` : ''}</div>`)
-      + (quickAdd ? `<div class="ss-add" data-add="1">➕ ${esc(t('qa_add_item'))}${words.length ? `: <b>${esc(inp.value.trim())}</b>` : ''}</div>` : '');
+      + (quickAdd || addSup ? `<div class="ss-add" data-add="1">➕ ${esc(t(quickAdd ? 'qa_add_item' : 'qa_add_supplier'))}${words.length ? `: <b>${esc(inp.value.trim())}</b>` : ''}</div>` : '');
     place();
     list.hidden = false;
     list.querySelector('.on')?.scrollIntoView({ block: 'nearest' });
@@ -401,6 +403,14 @@ function searchableSelect(sel) {
     if (e.target.closest('[data-add]')) {
       const typed = inp.value === label() ? '' : inp.value.trim();
       list.hidden = true;
+      if (addSup) {
+        quickAddSupplier(typed).then((sup) => {
+          if (!sup) { inp.value = label(); return; }
+          sel.insertBefore(new Option(sup.name, sup.id), sel.querySelector(`option[value="${ADD_SUP}"]`));
+          choose(String(sup.id));
+        });
+        return;
+      }
       quickAddItem(typed).then((it) => {
         if (!it) { inp.value = label(); return; }
         // the new item becomes available in every item list on the screen, and is picked here
@@ -494,11 +504,11 @@ async function quickAddUnit() {
 const ADD_SUP = '__add_sup__';
 const supOptions = (list, selected) => options(list, { label: (x) => x.name, selected, empty: '—' })
   + (can('suppliers') ? `<option value="${ADD_SUP}">➕ ${esc(t('qa_add_supplier'))}</option>` : '');
-async function quickAddSupplier() {
+async function quickAddSupplier(name = '') {
   return openModal({
     title: t('qa_add_supplier'), stack: true,
     body: `<div class="form-grid">
-      <label class="field req full"><span>${esc(t('name'))}</span><input name="qs_name" required></label>
+      <label class="field req full"><span>${esc(t('name'))}</span><input name="qs_name" required value="${esc(name)}"></label>
       <label class="field"><span>${esc(t('contact_person'))}</span><input name="qs_contact"></label>
       <label class="field"><span>${esc(t('phone'))}</span><input name="qs_phone" dir="ltr"></label>
       <div class="qa-warn full" hidden></div></div>`,
@@ -511,6 +521,7 @@ async function quickAddSupplier() {
         return !d;
       };
       form.elements.qs_name.oninput = form.qs_check;
+      form.qs_check();
     },
     onSubmit: async (form) => {
       const name = form.elements.qs_name.value.trim();
@@ -524,22 +535,10 @@ async function quickAddSupplier() {
     },
   });
 }
-// wire a supplier <select>: picking "add new supplier" opens the dialog, then the new supplier is chosen
+// supplier <select>: searchable by name, with "➕ add new supplier" at the end of the list
 function bindSupplierAdd(sel) {
   if (!sel) return;
-  sel.dataset.prev = sel.value;
-  sel.addEventListener('change', async (e) => {
-    if (sel.value !== ADD_SUP) { sel.dataset.prev = sel.value; return; }
-    e.stopImmediatePropagation();
-    sel.value = sel.dataset.prev;
-    const sup = await quickAddSupplier();
-    if (!sup) return;
-    const opt = document.createElement('option');
-    opt.value = sup.id; opt.textContent = sup.name;
-    sel.insertBefore(opt, sel.querySelector(`option[value="${ADD_SUP}"]`));
-    sel.value = String(sup.id); sel.dataset.prev = sel.value;
-    sel.dispatchEvent(new Event('change', { bubbles: true }));
-  });
+  searchableSelect(sel);
 }
 // wire a line's unit <select>: picking "add new unit" opens the dialog, then the new unit is chosen
 function bindLineUnit(sel) {
