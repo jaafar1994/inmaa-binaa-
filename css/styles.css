@@ -597,6 +597,11 @@ td.ln { text-align: center !important; font-weight: 700; color: var(--primary); 
 .perm-item .perm-src { color: var(--muted); font-size: calc(11px * var(--fs, 1)); white-space: nowrap; }
 .perm-item.custom { border-color: #e0a63a; background: #fff8e8; }
 .perm-item.custom .perm-src { color: #8a5a00; font-weight: 700; }
+.perm-matrix { width: 100%; border-collapse: collapse; }
+.perm-matrix th, .perm-matrix td { padding: 6px 8px; border-bottom: 1px solid var(--border); text-align: center; }
+.perm-matrix .perm-sec { text-align: start; font-weight: 700; white-space: nowrap; }
+.perm-matrix .perm-na { color: var(--muted); }
+.perm-item.perm-cell { display: inline-flex; flex-direction: column; gap: 2px; padding: 6px 10px; min-width: 64px; justify-content: center; }
 /* RFQ supplier picker */
 .sup-filter { margin: 6px 0; }
 .sup-pick { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 6px; max-height: 220px; overflow-y: auto; padding: 2px; }
