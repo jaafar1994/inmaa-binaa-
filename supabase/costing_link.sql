@@ -395,3 +395,12 @@ revoke all on function public.costing_po_receivable(text, text, text), public.co
 grant execute on function public.costing_po_receivable(text, text, text), public.costing_po_receive(text, text, bigint, jsonb, text, text),
   public.costing_stock(text, text, text), public.costing_transfer(text, text, bigint, bigint, bigint, numeric, text, text) to anon, authenticated;
 
+
+-- used only by the costing-session edge function (service role): checks the token + e-mail/mobile + optional allow-list
+create or replace function public.costing_resolve_user(p_token text, p_email text, p_mobile text default null)
+returns uuid language plpgsql volatile security definer set search_path = public as $$
+begin
+  return public.costing_as(p_token, p_email, p_mobile);
+end $$;
+revoke all on function public.costing_resolve_user(text, text, text) from public, anon, authenticated;
+grant execute on function public.costing_resolve_user(text, text, text) to service_role;
