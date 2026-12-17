@@ -191,7 +191,16 @@ declare v uuid := public.costing_as(p_token, p_email, p_mobile);
 begin
   return (select jsonb_build_object('name', coalesce(p.full_name, p.email), 'role', p.role,
             'gm', has_perm('gm'), 'finance', has_perm('finance'), 'price', has_perm('price'),
-            'pr', has_perm('pr'), 'receive', has_perm('receive'), 'move', has_perm('move'))
+            'pr', has_perm('pr'), 'receive', has_perm('receive'), 'move', has_perm('move'),
+            -- every permission of this account, exactly as set in the warehouse system (role default + the admin's overrides)
+            'perms', (select jsonb_object_agg(k, has_perm(k)) from unnest(array[
+              'view_dashboard', 'view_stock', 'view_movements', 'view_buildings', 'view_items', 'view_categories', 'view_warehouses',
+              'view_requests', 'view_orders', 'view_suppliers', 'view_reports',
+              'view_rep_valuation', 'view_rep_low', 'view_rep_consumption', 'view_rep_units', 'view_rep_movements',
+              'view_rep_purchases', 'view_rep_payments', 'view_rep_returns', 'view_rep_suppliers',
+              'pr', 'pr_store', 'see_all_pr', 'rfq', 'price', 'gm', 'finance', 'po', 'approve',
+              'receive', 'move', 'warehouses', 'buildings', 'items', 'categories', 'suppliers', 'delete']) k),
+            'building_ids', to_jsonb(coalesce(p.building_ids, '{}')))
           from public.profiles p where p.id = v);
 end $$;
 
@@ -386,3 +395,12 @@ revoke all on function public.costing_po_receivable(text, text, text), public.co
 grant execute on function public.costing_po_receivable(text, text, text), public.costing_po_receive(text, text, bigint, jsonb, text, text),
   public.costing_stock(text, text, text), public.costing_transfer(text, text, bigint, bigint, bigint, numeric, text, text) to anon, authenticated;
 
+
+-- used only by the costing-session edge function (service role): checks the token + e-mail/mobile + optional allow-list
+create or replace function public.costing_resolve_user(p_token text, p_email text, p_mobile text default null)
+returns uuid language plpgsql volatile security definer set search_path = public as $$
+begin
+  return public.costing_as(p_token, p_email, p_mobile);
+end $$;
+revoke all on function public.costing_resolve_user(text, text, text) from public, anon, authenticated;
+grant execute on function public.costing_resolve_user(text, text, text) to service_role;
