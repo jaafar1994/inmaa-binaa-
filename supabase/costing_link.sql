@@ -69,7 +69,7 @@ begin
          'أمر شراء ' || coalesce(o.number, o.id::text),
          o.invoice_no,
          round((select sum(l.value) from lines l where l.order_id = o.id), 3),
-         round(coalesce(ret.value, 0), 3),
+         round(coalesce(ret.value, 0) + coalesce(o.discount, 0), 3),   -- returns + supplier discount
          (select jsonb_agg(jsonb_build_object('item', l.item_name, 'category', l.cat_name, 'qty', l.quantity,
                    'unit', l.unit, 'price', l.unit_price, 'total', round(l.value, 3)) order by l.value desc)
             from lines l where l.order_id = o.id),
