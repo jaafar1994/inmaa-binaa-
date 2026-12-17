@@ -3692,7 +3692,9 @@ async function pageRequestDetail(el, id) {
         ${multiSup ? `<td>${esc(supNameOf(lineSid(l)) || '—')}</td>` : ''}
         ${hasPrices ? `<td class="num ${pstat(l.item_id) && Number(l.unit_price) > Number(pstat(l.item_id).avg_price) ? 'neg' : ''}">${num(l.unit_price)}</td><td class="no-print">${priceHistoryHtml(l.item_id, Number(l.unit_price))}</td><td class="num">${num(Number(l.quantity) * Number(l.unit_price || 0))}</td>` : ''}</tr>`).join('')}
     </tbody>${hasPrices ? `<tfoot>${multiSup ? supIds.map((sid) => `<tr class="sup-sum"><td colspan="6">${esc(t('total'))} — ${esc(supNameOf(sid) || t('no_supplier'))}</td><td class="no-print"></td><td class="num">${esc(money(supSum(sid)))}</td></tr>`).join('') : ''}
-      <tr><td colspan="${multiSup ? 6 : 5}">${esc(t('total'))}</td><td class="no-print"></td><td class="num">${esc(money(prTotal(lines)))}</td></tr></tfoot>` : ''}</table></div>`;
+      <tr><td colspan="${multiSup ? 6 : 5}">${esc(t('total'))}</td><td class="no-print"></td><td class="num">${esc(money(prTotal(lines)))}</td></tr>
+      ${Number(r.discount) > 0 ? `<tr><td colspan="${multiSup ? 6 : 5}">${esc(t('po_discount'))}${multiSup ? ` — ${esc(supNameOf(r.supplier_id) || '')}` : ''}</td><td class="no-print"></td><td class="num">- ${esc(money(r.discount))}</td></tr>
+      <tr><td colspan="${multiSup ? 6 : 5}">${esc(t('po_net'))}</td><td class="no-print"></td><td class="num">${esc(money(prTotal(lines) - Number(r.discount)))}</td></tr>` : ''}</tfoot>` : ''}</table></div>`;
 
   el.innerHTML = `
     <div class="page-head"><a class="btn no-print" href="#/requests">${state.lang === 'ar' ? '→' : '←'} ${esc(t('back'))}</a>
@@ -3741,6 +3743,8 @@ async function pageRequestDetail(el, id) {
       ${paymentFieldsHtml(r)}
       <p class="hint" style="margin:12px 0 6px">${esc(t('line_sup_hint'))}</p>
       ${linesEditorHtml(true, { lineSup: true })}
+      ${discountFieldHtml(r)}
+      <p class="hint" style="margin:4px 0 0">${esc(t('pr_disc_hint'))}</p>
       <label class="field" style="margin-top:14px"><span>${esc(t('comment'))}</span><input name="comment" placeholder="${esc(t('comment_optional'))}"></label>
       <div class="btn-row">
         <button type="button" class="btn" data-save="draft">${esc(t('save'))}</button>
@@ -3802,6 +3806,9 @@ async function pageRequestDetail(el, id) {
     const getLines = initLinesEditor(form, true, lines, { lineSup: true });
     bindInvoiceFields(form);
     bindPaymentFields(form);
+    // the discount is on the lines of the request's supplier (its purchase order)
+    const mainTotal = () => poTotal(getLines().filter((l) => !l.supplier_id || String(l.supplier_id) === form.supplier_id.value));
+    bindDiscountField(form, mainTotal);
     const unitNow = () => (form.dest ? (/^\d+$/.test(form.dest.value) ? Number(form.dest.value) : null) : r.unit_id);
     const wCheck = bindWarrantyWarn(form, () => unitNow(), () => getLines(), { pr: r.id });
     $$('[data-save]', form).forEach((b) => { b.onclick = async () => {
@@ -3812,9 +3819,11 @@ async function pageRequestDetail(el, id) {
       try {
         const newLines = getLines();
         if (!newLines.length) throw new Error('NEED_LINES');
+        const disc = readDiscount(form, mainTotal());
+        if (disc === false) { b.disabled = false; return; }
         const inv = readInvoice(form);
         await q(sb.from('purchase_requests').update({
-          supplier_id: form.supplier_id.value ? Number(form.supplier_id.value) : null, notes: form.notes.value.trim() || null, ...inv,
+          supplier_id: form.supplier_id.value ? Number(form.supplier_id.value) : null, notes: form.notes.value.trim() || null, ...inv, discount: disc,
           ...(form.dest ? { unit_id: unitNow(), direct_unit: form.dest.value !== 'store' } : {}),
         }).eq('id', r.id));
         await saveInvoiceFiles(form, 'pr', r.id);
