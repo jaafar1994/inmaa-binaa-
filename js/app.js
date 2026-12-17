@@ -113,6 +113,8 @@ function errMsg(e) {
     'PR_NOT_APPROVED', 'INVALID_STATUS', 'PO_NOT_RECEIVABLE', 'NEED_SUPPLIER', 'NEED_PRICES', 'NEED_LINES', 'RFQ_EMPTY', 'NEED_COMMENT', 'NEED_CHEQUE', 'UNIT_MISMATCH', 'DIRECT_NEEDS_UNIT', 'PR_HAS_PO', 'LINE_RECEIVED', 'QTY_BELOW_RECEIVED', 'PO_RECEIVED_WH', 'OVER_RETURN', 'NO_LINES', 'INSUFFICIENT_BALANCE', 'BALANCE_NEED_PO', 'AMOUNT_POSITIVE', 'MV_LINKED_RETURN', 'MV_BELOW_RETURNED', 'MV_NOT_FOUND', 'OLD_XLS', 'NOT_XLSX', 'NO_HEADER', 'EMAIL_DOMAIN_NOT_ALLOWED', 'REMIND_TOO_SOON']) {
     if (m.includes(code)) return t(`err_${code}`);
   }
+  const dupInv = m.match(/DUP_INVOICE:(\S*)/);
+  if (dupInv) return `${t('err_DUP_INVOICE')}${dupInv[1] ? ` (${dupInv[1]})` : ''}`;
   const dupName = m.match(/DUP_ITEM_NAME:(\S*)/);
   if (dupName) return `${t('dup_name_err')}: ${dupName[1]}`;
   if (m.includes('DUP_ITEM_SKU')) return t('err_DUP_ITEM_SKU');
@@ -310,6 +312,16 @@ async function openInvoice(path) {
 // Reads the invoice number from the form (files are saved by saveInvoiceFiles). Returns { invoice_no }
 function readInvoice(form) {
   return { invoice_no: form.invoice_no.value.trim() || null };
+}
+// يمنع تكرار رقم فاتورة المورد قبل الحفظ (قاعدة البيانات تمنعه أيضاً)
+async function checkInvoiceDup(form, supplierId, kind, id, requestId) {
+  const no = form.invoice_no?.value.trim();
+  if (!no || !supplierId) return true;
+  const { data } = await sb.rpc('invoice_dup', { p_supplier: Number(supplierId), p_no: no, p_kind: kind, p_id: id ?? null, p_request: requestId ?? null });
+  if (!data) return true;
+  toast(`${t('err_DUP_INVOICE')} (${data})`, true);
+  form.invoice_no.focus();
+  return false;
 }
 const invoiceMeta = (rec) => {
   const fs = invoiceFiles(rec);
@@ -3795,6 +3807,7 @@ async function pageRequestDetail(el, id) {
     $$('[data-save]', form).forEach((b) => { b.onclick = async () => {
       if (b.dataset.save === 'send' && !wCheck()) return;
       if (!checkPayment(form)) return;
+      if (!(await checkInvoiceDup(form, form.supplier_id.value, 'pr', r.id))) return;
       b.disabled = true;
       try {
         const newLines = getLines();
@@ -3903,6 +3916,7 @@ function adminPrForm(r) {
       const lines = getLines();
       if (!lines.length) { toast(t('err_NEED_LINES'), true); return false; }
       if (!checkPayment(form)) return false;
+      if (!(await checkInvoiceDup(form, form.supplier_id.value, 'pr', r.id))) return false;
       await q(sb.rpc('admin_update_pr', {
         p_id: r.id,
         p_head: { warehouse_id: form.warehouse_id.value, unit_id: form.unit_id.value, supplier_id: form.supplier_id.value,
@@ -4017,6 +4031,7 @@ function orderForm(po = null, preset = {}) {
       if (!lines.length) { toast(t('err_required'), true); return false; }
       if (!admin && !wCheck()) return false;
       if (!checkPayment(form)) return false;
+      if (!(await checkInvoiceDup(form, form.supplier_id.value, 'po', po?.id, po?.request_id))) return false;
       const saveInvoice = async (id) => {
         await savePayment(form, 'po', id, po ?? {});
         const inv = readInvoice(form);
