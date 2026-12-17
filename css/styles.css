@@ -1075,3 +1075,8 @@ html[data-theme="dark"] table.bld-table .bld-tel { background: #1c2735; color: i
 html[data-theme="dark"] table.bld-table .bld-loc { background: transparent; border-color: #2b3a4d; }
 html[data-theme="dark"] table.bld-table .bld-loc .btn + .btn { border-color: #2b3a4d; }
 html[data-theme="dark"] table.bld-table .bld-open { color: #9cc3f5; border-color: #2b4a70; }
+
+/* مورد لكل صنف في طلب الشراء */
+.lines-table td.lsup select { min-width: 150px; }
+tfoot tr.sup-sum td { font-weight: 500; color: var(--muted); }
+@media screen and (max-width: 760px) { .lines-table tbody td.lsup { grid-column: 1 / -1; } }
