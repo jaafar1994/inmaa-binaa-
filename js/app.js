@@ -169,12 +169,7 @@ function invoiceFieldsHtml(rec = {}) {
   return `<div class="form-grid inv-grid">
     <label class="field"><span>${esc(t('invoice_no'))}</span><input name="invoice_no" value="${esc(rec.invoice_no ?? '')}"></label>
     <div class="field"><span>${esc(t('supplier_invoice'))}</span>
-      <div class="inv-file">
-        ${rec.invoice_path ? `<button type="button" class="btn sm" data-inv="${esc(rec.invoice_path)}">📄 ${esc(rec.invoice_name || t('view_invoice'))}</button>` : ''}
-        <label class="btn sm inv-pick">⤒ ${esc(t(rec.invoice_path ? 'replace_invoice' : 'upload_invoice'))}
-          <input type="file" name="invoice_file" accept=".pdf,image/*" hidden></label>
-        <span class="inv-chosen muted"></span>
-      </div>
+      ${filesFieldHtml(invoiceFiles(rec), 'invoice_file', '📄', 'upload_invoice', 'add_proof', 'view_invoice')}
       <small class="muted">${esc(t('invoice_hint'))}</small>
     </div></div>`;
 }
@@ -209,7 +204,7 @@ function bindMultiPick(f) {
       hoverPreview(n, () => localUrl(file), file.type === 'application/pdf');
     });
     const txt = $('.inv-pick-txt', box);
-    if (txt) txt.textContent = t(picked.length || $('.proof-chip[data-proof-path]', box) ? 'add_proof' : 'upload_proof');
+    if (txt) txt.textContent = picked.length || $('.proof-chip[data-proof-path]', box) ? txt.dataset.add : txt.dataset.up;
   };
   f.onchange = () => {
     const files = [...f.files].filter((x) => !picked.includes(x));
@@ -239,14 +234,26 @@ const proofButtons = (rec, opts = {}) => {
   const fs = proofFiles(rec);
   return fs.map((f, i) => `<button type="button" class="btn sm proof-file ${opts.cls ?? ''}" data-inv="${esc(f.path)}" title="${esc(f.name ?? '')}">🧾 ${esc(`${opts.label ?? t('view_proof')}${fs.length > 1 ? ` ${i + 1}` : ''}`)}</button>`).join(' ');
 };
-// the upload field of a form: saved files (each with ✕ to remove) + pick one or more new files
-const proofFieldHtml = (rec = {}) => `<div class="inv-file">
-    ${proofFiles(rec).map((f) => `<span class="proof-chip" data-proof-path="${esc(f.path)}"><button type="button" class="btn sm proof-file" data-inv="${esc(f.path)}">🧾 ${esc(f.name || t('view_proof'))}</button><button type="button" class="btn sm" data-proof-rm title="${esc(t('remove_proof'))}">✕</button></span>`).join('')}
-    <label class="btn sm inv-pick">⤒ <span class="inv-pick-txt">${esc(t(proofFiles(rec).length ? 'add_proof' : 'upload_proof'))}</span>
-      <input type="file" name="proof_file" accept=".pdf,image/*" multiple hidden></label>
+// an upload field: saved files (each with ✕ to remove) + pick one or more new files
+const filesFieldHtml = (files, name, icon, up, add, view) => `<div class="inv-file" data-field="${name}">
+    ${files.map((f) => `<span class="proof-chip" data-proof-path="${esc(f.path)}"><button type="button" class="btn sm proof-file" data-inv="${esc(f.path)}">${icon} ${esc(f.name || t(view))}</button><button type="button" class="btn sm" data-proof-rm title="${esc(t('remove_proof'))}">✕</button></span>`).join('')}
+    <label class="btn sm inv-pick">⤒ <span class="inv-pick-txt" data-up="${esc(t(up))}" data-add="${esc(t(add))}">${esc(t(files.length ? add : up))}</span>
+      <input type="file" name="${name}" accept=".pdf,image/*" multiple hidden></label>
     <span class="inv-chosen muted"></span>
   </div>`;
-const proofRemoved = (form) => $$('.proof-chip.removed', form).map((c) => c.dataset.proofPath);
+const proofFieldHtml = (rec = {}) => filesFieldHtml(proofFiles(rec), 'proof_file', '🧾', 'upload_proof', 'add_proof', 'view_proof');
+const filesRemoved = (form, name) => $$(`.inv-file[data-field="${name}"] .proof-chip.removed`, form).map((c) => c.dataset.proofPath);
+const proofRemoved = (form) => filesRemoved(form, 'proof_file');
+// ---- Supplier invoice files (more than one) ----
+const invoiceFiles = (rec = {}) => (Array.isArray(rec.invoice_files) && rec.invoice_files.length ? rec.invoice_files
+  : rec.invoice_path ? [{ path: rec.invoice_path, name: rec.invoice_name }] : []);
+// after the record is saved: removes the ✕ files and uploads + adds the new ones
+async function saveInvoiceFiles(form, kind, id) {
+  if (!form.invoice_file) return;
+  const added = await uploadDocs(form.invoice_file, `${kind}/${id}`);
+  for (const path of filesRemoved(form, 'invoice_file')) await q(sb.rpc('edit_invoice_files', { p_kind: kind, p_id: id, p_add: null, p_name: null, p_remove: path }));
+  for (const f of added) await q(sb.rpc('edit_invoice_files', { p_kind: kind, p_id: id, p_add: f.path, p_name: f.name, p_remove: null }));
+}
 // upload one chosen file to the private bucket → { path, name } or null
 async function uploadDoc(input, prefix) {
   const file = input?.files[0];
@@ -300,22 +307,16 @@ async function openInvoice(path) {
   if (error || !data?.signedUrl) { w?.close(); toast(errMsg(error || new Error('NOT_FOUND')), true); return; }
   if (w) w.location = data.signedUrl; else location.href = data.signedUrl;
 }
-// Reads the form; uploads a newly chosen file. Returns { invoice_no, invoice_path?, invoice_name? }
-async function readInvoice(form, kind, id) {
-  const out = { invoice_no: form.invoice_no.value.trim() || null };
-  const file = form.invoice_file?.files[0];
-  if (file) {
-    const ext = (file.name.split('.').pop() || 'pdf').toLowerCase().replace(/[^a-z0-9]/g, '') || 'pdf';
-    const path = `${kind}/${id}/${Date.now()}.${ext}`;
-    const { error } = await sb.storage.from('invoices').upload(path, file, { contentType: file.type, upsert: false });
-    if (error) throw error;
-    Object.assign(out, { invoice_path: path, invoice_name: file.name });
-  }
-  return out;
+// Reads the invoice number from the form (files are saved by saveInvoiceFiles). Returns { invoice_no }
+function readInvoice(form) {
+  return { invoice_no: form.invoice_no.value.trim() || null };
 }
-const invoiceMeta = (rec) => (rec.invoice_no || rec.invoice_path ? `<div><small>${esc(t('supplier_invoice'))}</small>
+const invoiceMeta = (rec) => {
+  const fs = invoiceFiles(rec);
+  return rec.invoice_no || fs.length ? `<div><small>${esc(t('supplier_invoice'))}</small>
   ${rec.invoice_no ? `${esc(t('invoice_no'))}: <strong>${esc(rec.invoice_no)}</strong>` : ''}
-  ${rec.invoice_path ? `<button type="button" class="btn sm no-print" data-inv="${esc(rec.invoice_path)}">📄 ${esc(t('view_invoice'))}</button>` : ''}</div>` : '');
+  ${fs.map((f, i) => `<button type="button" class="btn sm no-print proof-file" data-inv="${esc(f.path)}" title="${esc(f.name ?? '')}">📄 ${esc(`${t('view_invoice')}${fs.length > 1 ? ` ${i + 1}` : ''}`)}</button>`).join(' ')}</div>` : '';
+};
 
 // ---- Payment (الدفع): method, cheque number, paid / not paid ----
 const PAY_METHODS = ['cash', 'knet', 'cheque', 'transfer', 'link', 'balance'];
@@ -3798,11 +3799,12 @@ async function pageRequestDetail(el, id) {
       try {
         const newLines = getLines();
         if (!newLines.length) throw new Error('NEED_LINES');
-        const inv = await readInvoice(form, 'pr', r.id);
+        const inv = readInvoice(form);
         await q(sb.from('purchase_requests').update({
           supplier_id: form.supplier_id.value ? Number(form.supplier_id.value) : null, notes: form.notes.value.trim() || null, ...inv,
           ...(form.dest ? { unit_id: unitNow(), direct_unit: form.dest.value !== 'store' } : {}),
         }).eq('id', r.id));
+        await saveInvoiceFiles(form, 'pr', r.id);
         await savePayment(form, 'pr', r.id, r);
         await q(sb.from('purchase_request_lines').delete().eq('request_id', r.id));
         await q(sb.from('purchase_request_lines').insert(newLines.map((l) => ({ ...l, unit_price: l.unit_price || null, request_id: r.id }))));
@@ -3907,11 +3909,12 @@ function adminPrForm(r) {
           needed_by: form.needed_by.value, notes: form.notes.value, comment: form.comment.value },
         p_lines: lines,
       }));
-      const inv = await readInvoice(form, 'pr', r.id);
-      if (inv.invoice_path || inv.invoice_no !== (r.invoice_no ?? null)) {
+      const inv = readInvoice(form);
+      if (inv.invoice_no !== (r.invoice_no ?? null)) {
         await q(sb.rpc('admin_set_invoice', { p_kind: 'pr', p_id: r.id, p_no: inv.invoice_no ?? '',
-          p_path: inv.invoice_path ?? r.invoice_path ?? '', p_name: inv.invoice_name ?? r.invoice_name ?? '' }));
+          p_path: r.invoice_path ?? '', p_name: r.invoice_name ?? '' }));
       }
+      await saveInvoiceFiles(form, 'pr', r.id);
       await savePayment(form, 'pr', r.id, r);
       if ((form.request_type.value || null) !== (r.request_type ?? null)) {
         await q(sb.rpc('admin_set_request_type', { p_kind: 'pr', p_id: r.id, p_type: form.request_type.value }));
@@ -4016,12 +4019,14 @@ function orderForm(po = null, preset = {}) {
       if (!checkPayment(form)) return false;
       const saveInvoice = async (id) => {
         await savePayment(form, 'po', id, po ?? {});
-        const inv = await readInvoice(form, 'po', id);
-        if (!inv.invoice_path && inv.invoice_no === (po?.invoice_no ?? null)) return;
-        if (admin) {
-          await q(sb.rpc('admin_set_invoice', { p_kind: 'po', p_id: id, p_no: inv.invoice_no ?? '',
-            p_path: inv.invoice_path ?? po.invoice_path ?? '', p_name: inv.invoice_name ?? po.invoice_name ?? '' }));
-        } else await q(sb.from('purchase_orders').update(inv).eq('id', id));
+        const inv = readInvoice(form);
+        if (inv.invoice_no !== (po?.invoice_no ?? null)) {
+          if (admin) {
+            await q(sb.rpc('admin_set_invoice', { p_kind: 'po', p_id: id, p_no: inv.invoice_no ?? '',
+              p_path: po?.invoice_path ?? '', p_name: po?.invoice_name ?? '' }));
+          } else await q(sb.from('purchase_orders').update(inv).eq('id', id));
+        }
+        await saveInvoiceFiles(form, 'po', id);
       };
       const head = {
         supplier_id: Number(form.supplier_id.value), warehouse_id: Number(form.warehouse_id.value),
