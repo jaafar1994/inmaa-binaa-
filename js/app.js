@@ -348,7 +348,11 @@ function searchableSelect(sel) {
   let allItems = false;                 // false → only the chosen supplier's items (when it has some)
   const quickAdd = sel.name === 'litem' && canQuickAddItem();   // "➕ add new item" at the end of the list
   const supSel = sel.form?.elements?.supplier_id;
-  const preferred = () => (supSel && supSel.value && sel.name === 'litem' ? supplierItemIds(supSel.value) : null);
+  const lineSupSel = sel.name === 'litem' ? sel.closest('tr')?.querySelector('[name=lsup]') : null;   // مورد البند (إن وُجد)
+  const preferred = () => {
+    const sid = lineSupSel?.value || supSel?.value;
+    return sid && sid !== ADD_SUP && sel.name === 'litem' ? supplierItemIds(sid) : null;
+  };
   const place = () => {
     const r = inp.getBoundingClientRect();
     const below = window.innerHeight - r.bottom;
@@ -794,6 +798,7 @@ const destText = (rec) => (rec.direct_unit
 const poCounts = (o) => !['draft', 'cancelled'].includes(o.status);
 const activeI = () => state.refs.items.filter((i) => i.active);
 const activeS = () => state.refs.suppliers.filter((s) => s.active);
+const supNameOf = (id) => (id ? state.refs.suppliers.find((x) => String(x.id) === String(id))?.name ?? '' : '');
 
 // =====================================================================
 //  Layout & router
@@ -2956,18 +2961,19 @@ function movementForm(kind, preset = {}) {
 // =====================================================================
 //  Lines editor (used by requests & orders)
 // =====================================================================
-function linesEditorHtml(withPrice) {
+function linesEditorHtml(withPrice, { lineSup = false } = {}) {
   return `
     <div class="table-wrap"><table class="lines-table"><thead><tr>
-      <th class="ln-col">${esc(t('line_no'))}</th><th style="min-width:240px">${esc(t('item'))}</th><th style="width:120px">${esc(t('quantity'))}</th><th style="width:110px">${esc(t('unit'))}</th>
+      <th class="ln-col">${esc(t('line_no'))}</th><th style="min-width:240px">${esc(t('item'))}</th>
+      ${lineSup ? `<th style="min-width:170px">${esc(t('line_supplier'))}</th>` : ''}<th style="width:120px">${esc(t('quantity'))}</th><th style="width:110px">${esc(t('unit'))}</th>
       ${withPrice ? `<th style="width:130px">${esc(t('unit_price'))}</th><th>${esc(t('price_history'))}</th><th class="num" style="width:110px">${esc(t('total'))}</th>` : ''}<th></th>
     </tr></thead><tbody id="lines"></tbody>
-    ${withPrice ? `<tfoot><tr><td colspan="6">${esc(t('total'))}</td><td class="num" id="grand"></td><td></td></tr></tfoot>` : ''}
+    ${withPrice ? `<tfoot id="lfoot"><tr><td colspan="${lineSup ? 7 : 6}">${esc(t('total'))}</td><td class="num" id="grand"></td><td></td></tr></tfoot>` : ''}
     </table></div>
     <button type="button" class="btn sm" id="add-line" style="margin-top:8px">+ ${esc(t('add_line'))}</button>`;
 }
 
-function initLinesEditor(form, withPrice, initial = [], { keepIds = false } = {}) {
+function initLinesEditor(form, withPrice, initial = [], { keepIds = false, lineSup = false } = {}) {
   const body = $('#lines', form);
   const recalc = () => {
     $$('tr', body).forEach((tr, i) => { $('.ln', tr).textContent = i + 1; });   // automatic line numbers
@@ -2984,12 +2990,24 @@ function initLinesEditor(form, withPrice, initial = [], { keepIds = false } = {}
       $('[name=lprice]', tr).classList.toggle('above-avg', !!(p && price > Number(p.avg_price)));
     });
     $('#grand', form).textContent = money(g);
+    if (lineSup) {   // مجموع كل مورد (كل مورد يصدر له أمر شراء منفصل)
+      const head = form.elements.supplier_id?.value;
+      const sums = new Map();
+      $$('tr', body).forEach((tr) => {
+        const sid = $('[name=lsup]', tr).value || head || '';
+        const v = Number($('[name=lqty]', tr).value || 0) * Number($('[name=lprice]', tr).value || 0);
+        sums.set(sid, (sums.get(sid) ?? 0) + v);
+      });
+      $$('#lfoot .sup-sum', form).forEach((x) => x.remove());
+      if (sums.size > 1) $('#lfoot', form).insertAdjacentHTML('afterbegin', [...sums].map(([sid, v]) => `<tr class="sup-sum"><td colspan="7">${esc(t('total'))} — ${esc(supNameOf(sid) || t('no_supplier'))}</td><td class="num">${esc(money(v))}</td><td></td></tr>`).join(''));
+    }
   };
   const add = (l = {}) => {
     const tr = document.createElement('tr');
     tr.innerHTML = `
       <td class="ln"></td>
       <td><select name="litem">${options(activeI(), { label: itemLabel, selected: l.item_id, empty: '—' })}</select></td>
+      ${lineSup ? `<td class="lsup"><select name="lsup">${options(activeS().some((x) => x.id === l.supplier_id) || !l.supplier_id ? activeS() : [...activeS(), ...state.refs.suppliers.filter((x) => x.id === l.supplier_id)], { label: (x) => x.name, selected: l.supplier_id, empty: t('sup_same_as_pr') })}</select></td>` : ''}
       <td><input name="lqty" type="number" step="any" min="0" placeholder="${esc(t('quantity'))}" value="${esc(l.quantity ?? '')}"></td>
       <td class="lunit"><select name="lunit">${lineUnitOptions(l.unit || state.refs.items.find((i) => i.id === l.item_id)?.unit)}</select></td>
       ${withPrice ? `<td><input name="lprice" type="number" step="0.001" min="0" placeholder="${esc(t('unit_price'))}" value="${esc(l.unit_price ?? '')}"></td><td class="lhist"></td><td class="num ltotal"></td>` : ''}
@@ -3006,6 +3024,11 @@ function initLinesEditor(form, withPrice, initial = [], { keepIds = false } = {}
     }
     $('[data-rm]', tr).onclick = () => { tr.remove(); recalc(); };
     searchableSelect($('[name=litem]', tr));
+    if (lineSup) {
+      searchableSelect($('[name=lsup]', tr));
+      const si = $('.lsup .ss-input', tr); if (si) si.placeholder = t('sup_same_as_pr');   // فارغ = مورد الطلب
+      $('[name=lsup]', tr).addEventListener('change', recalc);
+    }
     bindLineUnit($('[name=lunit]', tr));
     // when the item changes, the unit list jumps to that item's unit (still changeable)
     const showUnit = () => {
@@ -3023,6 +3046,7 @@ function initLinesEditor(form, withPrice, initial = [], { keepIds = false } = {}
     recalc();
   };
   $('#add-line', form).onclick = () => add();
+  if (lineSup) form.elements.supplier_id?.addEventListener('change', recalc);
   (initial.length ? initial : [{}]).forEach(add);
   return () => $$('tr', body).map((tr) => ({
     ...(keepIds && tr.dataset.lid ? { id: Number(tr.dataset.lid) } : {}),
@@ -3030,6 +3054,7 @@ function initLinesEditor(form, withPrice, initial = [], { keepIds = false } = {}
     quantity: Number($('[name=lqty]', tr).value),
     unit: $('[name=lunit]', tr).value || null,
     ...(withPrice ? { unit_price: Number($('[name=lprice]', tr).value || 0) } : {}),
+    ...(lineSup ? { supplier_id: $('[name=lsup]', tr).value ? Number($('[name=lsup]', tr).value) : null } : {}),
   })).filter((l) => l.item_id && l.quantity > 0);
 }
 
@@ -3469,7 +3494,10 @@ async function pageRequestDetail(el, id) {
     .eq('id', id).single());
   r.purchase_request_lines.sort((a, b) => a.id - b.id);
   r.purchase_request_events.sort((a, b) => a.id - b.id);
-  const po = r.po_id ? await q(sb.from('purchase_orders').select('id, number, status').eq('id', r.po_id).maybeSingle()) : null;
+  // أوامر الشراء الصادرة من الطلب (أمر لكل مورد)
+  const pos = ['ordered'].includes(r.status) || r.po_id
+    ? await q(sb.from('purchase_orders').select('id, number, status, supplier_id, suppliers(name)').eq('request_id', r.id).order('id')) : [];
+  const po = pos.find((x) => x.id === r.po_id) ?? pos[0] ?? null;
   const s = r.status;
   const mine = r.requested_by === state.session.user.id;
   const canPrice = can('price') && ['submitted', 'returned'].includes(s);
@@ -3478,6 +3506,11 @@ async function pageRequestDetail(el, id) {
   const canFinal = can('price') && s === 'fin_approved';
   const lines = r.purchase_request_lines;
   const hasPrices = lines.some((l) => l.unit_price != null);
+  // مورد كل بند: مورده الخاص أو مورد الطلب
+  const lineSid = (l) => l.supplier_id ?? r.supplier_id ?? null;
+  const supIds = [...new Set(lines.map(lineSid))];
+  const multiSup = supIds.length > 1;
+  const supSum = (sid) => prTotal(lines.filter((l) => lineSid(l) === sid));
   // وجهة الطلب داخل القسيمة: مخزن القسيمة أو إحدى وحداتها (بدون تخزين)
   const isSite = r.warehouses?.kind === 'site';
   const destUnits = canPrice && isSite ? unitsOfWh(r.warehouse_id) : [];
@@ -3485,16 +3518,19 @@ async function pageRequestDetail(el, id) {
 
   const readOnlyLines = `<div class="table-wrap"><table><thead><tr>
       <th class="ln-col">${esc(t('line_no'))}</th><th>${esc(t('item'))}</th><th class="num">${esc(t('quantity'))}</th><th>${esc(t('unit'))}</th>
+      ${multiSup ? `<th>${esc(t('line_supplier'))}</th>` : ''}
       ${hasPrices ? `<th class="num">${esc(t('unit_price'))}</th><th class="no-print">${esc(t('price_history'))}</th><th class="num">${esc(t('total'))}</th>` : ''}</tr></thead><tbody>
       ${lines.map((l, i) => `<tr><td class="ln">${i + 1}</td><td>${esc(l.items.sku)} — ${esc(nm(l.items))}</td><td class="num">${num(l.quantity, 3)}</td><td>${esc(l.unit || l.items.unit)}</td>
+        ${multiSup ? `<td>${esc(supNameOf(lineSid(l)) || '—')}</td>` : ''}
         ${hasPrices ? `<td class="num ${pstat(l.item_id) && Number(l.unit_price) > Number(pstat(l.item_id).avg_price) ? 'neg' : ''}">${num(l.unit_price)}</td><td class="no-print">${priceHistoryHtml(l.item_id, Number(l.unit_price))}</td><td class="num">${num(Number(l.quantity) * Number(l.unit_price || 0))}</td>` : ''}</tr>`).join('')}
-    </tbody>${hasPrices ? `<tfoot><tr><td colspan="5">${esc(t('total'))}</td><td class="no-print"></td><td class="num">${esc(money(prTotal(lines)))}</td></tr></tfoot>` : ''}</table></div>`;
+    </tbody>${hasPrices ? `<tfoot>${multiSup ? supIds.map((sid) => `<tr class="sup-sum"><td colspan="6">${esc(t('total'))} — ${esc(supNameOf(sid) || t('no_supplier'))}</td><td class="no-print"></td><td class="num">${esc(money(supSum(sid)))}</td></tr>`).join('') : ''}
+      <tr><td colspan="${multiSup ? 6 : 5}">${esc(t('total'))}</td><td class="no-print"></td><td class="num">${esc(money(prTotal(lines)))}</td></tr></tfoot>` : ''}</table></div>`;
 
   el.innerHTML = `
     <div class="page-head"><a class="btn no-print" href="#/requests">${state.lang === 'ar' ? '→' : '←'} ${esc(t('back'))}</a>
       <h1>${esc(t('request_doc'))} — ${esc(r.number)} ${prBadge(s)}</h1>
       <div class="btn-row">
-        ${po ? `<a class="btn primary" href="#/orders/${po.id}">${esc(t('view_po'))} ${esc(po.number)}</a>` : ''}
+        ${pos.map((x) => `<a class="btn primary" href="#/orders/${x.id}">${esc(t('view_po'))} ${esc(x.number)}${pos.length > 1 ? ` — ${esc(x.suppliers?.name ?? '')}` : ''}</a>`).join('')}
         ${s === 'submitted' && (mine || can('delete')) ? `<button class="btn danger" data-act="cancel">${esc(t('cancel_request'))}</button>` : ''}
         ${PR_OPEN.includes(s) ? `<button class="btn" data-act="remind">⏰ ${esc(t('send_reminder'))}</button>` : ''}
         <button class="btn wa-main" data-act="wa">📲 ${esc(t('whatsapp'))}</button>
@@ -3514,7 +3550,7 @@ async function pageRequestDetail(el, id) {
       ${r.unit_id ? `<div><small>${esc(t('bunit'))}</small>${esc(unitLabel(unitById(r.unit_id)))}</div>` : ''}
       ${r.warehouses?.kind === 'site' ? `<div><small>${esc(t('pr_dest'))}</small>${esc(destText(r))}</div>` : ''}
       <div><small>${esc(t('needed_by'))}</small>${esc(dt(r.needed_by) || '—')}</div>
-      <div><small>${esc(t('supplier'))}</small>${esc(r.suppliers?.name ?? '—')}</div>
+      <div><small>${esc(t('supplier'))}</small>${multiSup ? esc(supIds.map((x) => supNameOf(x) || '—').join('، ')) : esc(r.suppliers?.name ?? '—')}</div>
       ${invoiceMeta(r)}
       ${r.payment_method || r.paid || r.proof_path ? paymentMeta(r) : ''}
       ${r.notes ? `<div><small>${esc(t('notes'))}</small>${esc(r.notes)}</div>` : ''}
@@ -3535,7 +3571,8 @@ async function pageRequestDetail(el, id) {
       </div>
       ${invoiceFieldsHtml(r)}
       ${paymentFieldsHtml(r)}
-      ${linesEditorHtml(true)}
+      <p class="hint" style="margin:12px 0 6px">${esc(t('line_sup_hint'))}</p>
+      ${linesEditorHtml(true, { lineSup: true })}
       <label class="field" style="margin-top:14px"><span>${esc(t('comment'))}</span><input name="comment" placeholder="${esc(t('comment_optional'))}"></label>
       <div class="btn-row">
         <button type="button" class="btn" data-save="draft">${esc(t('save'))}</button>
@@ -3569,6 +3606,7 @@ async function pageRequestDetail(el, id) {
     <div class="card card-pad action-panel final">
       <h3>${esc(t('step5'))} — ${esc(t('step5_who'))}</h3>
       <p class="hint" style="margin:0 0 12px">${esc(t('final_hint'))}</p>
+      ${multiSup ? `<div class="notice">${esc(t('final_split_hint').replace('{n}', supIds.length))}</div>` : ''}
       <button class="btn primary" id="final-btn">✓ ${esc(t('final_approve'))}</button>
     </div>` : ''}
 
@@ -3593,7 +3631,7 @@ async function pageRequestDetail(el, id) {
   if (canPrice) {
     const form = $('#price-form', el);
     bindSupplierAdd(form.supplier_id);
-    const getLines = initLinesEditor(form, true, lines);
+    const getLines = initLinesEditor(form, true, lines, { lineSup: true });
     bindInvoiceFields(form);
     bindPaymentFields(form);
     const unitNow = () => (form.dest ? (/^\d+$/.test(form.dest.value) ? Number(form.dest.value) : null) : r.unit_id);
@@ -3629,7 +3667,11 @@ async function pageRequestDetail(el, id) {
   }; });
   $('#final-btn', el)?.addEventListener('click', async () => {
     if (!(await confirmBox(t('final_confirm')))) return;
-    try { const poId = await act('final_approve'); if (poId) await offerBalancePay(poId); if (poId) location.hash = `#/orders/${poId}`; else refresh(); } catch (e) { toast(errMsg(e), true); }
+    try {
+      const poId = await act('final_approve');
+      if (multiSup) { refresh(); return; }   // أكثر من مورد: تظهر أزرار أوامر الشراء في صفحة الطلب
+      if (poId) await offerBalancePay(poId); if (poId) location.hash = `#/orders/${poId}`; else refresh();
+    } catch (e) { toast(errMsg(e), true); }
   });
   $('[data-act=cancel]', el)?.addEventListener('click', async () => {
     if (!(await confirmBox(`${t('cancel_request')}?`))) return;
@@ -3691,11 +3733,11 @@ function adminPrForm(r) {
         <label class="field full"><span>${esc(t('notes'))}</span><input name="notes" value="${esc(r.notes ?? '')}"></label></div>
       ${invoiceFieldsHtml(r)}
       ${paymentFieldsHtml(r)}
-      <h3>${esc(t('lines'))}</h3>${linesEditorHtml(true)}
+      <h3>${esc(t('lines'))}</h3>${linesEditorHtml(true, { lineSup: true })}
       <label class="field" style="margin-top:14px"><span>${esc(t('edit_reason'))}</span><input name="comment" placeholder="${esc(t('comment_optional'))}"></label>`,
     onOpen: (form) => {
       bindSupplierAdd(form.supplier_id);
-      getLines = initLinesEditor(form, true, r.purchase_request_lines); bindUnitField(form, 'warehouse_id', r.unit_id);
+      getLines = initLinesEditor(form, true, r.purchase_request_lines, { lineSup: true }); bindUnitField(form, 'warehouse_id', r.unit_id);
       bindInvoiceFields(form);
       bindPaymentFields(form);
       bindWarrantyWarn(form, () => form.unit_id.value, () => getLines(), { pr: r.id });
