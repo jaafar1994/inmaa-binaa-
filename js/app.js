@@ -3681,7 +3681,7 @@ async function pageRequestDetail(el, id) {
   const supSum = (sid) => prTotal(lines.filter((l) => lineSid(l) === sid));
   // وجهة الطلب داخل القسيمة: مخزن القسيمة أو إحدى وحداتها (بدون تخزين)
   const isSite = r.warehouses?.kind === 'site';
-  const destUnits = canPrice && isSite ? unitsOfWh(r.warehouse_id) : [];
+  const destUnits = canPrice && isSite && isAdmin() ? unitsOfWh(r.warehouse_id) : [];
   const destNow = r.direct_unit ? (r.unit_id ? String(r.unit_id) : 'plot') : 'store';
 
   const readOnlyLines = `<div class="table-wrap"><table><thead><tr>
@@ -3731,11 +3731,11 @@ async function pageRequestDetail(el, id) {
       <div class="form-grid">
         <label class="field req"><span>${esc(t('supplier'))}</span><select name="supplier_id">${supOptions(activeS(), r.supplier_id)}</select></label>
         <label class="field"><span>${esc(t('notes'))}</span><input name="notes" value="${esc(r.notes ?? '')}"></label>
-        ${isSite ? `<label class="field req"><span>${esc(t('pr_dest'))}</span><select name="dest">
+        ${isSite && isAdmin() ? `<label class="field req"><span>${esc(t('pr_dest'))}</span><select name="dest">
           <option value="plot" ${destNow === 'plot' ? 'selected' : ''}>${esc(t('dest_plot'))} — ${esc(t('no_storage'))}</option>
           ${destUnits.map((u) => `<option value="${u.id}" ${String(u.id) === destNow ? 'selected' : ''}>${esc(t('dest_unit'))}: ${esc(unitLabel(u))} — ${esc(t('no_storage'))}</option>`).join('')}
           <option value="store" ${destNow === 'store' ? 'selected' : ''}>${esc(t('dest_store'))}</option>
-        </select></label>` : ''}
+        </select></label>` : isSite ? `<label class="field"><span>${esc(t('pr_dest'))}</span><input value="${esc(destText(r))}" disabled title="${esc(t('dest_admin_only'))}"><small class="hint">🔒 ${esc(t('dest_admin_only'))}</small></label>` : ''}
       </div>
       ${invoiceFieldsHtml(r)}
       ${paymentFieldsHtml(r)}
