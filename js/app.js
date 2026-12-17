@@ -3885,7 +3885,8 @@ async function pageRequestDetail(el, id) {
     const msg = [t('wa_greeting'), `${t(`wa_pr_${s}`)}`, `${t('request_doc')}: ${r.number}`,
       r.request_type ? `${t('req_type')}: ${t(`rt_${r.request_type}`)}` : '',
       r.warehouses ? `${t('deliver_to')}: ${whLabel(r.warehouses)}${r.unit_id ? ` — ${t('bunit')} ${unitById(r.unit_id)?.unit_no ?? ''}` : ''}` : '',
-      total ? `${t('total')}: ${money(total)}` : '', `${t('wa_link')}: ${appLink(`#/requests/${r.id}`)}`].filter(Boolean).join('\n');
+      // invoice value after the supplier discount (if any)
+      total ? (Number(r.discount) > 0 ? `${t('po_net')}: ${money(total - Number(r.discount))} (${t('po_discount')}: ${money(r.discount)})` : `${t('total')}: ${money(total)}`) : '', `${t('wa_link')}: ${appLink(`#/requests/${r.id}`)}`].filter(Boolean).join('\n');
     whatsappDialog({ title: r.number, message: msg, roles: next, userIds: ['ordered', 'rejected', 'returned', 'cancelled'].includes(s) ? [r.requested_by] : [] });
   });
   $('[data-act=admin-del]', el)?.addEventListener('click', async () => {
