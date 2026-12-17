@@ -181,14 +181,46 @@ function invoiceFieldsHtml(rec = {}) {
 function bindInvoiceFields(root) {
   $$('.inv-file input[type=file]', root).forEach((f) => {
     f.onchange = () => {
-      const file = f.files[0];
-      if (file && !/^(application\/pdf|image\/)/.test(file.type)) { toast(t('err_file_type'), true); f.value = ''; }
-      else if (file && file.size > INV_MAX) { toast(t('err_file_big'), true); f.value = ''; }
-      $('.inv-chosen', f.closest('.inv-file')).textContent = f.files[0] ? `✓ ${f.files[0].name}` : '';
+      const files = [...f.files];
+      if (files.some((x) => !/^(application\/pdf|image\/)/.test(x.type))) { toast(t('err_file_type'), true); f.value = ''; }
+      else if (files.some((x) => x.size > INV_MAX)) { toast(t('err_file_big'), true); f.value = ''; }
+      $('.inv-chosen', f.closest('.inv-file')).textContent = [...f.files].map((x) => `✓ ${x.name}`).join('  ');
     };
+  });
+  // ✕ next to a saved proof file: marks it for removal on save (click again to undo)
+  $$('[data-proof-rm]', root).forEach((b) => {
+    b.onclick = () => { const chip = b.closest('.proof-chip'); chip.classList.toggle('removed'); b.textContent = chip.classList.contains('removed') ? '↺' : '✕'; };
   });
   bindInvoiceLinks(root);
 }
+// upload every chosen file to the private bucket → [{ path, name }]
+async function uploadDocs(input, prefix) {
+  const out = [];
+  for (const [i, file] of [...(input?.files ?? [])].entries()) {
+    const ext = (file.name.split('.').pop() || 'pdf').toLowerCase().replace(/[^a-z0-9]/g, '') || 'pdf';
+    const path = `${prefix}/${Date.now()}_${i}.${ext}`;
+    const { error } = await sb.storage.from('invoices').upload(path, file, { contentType: file.type, upsert: false });
+    if (error) throw error;
+    out.push({ path, name: file.name });
+  }
+  return out;
+}
+// ---- Payment proof files (more than one): [{ path, name }] ----
+const proofFiles = (rec = {}) => (Array.isArray(rec.proof_files) && rec.proof_files.length ? rec.proof_files
+  : rec.proof_path ? [{ path: rec.proof_path, name: rec.proof_name }] : []);
+// view buttons; opts.label replaces the text, opts.cls adds classes (e.g. no-print)
+const proofButtons = (rec, opts = {}) => {
+  const fs = proofFiles(rec);
+  return fs.map((f, i) => `<button type="button" class="btn sm ${opts.cls ?? ''}" data-inv="${esc(f.path)}" title="${esc(f.name ?? '')}">🧾 ${esc(`${opts.label ?? t('view_proof')}${fs.length > 1 ? ` ${i + 1}` : ''}`)}</button>`).join(' ');
+};
+// the upload field of a form: saved files (each with ✕ to remove) + pick one or more new files
+const proofFieldHtml = (rec = {}) => `<div class="inv-file">
+    ${proofFiles(rec).map((f) => `<span class="proof-chip" data-proof-path="${esc(f.path)}"><button type="button" class="btn sm" data-inv="${esc(f.path)}">🧾 ${esc(f.name || t('view_proof'))}</button><button type="button" class="btn sm" data-proof-rm title="${esc(t('remove_proof'))}">✕</button></span>`).join('')}
+    <label class="btn sm inv-pick">⤒ ${esc(t(proofFiles(rec).length ? 'add_proof' : 'upload_proof'))}
+      <input type="file" name="proof_file" accept=".pdf,image/*" multiple hidden></label>
+    <span class="inv-chosen muted"></span>
+  </div>`;
+const proofRemoved = (form) => $$('.proof-chip.removed', form).map((c) => c.dataset.proofPath);
 // upload one chosen file to the private bucket → { path, name } or null
 async function uploadDoc(input, prefix) {
   const file = input?.files[0];
@@ -238,12 +270,7 @@ function paymentFieldsHtml(rec = {}, opts = {}) {
       <option value="0" ${rec.paid ? '' : 'selected'}>${esc(t('paid_no'))}</option>
       <option value="1" ${rec.paid ? 'selected' : ''}>${esc(t('paid_yes'))}</option></select></label>
     <div class="field"><span>${esc(t('pay_proof'))}</span>
-      <div class="inv-file">
-        ${rec.proof_path ? `<button type="button" class="btn sm" data-inv="${esc(rec.proof_path)}">🧾 ${esc(rec.proof_name || t('view_proof'))}</button>` : ''}
-        <label class="btn sm inv-pick">⤒ ${esc(t(rec.proof_path ? 'replace_proof' : 'upload_proof'))}
-          <input type="file" name="proof_file" accept=".pdf,image/*" hidden></label>
-        <span class="inv-chosen muted"></span>
-      </div>
+      ${proofFieldHtml(rec)}
       <small class="muted">${esc(t('invoice_hint'))}</small>
     </div>
   </div>`;
@@ -265,8 +292,9 @@ function checkPayment(form) {
 }
 async function savePayment(form, kind, id, rec = {}) {
   if (!form.payment_method) return;
-  const proof = await uploadDoc(form.proof_file, `proof/${kind}/${id}`);
-  if (proof) await q(sb.rpc('set_payment_proof', { p_kind: kind, p_id: id, p_path: proof.path, p_name: proof.name }));
+  const added = await uploadDocs(form.proof_file, `proof/${kind}/${id}`);
+  for (const path of proofRemoved(form)) await q(sb.rpc('edit_payment_proof', { p_kind: kind, p_id: id, p_add: null, p_name: null, p_remove: path }));
+  for (const f of added) await q(sb.rpc('edit_payment_proof', { p_kind: kind, p_id: id, p_add: f.path, p_name: f.name, p_remove: null }));
   const v = { m: form.payment_method.value, c: form.cheque_no.value.trim(), p: form.paid.value === '1' };
   if (v.m === (rec.payment_method ?? '') && (v.m !== 'cheque' || v.c === (rec.cheque_no ?? '')) && v.p === !!rec.paid) return;
   await q(sb.rpc('set_payment', { p_kind: kind, p_id: id, p_method: v.m, p_cheque: v.c, p_paid: v.p }));
@@ -274,7 +302,7 @@ async function savePayment(form, kind, id, rec = {}) {
 const paymentMeta = (rec) => `<div><small>${esc(t('payment'))}</small>
   ${rec.payment_method ? esc(t(`pm_${rec.payment_method}`)) : '—'}${rec.payment_method === 'cheque' && rec.cheque_no ? ` — ${esc(t('cheque_no'))}: <strong>${esc(rec.cheque_no)}</strong>` : ''}
   ${paidBadge(rec)}${rec.paid && rec.paid_at ? ` <small class="muted">${esc(dt(rec.paid_at))}</small>` : ''}
-  ${rec.proof_path ? `<button type="button" class="btn sm no-print" data-inv="${esc(rec.proof_path)}">🧾 ${esc(t('view_proof'))}</button>` : ''}</div>`;
+  ${proofButtons(rec, { cls: 'no-print' })}</div>`;
 
 // ---- WhatsApp (روابط wa.me): opens WhatsApp with a ready message ----
 const waNumber = (v) => {
@@ -1433,12 +1461,7 @@ async function supplierLedgerForm(sup, kind, bal, row = null) {
           ${DEP_METHODS.map((m) => `<option value="${m}" ${row?.payment_method === m ? 'selected' : ''}>${esc(t(`pm_${m}`))}</option>`).join('')}</select></label>
           <label class="field req" data-cheque ${row?.payment_method === 'cheque' ? '' : 'hidden'}><span>${esc(t('cheque_no'))}</span><input name="cheque_no" value="${v('cheque_no')}"></label>` : ''}
         <div class="field full"><span>${esc(t('pay_proof'))}</span>
-          <div class="inv-file">
-            ${row?.proof_path ? `<button type="button" class="btn sm" data-inv="${esc(row.proof_path)}">🧾 ${esc(row.proof_name || t('view_proof'))}</button>` : ''}
-            <label class="btn sm inv-pick">⤒ ${esc(t(row?.proof_path ? 'replace_proof' : 'upload_proof'))}
-              <input type="file" name="proof_file" accept=".pdf,image/*" hidden></label>
-            <span class="inv-chosen muted"></span>
-          </div>
+          ${proofFieldHtml(row ?? {})}
           <small class="muted">${esc(t('invoice_hint'))}</small>
         </div>
         <label class="field full"><span>${esc(t('notes'))}</span><textarea name="notes" rows="2">${v('notes')}</textarea></label>
@@ -1455,11 +1478,12 @@ async function supplierLedgerForm(sup, kind, bal, row = null) {
       if (form.payment_method?.value === 'cheque' && !form.cheque_no.value.trim()) { toast(t('err_NEED_CHEQUE'), true); return false; }
       const args = { p_amount: amount, p_date: form.entry_date.value || null,
         p_method: form.payment_method?.value || null, p_cheque: form.cheque_no?.value.trim() || null, p_notes: form.notes.value.trim() || null };
-      const proof = await uploadDoc(form.proof_file, `proof/sup/${sup.id}`); // first, so a failed upload saves nothing
+      const added = await uploadDocs(form.proof_file, `proof/sup/${sup.id}`); // first, so a failed upload saves nothing
       let eid = row?.id;
       if (row) await q(sb.rpc('supplier_ledger_update', { p_id: row.id, ...args }));
       else eid = await q(sb.rpc('supplier_ledger_add', { p_supplier: sup.id, p_kind: kind, ...args }));
-      if (proof) await q(sb.rpc('supplier_ledger_set_proof', { p_id: eid, p_path: proof.path, p_name: proof.name }));
+      if (row) for (const path of proofRemoved(form)) await q(sb.rpc('supplier_ledger_edit_proof', { p_id: eid, p_add: null, p_name: null, p_remove: path }));
+      for (const f of added) await q(sb.rpc('supplier_ledger_edit_proof', { p_id: eid, p_add: f.path, p_name: f.name, p_remove: null }));
       return true;
     },
   });
@@ -1503,7 +1527,7 @@ async function pageSupplierBalance(el, id) {
         <td class="num"><strong>${num(r.run)}</strong></td>
         <td>${r.order_id ? `<a href="#/orders/${r.order_id}">${esc(r.purchase_orders?.number ?? '')}</a>` : '—'}</td>
         <td>${esc(method(r) || '—')}</td><td class="wrap">${esc(r.notes ?? '')}</td>
-        <td class="no-print">${r.proof_path ? `<button class="btn sm" data-inv="${esc(r.proof_path)}" title="${esc(r.proof_name ?? '')}">🧾 ${esc(t('view'))}</button>` : '—'}</td>
+        <td class="no-print">${proofButtons(r, { label: t('view') }) || '—'}</td>
         <td>${esc(r.creator?.full_name ?? '')}</td>
         ${write || isAdmin() ? `<td class="no-print"><div class="act-btns">${write && !r.order_id ? `<button class="btn sm" data-sb-edit="${r.id}" title="${esc(t('edit'))}">✎ <span>${esc(t('edit'))}</span></button>` : ''}
           ${isAdmin() ? `<button class="btn sm danger" data-sb-del="${r.id}" title="${esc(t('delete'))}">✕</button>` : ''}</div></td>` : ''}</tr>`).join('')
@@ -3623,7 +3647,7 @@ async function pageRequestDetail(el, id) {
       <div><small>${esc(t('needed_by'))}</small>${esc(dt(r.needed_by) || '—')}</div>
       <div><small>${esc(t('supplier'))}</small>${multiSup ? esc(supIds.map((x) => supNameOf(x) || '—').join('، ')) : esc(r.suppliers?.name ?? '—')}</div>
       ${invoiceMeta(r)}
-      ${r.payment_method || r.paid || r.proof_path ? paymentMeta(r) : ''}
+      ${r.payment_method || r.paid || proofFiles(r).length ? paymentMeta(r) : ''}
       ${r.notes ? `<div><small>${esc(t('notes'))}</small>${esc(r.notes)}</div>` : ''}
     </div></div>
 
