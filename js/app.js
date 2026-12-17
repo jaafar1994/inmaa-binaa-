@@ -490,6 +490,57 @@ async function quickAddUnit() {
     },
   });
 }
+// Supplier <select> with "➕ add new supplier" at the end (needs the "suppliers" permission)
+const ADD_SUP = '__add_sup__';
+const supOptions = (list, selected) => options(list, { label: (x) => x.name, selected, empty: '—' })
+  + (can('suppliers') ? `<option value="${ADD_SUP}">➕ ${esc(t('qa_add_supplier'))}</option>` : '');
+async function quickAddSupplier() {
+  return openModal({
+    title: t('qa_add_supplier'), stack: true,
+    body: `<div class="form-grid">
+      <label class="field req full"><span>${esc(t('name'))}</span><input name="qs_name" required></label>
+      <label class="field"><span>${esc(t('contact_person'))}</span><input name="qs_contact"></label>
+      <label class="field"><span>${esc(t('phone'))}</span><input name="qs_phone" dir="ltr"></label>
+      <div class="qa-warn full" hidden></div></div>`,
+    onOpen: (form) => {
+      const warn = $('.qa-warn', form);
+      form.qs_check = () => {
+        const k = normName(form.elements.qs_name.value);
+        const d = k && state.refs.suppliers.find((x) => normName(x.name) === k);
+        warn.textContent = d ? `⚠ ${t('err_DUP_SUPPLIER')}: ${d.name}` : ''; warn.hidden = !d;
+        return !d;
+      };
+      form.elements.qs_name.oninput = form.qs_check;
+    },
+    onSubmit: async (form) => {
+      const name = form.elements.qs_name.value.trim();
+      if (!name) { toast(t('qa_sup_name_req'), true); return false; }
+      if (!form.qs_check()) { toast($('.qa-warn', form).textContent, true); return false; }
+      const sup = await q(sb.from('suppliers').insert({ name, contact_person: form.elements.qs_contact.value.trim() || null,
+        phone: form.elements.qs_phone.value.trim() || null, active: true }).select().single());
+      state.refs.suppliers = [...state.refs.suppliers.filter((x) => x.id !== sup.id), sup].sort((a, b) => String(a.name).localeCompare(String(b.name), 'ar'));
+      toast(`${t('qa_sup_added')}: ${sup.name}`);
+      return sup;
+    },
+  });
+}
+// wire a supplier <select>: picking "add new supplier" opens the dialog, then the new supplier is chosen
+function bindSupplierAdd(sel) {
+  if (!sel) return;
+  sel.dataset.prev = sel.value;
+  sel.addEventListener('change', async (e) => {
+    if (sel.value !== ADD_SUP) { sel.dataset.prev = sel.value; return; }
+    e.stopImmediatePropagation();
+    sel.value = sel.dataset.prev;
+    const sup = await quickAddSupplier();
+    if (!sup) return;
+    const opt = document.createElement('option');
+    opt.value = sup.id; opt.textContent = sup.name;
+    sel.insertBefore(opt, sel.querySelector(`option[value="${ADD_SUP}"]`));
+    sel.value = String(sup.id); sel.dataset.prev = sel.value;
+    sel.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+}
 // wire a line's unit <select>: picking "add new unit" opens the dialog, then the new unit is chosen
 function bindLineUnit(sel) {
   sel.dataset.prev = sel.value;
@@ -3475,7 +3526,7 @@ async function pageRequestDetail(el, id) {
       <h3>${esc(t('step2'))} — ${esc(t('step2_who'))}</h3>
       <p class="hint" style="margin:0 0 12px">${esc(t('prices_hint'))}</p>
       <div class="form-grid">
-        <label class="field req"><span>${esc(t('supplier'))}</span><select name="supplier_id">${options(activeS(), { label: (x) => x.name, selected: r.supplier_id, empty: '—' })}</select></label>
+        <label class="field req"><span>${esc(t('supplier'))}</span><select name="supplier_id">${supOptions(activeS(), r.supplier_id)}</select></label>
         <label class="field"><span>${esc(t('notes'))}</span><input name="notes" value="${esc(r.notes ?? '')}"></label>
         ${isSite ? `<label class="field req"><span>${esc(t('pr_dest'))}</span><select name="dest">
           <option value="plot" ${destNow === 'plot' ? 'selected' : ''}>${esc(t('dest_plot'))} — ${esc(t('no_storage'))}</option>
@@ -3542,6 +3593,7 @@ async function pageRequestDetail(el, id) {
 
   if (canPrice) {
     const form = $('#price-form', el);
+    bindSupplierAdd(form.supplier_id);
     const getLines = initLinesEditor(form, true, lines);
     bindInvoiceFields(form);
     bindPaymentFields(form);
@@ -3635,7 +3687,7 @@ function adminPrForm(r) {
         <label class="field req"><span>${esc(t('deliver_to'))}</span><select name="warehouse_id" required>${whOptions({ selected: r.warehouse_id, empty: '—' })}</select></label>
         ${unitFieldHtml()}
         ${reqTypeField(r.request_type ?? '', false)}
-        <label class="field"><span>${esc(t('supplier'))}</span><select name="supplier_id">${options(state.refs.suppliers, { label: (x) => x.name, selected: r.supplier_id, empty: '—' })}</select></label>
+        <label class="field"><span>${esc(t('supplier'))}</span><select name="supplier_id">${supOptions(state.refs.suppliers, r.supplier_id)}</select></label>
         <label class="field"><span>${esc(t('needed_by'))}</span><input type="date" name="needed_by" value="${esc(r.needed_by ?? '')}"></label>
         <label class="field full"><span>${esc(t('notes'))}</span><input name="notes" value="${esc(r.notes ?? '')}"></label></div>
       ${invoiceFieldsHtml(r)}
@@ -3643,6 +3695,7 @@ function adminPrForm(r) {
       <h3>${esc(t('lines'))}</h3>${linesEditorHtml(true)}
       <label class="field" style="margin-top:14px"><span>${esc(t('edit_reason'))}</span><input name="comment" placeholder="${esc(t('comment_optional'))}"></label>`,
     onOpen: (form) => {
+      bindSupplierAdd(form.supplier_id);
       getLines = initLinesEditor(form, true, r.purchase_request_lines); bindUnitField(form, 'warehouse_id', r.unit_id);
       bindInvoiceFields(form);
       bindPaymentFields(form);
@@ -3743,7 +3796,7 @@ function orderForm(po = null, preset = {}) {
   return openModal({
     title: po ? `${admin ? t('admin_edit') : t('edit')} — ${po.number}` : t('new_order'), wide: true,
     body: `${admin ? `<div class="notice">${esc(t(recvd ? 'admin_po_hint_recv' : 'admin_po_hint'))}</div>` : ''}<div class="form-grid">
-        <label class="field req"><span>${esc(t('supplier'))}</span><select name="supplier_id" required>${options(activeS(), { label: (s) => s.name, selected: po?.supplier_id, empty: '—' })}</select></label>
+        <label class="field req"><span>${esc(t('supplier'))}</span><select name="supplier_id" required>${supOptions(activeS(), po?.supplier_id)}</select></label>
         <label class="field req"><span>${esc(t('warehouse'))}</span><select name="warehouse_id" required ${recvd ? 'disabled' : ''}>${whOptions({ selected: po?.warehouse_id ?? preset.warehouse_id, empty: '—' })}</select></label>
         ${unitFieldHtml()}
         ${reqTypeField(po?.request_type ?? preset.request_type ?? '', !po?.request_id)}
@@ -3754,6 +3807,7 @@ function orderForm(po = null, preset = {}) {
       ${paymentFieldsHtml(po ?? {})}
       <h3>${esc(t('lines'))}</h3>${linesEditorHtml(true)}`,
     onOpen: (form) => {
+      bindSupplierAdd(form.supplier_id);
       getLines = initLinesEditor(form, true, po?.purchase_order_lines ?? [], { keepIds: admin }); bindUnitField(form, 'warehouse_id', po?.unit_id ?? preset.unit_id);
       wCheck = bindWarrantyWarn(form, () => form.unit_id.value, () => getLines(), { po: po?.id, pr: po?.request_id });
       bindInvoiceFields(form);
