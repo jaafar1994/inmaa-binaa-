@@ -2615,7 +2615,7 @@ function dashValDonut(rows0, n = 6) {
   const tip = (p) => `${p.label}: ${money(p.v)} · ${num(p.n, 0)} ${t('dash_orders_n')} (${p.pct}%)`;
   const segs = parts.map((p) => {
     const len = (p.v / total) * C;
-    const sg = `<circle r="${R}" cx="60" cy="60" fill="none" stroke="${p.color}" stroke-width="14" stroke-dasharray="${Math.max(0.01, len - gap)} ${C}" stroke-dashoffset="${-off}" data-tip="${esc(tip(p))}"/>`;
+    const sg = `<circle r="${R}" cx="60" cy="60" fill="none" stroke="${p.color}" stroke-width="14" stroke-dasharray="${Math.max(0.01, len - gap)} ${C}" stroke-dashoffset="${-off}" ${p.href ? `class="dv-link" onclick="location.hash='${esc(p.href)}'"` : ''} data-tip="${esc(tip(p))}"/>`;
     off += len;
     return sg;
   }).join('');
@@ -2661,7 +2661,7 @@ function dashBalDonut(rows, fmtAbs) {
   let off = 0;
   const segs = parts.map((p) => {
     const len = (p.a / total) * C;
-    const sg = `<circle r="${R}" cx="60" cy="60" fill="none" stroke="${p.color}" stroke-width="14" stroke-dasharray="${Math.max(0.01, len - gap)} ${C}" stroke-dashoffset="${-off}" data-tip="${esc(`${p.label}: ${fmtAbs(p.a)} ${t(p.v > 0 ? 'ss_due' : 'ss_our')}`)}"/>`;
+    const sg = `<circle r="${R}" cx="60" cy="60" fill="none" stroke="${p.color}" stroke-width="14" stroke-dasharray="${Math.max(0.01, len - gap)} ${C}" stroke-dashoffset="${-off}" ${p.href ? `class="dv-link" onclick="location.hash='${esc(p.href)}'"` : ''} data-tip="${esc(`${p.label}: ${fmtAbs(p.a)} ${t(p.v > 0 ? 'ss_due' : 'ss_our')}`)}"/>`;
     off += len;
     return sg;
   }).join('');
@@ -2736,9 +2736,11 @@ async function pageDashboard(el) {
   // each supplier's account balance (as in the supplier statement): positive = علينا (we owe), negative = لنا
   const netBy = new Map();
   supEnts.forEach((e) => netBy.set(e.sid, (netBy.get(e.sid) ?? 0) + e.due - e.our));
+  // a supplier's details page (its account statement), when the account can open it
+  const supHref = (id) => (id && canBalance() && canOpen('suppliers') ? `#/suppliers/${id}` : '');
   const balFmt = (v) => (Math.abs(v) < 0.0005 ? money(0) : `${money(Math.abs(v))} ${t(v > 0 ? 'ss_due' : 'ss_our')}`);
   const balRows = [...netBy].filter(([, v]) => Math.abs(v) >= 0.0005).sort((a, b) => Math.abs(b[1]) - Math.abs(a[1]))
-    .map(([id, v]) => ({ label: supName(id), v, cls: v > 0 ? 'due' : 'our', tip: `${supName(id)}: ${balFmt(v)}`, href: canView('reports') && reportTabs().includes('suppliers') ? '#/reports/suppliers' : '' }));
+    .map(([id, v]) => ({ label: supName(id), v, cls: v > 0 ? 'due' : 'our', tip: `${supName(id)}: ${balFmt(v)}`, href: supHref(id) }));
   const showSpend = canView('orders'), showBal = canBalance();
   // most ordered-from suppliers (by number of POs) & most requested plots (by number of PRs)
   const cnt = (n, u) => `${num(n, 0)} ${t(u)}`;
@@ -2752,7 +2754,7 @@ async function pageDashboard(el) {
     a.v += poTotal(o.purchase_order_lines || []); a.n += 1;
     poByWh.set(o.warehouse_id, a);
   });
-  const supVal = [...spendAgg].map(([id, a]) => ({ label: supName(id), v: a.v, n: a.n }));
+  const supVal = [...spendAgg].map(([id, a]) => ({ label: supName(id), v: a.v, n: a.n, href: supHref(id) }));
   const bldVal = blds.filter((b) => b.warehouse_id && poByWh.has(b.warehouse_id)).map((b) => ({ label: `${b.code} — ${nm(b)}`, v: poByWh.get(b.warehouse_id).v, n: poByWh.get(b.warehouse_id).n, href: canView('buildings') ? `#/buildings/${b.id}` : '' }));
   const prByWh = new Map();
   prRows.forEach((r) => { if (r.warehouse_id) prByWh.set(r.warehouse_id, (prByWh.get(r.warehouse_id) || 0) + 1); });

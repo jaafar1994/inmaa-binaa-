@@ -877,6 +877,7 @@ html .dash .hero {
 .dv-ring-bg { stroke: color-mix(in srgb, var(--muted) 12%, transparent); }
 .dv-ring circle[data-tip] { transition: stroke-width .15s; cursor: default; animation: dv-fade .6s ease both; }
 .dv-ring circle[data-tip]:hover { stroke-width: 17; }
+.dv-ring circle.dv-link { cursor: pointer; }
 @keyframes dv-fade { from { opacity: 0; } }
 .dv-center { position: absolute; inset: 0; display: grid; place-content: center; text-align: center; pointer-events: none; }
 .dv-center b { font-family: var(--head-font); font-size: calc(32px * var(--fs, 1)); line-height: 1.1; }
