@@ -58,7 +58,7 @@ export const dict = {
     dash_top_sup: 'أكثر الموردين طلباً', dash_top_sup_sub: 'حسب عدد أوامر الشراء', dash_top_bld: 'أكثر القسائم طلباً', dash_top_bld_sub: 'حسب عدد طلبات الشراء', dash_top_val_sub: 'حسب قيمة أوامر الشراء', dash_requests_n: 'طلبات',
     // reports
     rep_valuation: 'تقييم المخزون', rep_low: 'الأصناف تحت حد الطلب', rep_movements: 'سجل الحركات',
-    rep_purchases: 'المشتريات حسب المورد', rep_returns: 'المرتجعات', rep_payments: 'الفواتير المدفوعة وغير المدفوعة', paid_date: 'تاريخ الدفع',
+    rep_purchases: 'المشتريات حسب المورد', rep_returns: 'المرتجعات', rep_transport: 'تكلفة النقل حسب القسيمة', rep_payments: 'الفواتير المدفوعة وغير المدفوعة', paid_date: 'تاريخ الدفع',
     rep_suppliers: 'كشف حساب الموردين', ss_due: 'علينا', ss_our: 'لنا', ss_due_col: 'علينا', ss_our_col: 'لنا', ss_balance: 'الرصيد',
     ss_desc: 'البيان', ss_doc: 'المستند', ss_purchase: 'فاتورة شراء', ss_paid_bal: 'مدفوعة من الرصيد', ss_payment: 'دفع فاتورة',
     ss_return: 'مرتجع مشتريات', ss_deposit: 'دفعة مقدمة', ss_withdraw: 'سحب من الرصيد', ss_opening: 'رصيد سابق',
@@ -295,7 +295,7 @@ export const dict = {
     dash_bld_stock: 'Stock value in plots', dash_others: 'Others', dash_orders_n: 'POs', dash_view_all: 'View all',
     dash_top_sup: 'Most ordered suppliers', dash_top_sup_sub: 'By number of purchase orders', dash_top_bld: 'Most requested plots', dash_top_bld_sub: 'By number of purchase requests', dash_top_val_sub: 'By purchase order value', dash_requests_n: 'requests',
     rep_valuation: 'Stock valuation', rep_low: 'Below reorder level', rep_movements: 'Movement log',
-    rep_purchases: 'Purchases by supplier', rep_returns: 'Returns', rep_payments: 'Paid & unpaid invoices', paid_date: 'Payment date',
+    rep_purchases: 'Purchases by supplier', rep_returns: 'Returns', rep_transport: 'Transport cost by plot', rep_payments: 'Paid & unpaid invoices', paid_date: 'Payment date',
     rep_suppliers: 'Supplier statement', ss_due: 'we owe', ss_our: 'in our favour', ss_due_col: 'We owe', ss_our_col: 'In our favour', ss_balance: 'Balance',
     ss_desc: 'Description', ss_doc: 'Document', ss_purchase: 'Purchase invoice', ss_paid_bal: 'paid from balance', ss_payment: 'Invoice payment',
     ss_return: 'Purchase return', ss_deposit: 'Prepayment', ss_withdraw: 'Withdrawal from balance', ss_opening: 'Opening balance',

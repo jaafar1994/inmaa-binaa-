@@ -93,7 +93,7 @@ const can = (p) => {
 const prInboxOnly = () => !can('view_requests') && myInbox().length > 0;
 const canOpen = (page) => canView(page) || (page === 'requests' && prInboxOnly());
 // Each report tab has its own permission (view_rep_<tab>); the reports page shows only when one of them is allowed
-const REPORT_TABS = ['valuation', 'low', 'consumption', 'units', 'movements', 'purchases', 'payments', 'returns', 'suppliers'];
+const REPORT_TABS = ['valuation', 'low', 'consumption', 'units', 'movements', 'purchases', 'payments', 'returns', 'suppliers', 'transport'];
 // supplier statement also needs the supplier-balance permission (it reads the prepayment ledger)
 const canSupStatement = () => can('suppliers') || can('po') || can('finance');
 const reportTabs = () => REPORT_TABS.filter((k) => can(`view_rep_${k}`) && (k !== 'suppliers' || canSupStatement()));
@@ -4793,7 +4793,7 @@ async function pageReports(el, tab = 'valuation') {
   const tabs = reportTabs();
   if (!tabs.length) { location.hash = '#/dashboard'; return; }
   if (!tabs.includes(tab)) tab = tabs[0];
-  const labels = { valuation: 'rep_valuation', low: 'rep_low', consumption: 'rep_consumption', units: 'rep_units', movements: 'rep_movements', purchases: 'rep_purchases', payments: 'rep_payments', returns: 'rep_returns', suppliers: 'rep_suppliers' };
+  const labels = { valuation: 'rep_valuation', low: 'rep_low', consumption: 'rep_consumption', units: 'rep_units', movements: 'rep_movements', purchases: 'rep_purchases', payments: 'rep_payments', returns: 'rep_returns', suppliers: 'rep_suppliers', transport: 'rep_transport' };
   el.innerHTML = `
     <div class="page-head"><h1>${esc(t('reports'))}</h1>
       <button class="btn" id="csv">${'⤓ ' + esc(t('export_excel'))}</button><button class="btn" id="pdf">${'⤓ ' + esc(t('export_pdf'))}</button><button class="btn" onclick="window.print()">${esc(t('print'))}</button></div>
@@ -4895,6 +4895,7 @@ async function pageReports(el, tab = 'valuation') {
       <select id="pbld">${options(state.refs.buildings, { label: (b) => `${b.code} — ${nm(b)}`, empty: `${t('building')}: ${t('all')}` })}</select>
       <select id="punit" disabled><option value="">${esc(t('all_units'))}</option></select>
       <select id="psup">${options(state.refs.suppliers, { label: (x) => x.name, empty: `${t('supplier')}: ${t('all')}` })}</select>` : ''}
+    ${tab === 'transport' ? `<select id="tbld">${options(state.refs.buildings, { label: (b) => `${b.code} — ${nm(b)}`, empty: `${t('building')}: ${t('all')}` })}</select>` : ''}
     ${tab === 'consumption' ? `<select id="bld">${options(state.refs.buildings, { label: (b) => `${b.code} — ${nm(b)}`, empty: `${t('building')}: ${t('all')}` })}</select>` : ''}
     <button class="btn primary" id="run">${esc(t('run'))}</button></div>`;
   if (tab === 'purchases') bindSuppliersPicker($('#rep-filters', el), `${t('supplier')}: ${t('all')}`);
@@ -4905,6 +4906,7 @@ async function pageReports(el, tab = 'valuation') {
     if (tab === 'units') return runUnits(from, to);
     if (tab === 'payments') return runPayments(from, to);
     if (tab === 'suppliers') return runSuppliers(from, to);
+    if (tab === 'transport') return runTransport(from, to);
     if (tab === 'returns') {
       let qry = sb.from('purchase_returns').select('id, number, return_date, invoice_no, order_id, supplier_id, purchase_orders(number), suppliers(name), purchase_return_lines(id, quantity, unit_price, unit, items(sku,name_ar,name_en,unit))')
         .gte('return_date', from).lte('return_date', to).order('return_date').order('id');
@@ -5148,6 +5150,49 @@ async function pageReports(el, tab = 'valuation') {
       tr.children[8].innerHTML = paidBadge(o);
       tr.style.cursor = 'pointer'; tr.onclick = () => { location.hash = `#/orders/${o.id}`; };
     });
+  }
+  // ---- Transport cost (تكلفة النقل): purchase-order lines of the "أجور نقل" item, per plot ----
+  async function runTransport(from, to) {
+    const tIds = state.refs.items.filter((i) => normAr(i.name_ar).includes('اجور نقل') || normAr(i.name_en).includes('transport')).map((i) => i.id);
+    const blds = state.refs.buildings;
+    const bid = $('#tbld', el).value;
+    const one = bid ? blds.find((x) => String(x.id) === bid) : null;
+    const whs = (one ? [one] : blds).map((b) => b.warehouse_id).filter(Boolean);
+    let pos = [];
+    if (tIds.length && whs.length) {
+      let qry = sb.from('purchase_orders').select('id, number, order_date, status, warehouse_id, unit_id, suppliers(name), purchase_order_lines!inner(id, item_id, quantity, unit_price, unit, items(sku,name_ar,name_en,unit))')
+        .in('purchase_order_lines.item_id', tIds).in('warehouse_id', whs).not('status', 'in', '(draft,cancelled)').order('order_date').order('id');
+      if (from) qry = qry.gte('order_date', from);
+      if (to) qry = qry.lte('order_date', to);
+      pos = await q(qry);
+    }
+    const lines = pos.flatMap((o) => o.purchase_order_lines.filter((l) => tIds.includes(l.item_id)).sort((a, b) => a.id - b.id).map((l) => ({ o, l, v: Number(l.quantity) * Number(l.unit_price) })));
+    const total = lines.reduce((s2, x) => s2 + x.v, 0);
+    const period = from || to ? ` · ${esc(from ? dt(from) : '…')} – ${esc(to ? dt(to) : '…')}` : '';
+    if (one) {
+      csvTitle = `${t('rep_transport')} — ${one.code} ${nm(one)}`;
+      $('#rep', el).innerHTML = `<div class="rep-sub"><strong>${esc(one.code)} — ${esc(nm(one))}</strong>${one.area ? ` · ${esc(one.area)}` : ''}${period} · ${esc(t('total'))}: <strong>${esc(money(total))}</strong></div>`
+        + table([t('po_doc'), t('date'), t('supplier'), t('unit_no'), t('item'), t('quantity'), t('unit'), t('unit_price'), t('value')],
+          lines.map(({ o, l, v }) => [o.number, { v: xlDate(o.order_date), d: dt(o.order_date) }, o.suppliers?.name ?? '', o.unit_id ? (unitById(o.unit_id)?.unit_no ?? '') : '',
+            nm(l.items), N(l.quantity, 3), l.unit || l.items?.unit || '', N(l.unit_price), N(v)]), [5, 7, 8],
+          [t('total'), '', '', '', '', num(lines.reduce((s2, x) => s2 + Number(x.l.quantity), 0), 3), '', '', money(total)]);
+      $$('#rep tbody tr', el).forEach((tr, i) => { if (!lines[i]) return; tr.style.cursor = 'pointer'; tr.onclick = () => { location.hash = `#/orders/${lines[i].o.id}`; }; });
+      return;
+    }
+    // all plots: one line per plot; a click opens that plot's details
+    const agg = new Map();
+    lines.forEach(({ o, l, v }) => {
+      const b = blds.find((x) => x.warehouse_id === o.warehouse_id); if (!b) return;
+      const a = agg.get(b.id) ?? { b, qty: 0, pos: new Set(), val: 0 };
+      a.qty += Number(l.quantity); a.pos.add(o.id); a.val += v; agg.set(b.id, a);
+    });
+    const list = [...agg.values()].sort((x, y) => y.val - x.val);
+    csvTitle = t('rep_transport');
+    $('#rep', el).innerHTML = `<div class="rep-sub">${esc(t('total'))}: <strong>${esc(money(total))}</strong>${period}</div>`
+      + table([t('plot_code'), t('building'), t('area'), t('quantity'), t('po_count'), t('value')],
+        list.map((a) => [a.b.code, nm(a.b), a.b.area ?? '', N(a.qty, 3), N(a.pos.size, 0), N(a.val)]), [3, 4, 5],
+        [t('total'), '', '', num(list.reduce((s2, a) => s2 + a.qty, 0), 3), num(list.reduce((s2, a) => s2 + a.pos.size, 0), 0), money(total)]);
+    $$('#rep tbody tr', el).forEach((tr, i) => { if (!list[i]) return; tr.style.cursor = 'pointer'; tr.onclick = () => { $('#tbld', el).value = String(list[i].b.id); run(); }; });
   }
   // ---- Units report (تقرير الوحدات): per plot, then per unit ----
   async function runUnits(from, to) {
