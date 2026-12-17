@@ -180,6 +180,7 @@ function invoiceFieldsHtml(rec = {}) {
 }
 function bindInvoiceFields(root) {
   $$('.inv-file input[type=file]', root).forEach((f) => {
+    if (f.multiple) { bindMultiPick(f); return; }
     f.onchange = () => {
       const files = [...f.files];
       if (files.some((x) => !/^(application\/pdf|image\/)/.test(x.type))) { toast(t('err_file_type'), true); f.value = ''; }
@@ -192,6 +193,27 @@ function bindInvoiceFields(root) {
     b.onclick = () => { const chip = b.closest('.proof-chip'); chip.classList.toggle('removed'); b.textContent = chip.classList.contains('removed') ? '↺' : '✕'; };
   });
   bindInvoiceLinks(root);
+}
+// a multi-file picker: each pick adds to the files already chosen; each chosen file has ✕
+function bindMultiPick(f) {
+  const box = f.closest('.inv-file');
+  let picked = [];
+  const render = () => {
+    const dt = new DataTransfer();
+    picked.forEach((x) => dt.items.add(x));
+    f.files = dt.files;
+    $('.inv-chosen', box).innerHTML = picked.map((x, i) => `<span class="proof-chip">✓ ${esc(x.name)} <button type="button" class="btn sm" data-pick-rm="${i}" title="${esc(t('remove_proof'))}">✕</button></span>`).join(' ');
+    $$('[data-pick-rm]', box).forEach((b) => { b.onclick = () => { picked.splice(Number(b.dataset.pickRm), 1); render(); }; });
+    const txt = $('.inv-pick-txt', box);
+    if (txt) txt.textContent = t(picked.length || $('.proof-chip[data-proof-path]', box) ? 'add_proof' : 'upload_proof');
+  };
+  f.onchange = () => {
+    const files = [...f.files].filter((x) => !picked.includes(x));
+    if (files.some((x) => !/^(application\/pdf|image\/)/.test(x.type))) toast(t('err_file_type'), true);
+    else if (files.some((x) => x.size > INV_MAX)) toast(t('err_file_big'), true);
+    else picked = picked.concat(files.filter((x) => !picked.some((y) => y.name === x.name && y.size === x.size)));
+    render();
+  };
 }
 // upload every chosen file to the private bucket → [{ path, name }]
 async function uploadDocs(input, prefix) {
@@ -216,7 +238,7 @@ const proofButtons = (rec, opts = {}) => {
 // the upload field of a form: saved files (each with ✕ to remove) + pick one or more new files
 const proofFieldHtml = (rec = {}) => `<div class="inv-file">
     ${proofFiles(rec).map((f) => `<span class="proof-chip" data-proof-path="${esc(f.path)}"><button type="button" class="btn sm" data-inv="${esc(f.path)}">🧾 ${esc(f.name || t('view_proof'))}</button><button type="button" class="btn sm" data-proof-rm title="${esc(t('remove_proof'))}">✕</button></span>`).join('')}
-    <label class="btn sm inv-pick">⤒ ${esc(t(proofFiles(rec).length ? 'add_proof' : 'upload_proof'))}
+    <label class="btn sm inv-pick">⤒ <span class="inv-pick-txt">${esc(t(proofFiles(rec).length ? 'add_proof' : 'upload_proof'))}</span>
       <input type="file" name="proof_file" accept=".pdf,image/*" multiple hidden></label>
     <span class="inv-chosen muted"></span>
   </div>`;
