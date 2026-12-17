@@ -202,8 +202,12 @@ function bindMultiPick(f) {
     const dt = new DataTransfer();
     picked.forEach((x) => dt.items.add(x));
     f.files = dt.files;
-    $('.inv-chosen', box).innerHTML = picked.map((x, i) => `<span class="proof-chip">✓ ${esc(x.name)} <button type="button" class="btn sm" data-pick-rm="${i}" title="${esc(t('remove_proof'))}">✕</button></span>`).join(' ');
-    $$('[data-pick-rm]', box).forEach((b) => { b.onclick = () => { picked.splice(Number(b.dataset.pickRm), 1); render(); }; });
+    $('.inv-chosen', box).innerHTML = picked.map((x, i) => `<span class="proof-chip">✓ <span class="pick-name" data-pick-i="${i}">${esc(x.name)}</span> <button type="button" class="btn sm" data-pick-rm="${i}" title="${esc(t('remove_proof'))}">✕</button></span>`).join(' ');
+    $$('[data-pick-rm]', box).forEach((b) => { b.onclick = () => { hideFilePreview(); picked.splice(Number(b.dataset.pickRm), 1); render(); }; });
+    $$('[data-pick-i]', box).forEach((n) => {
+      const file = picked[Number(n.dataset.pickI)];
+      hoverPreview(n, () => localUrl(file), file.type === 'application/pdf');
+    });
     const txt = $('.inv-pick-txt', box);
     if (txt) txt.textContent = t(picked.length || $('.proof-chip[data-proof-path]', box) ? 'add_proof' : 'upload_proof');
   };
@@ -233,11 +237,11 @@ const proofFiles = (rec = {}) => (Array.isArray(rec.proof_files) && rec.proof_fi
 // view buttons; opts.label replaces the text, opts.cls adds classes (e.g. no-print)
 const proofButtons = (rec, opts = {}) => {
   const fs = proofFiles(rec);
-  return fs.map((f, i) => `<button type="button" class="btn sm ${opts.cls ?? ''}" data-inv="${esc(f.path)}" title="${esc(f.name ?? '')}">🧾 ${esc(`${opts.label ?? t('view_proof')}${fs.length > 1 ? ` ${i + 1}` : ''}`)}</button>`).join(' ');
+  return fs.map((f, i) => `<button type="button" class="btn sm proof-file ${opts.cls ?? ''}" data-inv="${esc(f.path)}" title="${esc(f.name ?? '')}">🧾 ${esc(`${opts.label ?? t('view_proof')}${fs.length > 1 ? ` ${i + 1}` : ''}`)}</button>`).join(' ');
 };
 // the upload field of a form: saved files (each with ✕ to remove) + pick one or more new files
 const proofFieldHtml = (rec = {}) => `<div class="inv-file">
-    ${proofFiles(rec).map((f) => `<span class="proof-chip" data-proof-path="${esc(f.path)}"><button type="button" class="btn sm" data-inv="${esc(f.path)}">🧾 ${esc(f.name || t('view_proof'))}</button><button type="button" class="btn sm" data-proof-rm title="${esc(t('remove_proof'))}">✕</button></span>`).join('')}
+    ${proofFiles(rec).map((f) => `<span class="proof-chip" data-proof-path="${esc(f.path)}"><button type="button" class="btn sm proof-file" data-inv="${esc(f.path)}">🧾 ${esc(f.name || t('view_proof'))}</button><button type="button" class="btn sm" data-proof-rm title="${esc(t('remove_proof'))}">✕</button></span>`).join('')}
     <label class="btn sm inv-pick">⤒ <span class="inv-pick-txt">${esc(t(proofFiles(rec).length ? 'add_proof' : 'upload_proof'))}</span>
       <input type="file" name="proof_file" accept=".pdf,image/*" multiple hidden></label>
     <span class="inv-chosen muted"></span>
@@ -254,7 +258,41 @@ async function uploadDoc(input, prefix) {
   return { path, name: file.name };
 }
 function bindInvoiceLinks(root) {
-  $$('[data-inv]', root).forEach((b) => { b.onclick = () => openInvoice(b.dataset.inv); });
+  $$('[data-inv]', root).forEach((b) => { b.onclick = () => { hideFilePreview(); openInvoice(b.dataset.inv); }; });
+  $$('.proof-file[data-inv]', root).forEach((b) => hoverPreview(b, () => signedUrl(b.dataset.inv), /\.pdf$/i.test(b.dataset.inv)));
+}
+// ---- hover preview of a file (image or PDF) in a small floating box ----
+const signedCache = new Map();
+async function signedUrl(path) {
+  const c = signedCache.get(path);
+  if (c && c.until > Date.now()) return c.url;
+  const { data, error } = await sb.storage.from('invoices').createSignedUrl(path, 600);
+  if (error || !data?.signedUrl) return null;
+  signedCache.set(path, { url: data.signedUrl, until: Date.now() + 540000 });
+  return data.signedUrl;
+}
+const localUrls = new WeakMap();
+const localUrl = (file) => { if (!localUrls.has(file)) localUrls.set(file, URL.createObjectURL(file)); return localUrls.get(file); };
+let previewTok = 0;
+function hideFilePreview() { previewTok++; document.getElementById('file-preview')?.remove(); }
+function hoverPreview(el, getUrl, isPdf) {
+  if (!window.matchMedia('(hover: hover)').matches) return; // phones: tap opens the file as before
+  el.addEventListener('mouseenter', async () => {
+    const tok = ++previewTok;
+    const url = await getUrl();
+    if (!url || tok !== previewTok || !el.isConnected) return;
+    document.getElementById('file-preview')?.remove();
+    const box = document.createElement('div');
+    box.id = 'file-preview';
+    box.innerHTML = isPdf ? `<iframe src="${esc(url)}#toolbar=0&view=FitH"></iframe>` : `<img src="${esc(url)}" alt="">`;
+    const r = el.getBoundingClientRect();
+    const w = Math.min(360, window.innerWidth - 16), h = Math.min(isPdf ? 440 : 360, window.innerHeight - 16);
+    box.style.width = `${w}px`; box.style.maxHeight = `${h}px`; if (isPdf) box.style.height = `${h}px`;
+    box.style.left = `${Math.max(8, Math.min(r.left, window.innerWidth - w - 8))}px`;
+    box.style.top = `${r.bottom + 6 + h <= window.innerHeight ? r.bottom + 6 : Math.max(8, r.top - h - 6)}px`;
+    document.body.appendChild(box);
+  });
+  el.addEventListener('mouseleave', hideFilePreview);
 }
 async function openInvoice(path) {
   const w = window.open('', '_blank');
