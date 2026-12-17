@@ -3975,7 +3975,7 @@ async function pageOrders(el, id) {
       </select><input id="search" placeholder="${esc(t('search'))}"></div>
       <div class="table-wrap"><table><thead><tr>
         <th>${esc(t('number'))}</th><th>${esc(t('req_type'))}</th><th>${esc(t('order_date'))}</th><th>${esc(t('supplier'))}</th><th>${esc(t('warehouse'))}</th>
-        <th>${esc(t('expected_date'))}</th><th class="num">${esc(t('total'))}</th><th>${esc(t('status'))}</th><th>${esc(t('payment'))}</th></tr></thead>
+        <th>${esc(t('received_date'))}</th><th class="num">${esc(t('total'))}</th><th>${esc(t('status'))}</th><th>${esc(t('payment'))}</th></tr></thead>
         <tbody id="tbody"></tbody></table></div>
     </div>`;
   let list = rows;
@@ -3985,15 +3985,15 @@ async function pageOrders(el, id) {
     list = rows.filter((r) => (!st || r.status === st) && (!term || `${r.number} ${r.suppliers?.name}`.toLowerCase().includes(term)));
     $('#tbody', el).innerHTML = list.length ? list.map((r) => `<tr style="cursor:pointer" data-id="${r.id}">
       <td><strong>${esc(r.number)}</strong></td><td>${rtBadge(r.request_type) || '—'}</td><td>${esc(dt(r.order_date))}</td><td>${esc(r.suppliers?.name)}</td>
-      <td>${esc(nm(r.warehouses))}${r.unit_id ? `<br><small class="muted">${esc(t('bunit'))}: ${esc(unitLabel(unitById(r.unit_id)))}</small>` : ''}</td><td>${esc(dt(r.expected_date))}</td><td class="num">${num(poTotal(r.purchase_order_lines))}</td>
+      <td>${esc(nm(r.warehouses))}${r.unit_id ? `<br><small class="muted">${esc(t('bunit'))}: ${esc(unitLabel(unitById(r.unit_id)))}</small>` : ''}</td><td>${r.received_date ? esc(dt(r.received_date)) : '—'}</td><td class="num">${num(poTotal(r.purchase_order_lines))}</td>
       <td>${badge(r.status)}</td><td>${r.payment_method ? `<small>${esc(t(`pm_${r.payment_method}`))}</small> ` : ''}${paidBadge(r)}</td></tr>`).join('') : `<tr><td colspan="99" class="empty">${esc(t('no_data'))}</td></tr>`;
   };
   draw();
   $('#f-st', el).onchange = draw; $('#search', el).oninput = draw;
   $('#tbody', el).onclick = (e) => { const tr = e.target.closest('tr[data-id]'); if (tr) location.hash = `#/orders/${tr.dataset.id}`; };
   $('#csv', el).onclick = () => downloadExcel('purchase_orders',
-    [t('number'), t('req_type'), t('order_date'), t('supplier'), t('warehouse'), t('total'), t('status'), t('pay_method'), t('cheque_no'), t('pay_status')],
-    list.map((r) => [r.number, r.request_type ? t(`rt_${r.request_type}`) : '', r.order_date, r.suppliers?.name, nm(r.warehouses), poTotal(r.purchase_order_lines), t(`st_${r.status}`),
+    [t('number'), t('req_type'), t('order_date'), t('supplier'), t('warehouse'), t('received_date'), t('total'), t('status'), t('pay_method'), t('cheque_no'), t('pay_status')],
+    list.map((r) => [r.number, r.request_type ? t(`rt_${r.request_type}`) : '', r.order_date, r.suppliers?.name, nm(r.warehouses), r.received_date ?? '', poTotal(r.purchase_order_lines), t(`st_${r.status}`),
       r.payment_method ? t(`pm_${r.payment_method}`) : '', r.cheque_no ?? '', t(r.paid ? 'paid_yes' : 'paid_no')]), t('orders'));
   $('#add', el)?.addEventListener('click', async () => {
     const newId = await orderForm();
@@ -4014,7 +4014,6 @@ function orderForm(po = null, preset = {}) {
         ${unitFieldHtml()}
         ${reqTypeField(po?.request_type ?? preset.request_type ?? '', !po?.request_id)}
         <label class="field req"><span>${esc(t('order_date'))}</span><input type="date" name="order_date" value="${esc(po?.order_date ?? today())}" required></label>
-        <label class="field"><span>${esc(t('expected_date'))}</span><input type="date" name="expected_date" value="${esc(po?.expected_date ?? '')}"></label>
         <label class="field full"><span>${esc(t('notes'))}</span><input name="notes" value="${esc(po?.notes ?? '')}"></label></div>
       ${invoiceFieldsHtml(po ?? {})}
       ${paymentFieldsHtml(po ?? {})}
@@ -4047,7 +4046,7 @@ function orderForm(po = null, preset = {}) {
         supplier_id: Number(form.supplier_id.value), warehouse_id: Number(form.warehouse_id.value),
         unit_id: form.unit_id?.value ? Number(form.unit_id.value) : null,
         request_type: form.request_type.value || null,
-        order_date: form.order_date.value, expected_date: form.expected_date.value || null, notes: form.notes.value.trim() || null,
+        order_date: form.order_date.value, expected_date: po?.expected_date ?? null, notes: form.notes.value.trim() || null,
       };
       if (admin) {
         await q(sb.rpc('admin_update_po', { p_id: po.id, p_head: head, p_lines: lines }));
@@ -4302,7 +4301,7 @@ async function buildPoPdf(po) {
       [t('supplier'), `${po.suppliers?.name ?? ''}${po.suppliers?.phone ? `  ${po.suppliers.phone}` : ''}`],
       [t('order_date'), dt(po.order_date)],
       ...deliveryMeta(po).slice(0, 1),
-      [t('expected_date'), po.expected_date ? dt(po.expected_date) : '—'],
+      [t('received_date'), po.received_date ? dt(po.received_date) : '—'],
       ...deliveryMeta(po).slice(1),
       ...(po.request_type ? [[t('req_type'), t(`rt_${po.request_type}`)]] : []),
       ...(po.purchase_requests?.number ? [[t('request_doc'), po.purchase_requests.number]] : []),
@@ -4427,7 +4426,6 @@ function poDeliveryInfo(po) {
     `${t('deliver_to')}: ${nm(po.warehouses)}${u ? ` — ${t('bunit')} ${u.unit_no}` : ''}`,
     b && bAddress(b) ? `${t('address')}: ${bAddress(b)}` : '',
     b?.guard_phone ? `${t('engineer')}: ${b.engineer ?? ''} ${b.guard_phone}`.trim() : '',
-    po.expected_date ? `${t('expected_date')}: ${dt(po.expected_date)}` : '',
   ];
 }
 function poSupplierMessage(po) {
@@ -4497,7 +4495,7 @@ async function pageOrderDetail(el, id) {
       ${po.warehouses?.kind === 'site' ? `<div><small>${esc(t('pr_dest'))}</small>${esc(destText(po))}</div>` : ''}
       <div><small>${esc(t('req_type'))}</small>${rtBadge(po.request_type) || '—'}</div>
       <div><small>${esc(t('order_date'))}</small>${esc(dt(po.order_date))}</div>
-      <div><small>${esc(t('expected_date'))}</small>${esc(dt(po.expected_date))}</div>
+      <div><small>${esc(t('received_date'))}</small>${po.received_date ? esc(dt(po.received_date)) : '—'}</div>
       ${invoiceMeta(po)}
       ${paymentMeta(po)}
       ${po.purchase_requests ? `<div><small>${esc(t('request_doc'))}</small><a href="#/requests/${po.request_id}">${esc(po.purchase_requests.number)}</a></div>` : ''}

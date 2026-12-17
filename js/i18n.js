@@ -32,7 +32,7 @@ export const dict = {
     unit_cost: 'تكلفة الوحدة', contact_person: 'الشخص المسؤول', phone: 'الهاتف', address: 'العنوان',
     tax_number: 'الرقم الضريبي', item: 'الصنف', warehouse: 'المخزن', quantity: 'الكمية', value: 'القيمة',
     date: 'التاريخ', type: 'النوع', user: 'المستخدم', role: 'الدور', status: 'الحالة', number: 'الرقم',
-    supplier: 'المورد', needed_by: 'مطلوب بتاريخ', order_date: 'تاريخ الأمر', expected_date: 'تاريخ التوريد المتوقع',
+    supplier: 'المورد', needed_by: 'مطلوب بتاريخ', order_date: 'تاريخ الأمر', expected_date: 'تاريخ التوريد المتوقع', received_date: 'تاريخ الاستلام',
     unit_price: 'سعر الوحدة', received: 'المستلم', remaining: 'المتبقي', lines: 'البنود', add_line: 'إضافة بند',
     from_wh: 'من مخزن', to_wh: 'إلى مخزن', note: 'ملاحظة', available: 'المتاح',
     // movements
@@ -274,7 +274,7 @@ export const dict = {
     unit_cost: 'Unit cost', contact_person: 'Contact person', phone: 'Phone', address: 'Address',
     tax_number: 'Tax number', item: 'Item', warehouse: 'Warehouse', quantity: 'Quantity', value: 'Value',
     date: 'Date', type: 'Type', user: 'User', role: 'Role', status: 'Status', number: 'Number',
-    supplier: 'Supplier', needed_by: 'Needed by', order_date: 'Order date', expected_date: 'Expected date',
+    supplier: 'Supplier', needed_by: 'Needed by', order_date: 'Order date', expected_date: 'Expected date', received_date: 'Received date',
     unit_price: 'Unit price', received: 'Received', remaining: 'Remaining', lines: 'Lines', add_line: 'Add line',
     from_wh: 'From warehouse', to_wh: 'To warehouse', note: 'Note', available: 'Available',
     mv_receipt: 'Receipt', mv_issue: 'Issue', mv_transfer_in: 'Transfer in', mv_transfer_out: 'Transfer out',
