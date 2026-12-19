@@ -4632,9 +4632,9 @@ async function pageOrderDetail(el, id) {
     const ok = await openModal({
       title: `${t('receive')} — ${l.items.sku} ${nm(l.items)}`,
       body: `<label class="field req"><span>${esc(t('receive_qty'))} (${esc(t('remaining'))}: ${num(rem, 3)})</span>
-        <input name="qty" type="number" step="any" min="0" max="${rem}" value="${rem}" required></label>
+        <input name="qty" type="number" inputmode="decimal" step="any" min="0" max="${rem}" value="" placeholder="0" required></label>
         <label class="field"><span>${esc(t('note'))}</span><input name="note"></label>`,
-      onSubmit: async (f) => q(sb.rpc('receive_po_line', { p_line_id: l.id, p_qty: Number(f.qty.value), p_note: f.note.value.trim() || null })).then(() => true),
+      onSubmit: async (f) => !(Number(f.qty.value) > 0) ? (toast(t('recv_nothing'), true), false) : q(sb.rpc('receive_po_line', { p_line_id: l.id, p_qty: Number(f.qty.value), p_note: f.note.value.trim() || null })).then(() => true),
     });
     if (ok) { toast(t('saved')); refresh(); }
   }; });
@@ -4739,7 +4739,8 @@ async function pageOrderDetail(el, id) {
         toast(t('deleted')); location.hash = '#/orders'; return;
       }
       if (act === 'receive_all') {
-        // receiving screen: items and quantities only (no prices); qty cannot exceed what remains on the PO
+        // receiving screen: items and quantities only (no prices); qty cannot exceed what remains on the PO.
+        // Quantities start empty so the storekeeper types what actually arrived (an empty line = nothing received).
         const rows = po.purchase_order_lines.map((l, i) => ({ l, n: i + 1, rem: Number(l.quantity) - Number(l.received_qty) })).filter((x) => x.rem > 0);
         const ok = await openModal({
           title: `${t('receive')} — ${po.number}`, wide: true, submitLabel: t('recv_confirm'),
@@ -4748,13 +4749,13 @@ async function pageOrderDetail(el, id) {
               <th class="num">${esc(t('quantity'))}</th><th>${esc(t('unit'))}</th><th class="num">${esc(t('receive_qty'))}</th></tr></thead><tbody>
               ${rows.map((x) => `<tr><td class="ln">${x.n}</td><td>${esc(x.l.items.sku)} — ${esc(nm(x.l.items))}</td>
                 <td class="num">${num(x.rem, 3)}</td><td>${esc(x.l.unit || x.l.items.unit)}</td>
-                <td class="num"><input name="rq" data-line="${x.l.id}" data-max="${x.rem}" type="number" inputmode="decimal" step="any" min="0" max="${x.rem}" value="${x.rem}" style="width:90px"></td></tr>`).join('')}
+                <td class="num"><input name="rq" data-line="${x.l.id}" data-max="${x.rem}" type="number" inputmode="decimal" step="any" min="0" max="${x.rem}" value="" placeholder="0" style="width:90px"></td></tr>`).join('')}
             </tbody></table></div>
             <label class="field"><span>${esc(t('note'))}</span><input name="note"></label>`,
           onOpen: (f) => { $$('[name=rq]', f).forEach((inp) => { inp.addEventListener('input', () => {
             const max = Number(inp.dataset.max);
             if (Number(inp.value) > max) { inp.value = max; toast(`${t('recv_over')} (${num(max, 3)})`, true); }
-            if (Number(inp.value) < 0) inp.value = 0;
+            if (inp.value !== '' && Number(inp.value) < 0) inp.value = 0;
           }); }); },
           onSubmit: async (f) => {
             const lines = $$('[name=rq]', f).map((inp) => ({ line_id: Number(inp.dataset.line), qty: Number(inp.value || 0), max: Number(inp.dataset.max) }));
