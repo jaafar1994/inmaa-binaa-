@@ -509,7 +509,7 @@ tr.imp-skip td { color: var(--muted); }
 @media screen and (max-width: 380px) { #lang-btn { font-size: calc(12px * var(--fs, 1)); padding: 6px 7px; } }
 .sig-grid { grid-template-columns: repeat(var(--sig-cols, 4), minmax(0, 1fr)); }
 @media screen and (max-width: 760px) { .sig-grid { grid-template-columns: 1fr 1fr; } }
-@media print { .sig-grid { grid-template-columns: repeat(var(--sig-cols, 4), minmax(0, 1fr)) !important; } }
+@media print { .sig-grid { grid-template-columns: repeat(var(--sig-pcols, var(--sig-cols, 4)), minmax(0, 1fr)) !important; } }
 
 /* =====================================================================
    Print: A4, compact, purchase order + signatures on one page
