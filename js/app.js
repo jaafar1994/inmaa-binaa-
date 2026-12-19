@@ -5617,11 +5617,12 @@ async function pageUsers(el) {
     <div class="page-head"><h1>${esc(t('users'))}</h1><span class="presence on big" id="online-count"><i></i>${esc(t('online_count'))}: ${onlineCount(rows)}</span>
       ${state.profile.role === 'admin' ? `<button class="btn" id="domains">🌐 ${esc(t('allowed_domains'))}</button>` : ''}</div>
     <div class="card"><div class="table-wrap"><table><thead><tr>
-      <th>${esc(t('presence'))}</th><th>${esc(t('full_name'))}</th><th>${esc(t('email'))}</th><th>${esc(t('whatsapp'))}</th><th>${esc(t('role'))}</th><th>${esc(t('active'))}</th><th>${esc(t('permissions'))}</th><th>${esc(t('signature'))}</th><th>${esc(t('date'))}</th><th></th>
+      <th>${esc(t('presence'))}</th><th>${esc(t('full_name'))}</th><th>${esc(t('email'))}</th><th>${esc(t('grg_dir'))}</th><th>${esc(t('whatsapp'))}</th><th>${esc(t('role'))}</th><th>${esc(t('active'))}</th><th>${esc(t('permissions'))}</th><th>${esc(t('signature'))}</th><th>${esc(t('date'))}</th><th></th>
     </tr></thead><tbody>
       ${rows.map((u) => `<tr data-id="${u.id}">
         <td class="presence-cell">${lastSeenHtml(u.id === state.session.user.id ? new Date().toISOString() : u.last_seen_at)}</td>
         <td><input name="full_name" value="${esc(u.full_name)}" style="min-width:140px"></td><td>${esc(u.email)}</td>
+        <td class="grg-cell"><span class="muted">…</span></td>
         <td><input name="whatsapp" type="tel" dir="ltr" placeholder="9xxxxxxx" value="${esc(u.whatsapp ?? '')}" style="min-width:130px"></td>
         <td><select name="role" style="min-width:140px">${ROLES.map((r) => `<option value="${r}" ${u.role === r ? 'selected' : ''}>${esc(t(`role_${r}`))}</option>`).join('')}</select></td>
         <td><input type="checkbox" name="active" ${u.active ? 'checked' : ''} style="width:auto"></td>
@@ -5666,6 +5667,15 @@ async function pageUsers(el) {
 // Fill missing names / WhatsApp numbers of users from the GRG employee directory (matched by e-mail) and save them.
 async function grgSyncUsers(el, rows) {
   const list = await grgDirectory();
+  // GRG column: show the matched employee's job title / department / company
+  rows.forEach((u) => {
+    const c = $(`tr[data-id="${u.id}"] .grg-cell`, el);
+    if (!c) return;
+    const emp = list.length ? grgFind(list, u.email) : null;
+    c.innerHTML = emp
+      ? `<span class="badge ok">✓ ${esc(t('grg_linked'))}</span><br><small>${esc([emp.job_title, emp.department, emp.company].filter(Boolean).join(' · '))}</small>`
+      : `<span class="muted">${esc(list.length ? t('grg_not_found') : '—')}</span>`;
+  });
   if (!list.length) return;
   let n = 0;
   for (const u of rows) {
