@@ -191,6 +191,7 @@ label.check input { width: auto; accent-color: var(--primary); }
 .table-wrap { overflow-x: auto; }
 table { width: 100%; border-collapse: collapse; }
 th, td { padding: 11px 13px; text-align: start; border-bottom: 1px solid #efe6d4; white-space: nowrap; }
+.users-tbl th, .users-tbl td { padding: 10px 7px; }
 th { font-size: calc(12.5px * var(--fs, 1)); color: #5d5446; font-weight: 700; background: var(--sand-soft); }
 tbody tr { transition: background .12s; }
 tbody tr:hover { background: #fbf6ea; }
