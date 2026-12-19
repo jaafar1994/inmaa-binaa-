@@ -4032,16 +4032,19 @@ function adminPrForm(r) {
 }
 
 // Approval signatures block (printed on purchase orders created from a request)
-async function approvalSignatures(requestId) {
+async function approvalSignatures(requestId, printAll = false) {
   const ev = await q(sb.from('purchase_request_events').select('action, created_at, profiles(full_name, signature)').eq('request_id', requestId).order('id'));
   const last = (a) => [...ev].reverse().find((e) => e.action === a);
   const boxes = [['sig_requester', last('submit')], ['sig_purchasing', last('price')], ['sig_gm', last('gm_approve')], ['sig_finance', last('fin_approve')], ['sig_final', last('final_approve')]];
-  // all shown on screen; when printing only the purchasing manager's (final approval; pricing step if there is none)
+  // all shown on screen; when printing only the purchasing manager's (final approval; pricing step if there is none),
+  // except a fully received order, which prints every signature that was actually given
   const keep = last('final_approve') ? 'sig_final' : 'sig_purchasing';
-  return sigGrid(boxes.map(([k, e]) => ({ label: t(k), name: e?.profiles?.full_name, sig: e?.profiles?.signature, at: e?.created_at, noPrint: k !== keep })));
+  return sigGrid(boxes.map(([k, e]) => ({ label: t(k), name: e?.profiles?.full_name, sig: e?.profiles?.signature, at: e?.created_at, noPrint: printAll ? !e : k !== keep })), printAll);
 }
-function sigGrid(boxes) {
-  return `<div class="sig-grid" style="--sig-cols:${boxes.length}">${boxes.map((b) => `<div class="sig${b.noPrint ? ' no-print' : ''}">
+// fitPrint: printed boxes share the full row (columns = boxes that are printed, not all boxes)
+function sigGrid(boxes, fitPrint = false) {
+  const pcols = fitPrint ? `;--sig-pcols:${Math.max(1, boxes.filter((b) => !b.noPrint).length)}` : '';
+  return `<div class="sig-grid" style="--sig-cols:${boxes.length}${pcols}">${boxes.map((b) => `<div class="sig${b.noPrint ? ' no-print' : ''}">
     <small>${esc(b.label)}</small><strong>${esc(b.name ?? '—')}</strong>
     <span>${esc(b.at ? dt(b.at, true) : '')}</span>
     <div class="sig-img">${b.sig ? `<img src="${esc(b.sig)}" alt="">` : ''}</div>
@@ -4414,11 +4417,15 @@ async function buildPoPdf(po) {
   if (po.request_id) {
     const ev = await q(sb.from('purchase_request_events').select('action, created_at, profiles(full_name, signature)').eq('request_id', po.request_id).order('id'));
     const last = (a) => [...ev].reverse().find((e) => e.action === a);
-    // only the purchasing manager's signature (final approval; pricing step if there is none)
-    sigs = [last('final_approve') ? ['sig_final', last('final_approve')] : ['sig_purchasing', last('price')]]
+    // only the purchasing manager's signature (final approval; pricing step if there is none);
+    // a fully received order carries every signature that was given
+    sigs = (po.status === 'received'
+      ? [['sig_requester', last('submit')], ['sig_purchasing', last('price')], ['sig_gm', last('gm_approve')], ['sig_finance', last('fin_approve')], ['sig_final', last('final_approve')]].filter(([, e]) => e)
+      : [last('final_approve') ? ['sig_final', last('final_approve')] : ['sig_purchasing', last('price')]])
       .map(([k, e]) => ({ label: t(k), name: e?.profiles?.full_name, sig: e?.profiles?.signature, at: e?.created_at }));
   } else {
     sigs = [{ label: t('sig_created'), name: po.creator?.full_name, sig: po.creator?.signature, at: po.created_at }];
+    if (po.status === 'received' && po.approver) sigs.push({ label: t('sig_gm'), name: po.approver.full_name, sig: po.approver.signature });
   }
   const ls = po.purchase_order_lines;
   return renderDocPdf({
@@ -4642,9 +4649,9 @@ async function pageOrderDetail(el, id) {
       <tr><td colspan="5">${esc(t('po_discount'))}</td><td class="num">- ${esc(money(po.discount))}</td><td colspan="3" class="no-print"></td></tr>` : ''}
       <tr><td colspan="5">${esc(t(Number(po.discount) > 0 ? 'po_net' : 'total'))}</td><td class="num">${esc(money(poNet(po)))}</td><td colspan="3" class="no-print"></td></tr></tfoot>
     </table></div></div>
-    <div style="margin-top:16px">${po.request_id ? await approvalSignatures(po.request_id)
+    <div style="margin-top:16px">${po.request_id ? await approvalSignatures(po.request_id, s === 'received')
       : sigGrid([{ label: t('sig_created'), name: po.creator?.full_name, sig: po.creator?.signature, at: po.created_at },
-        { label: t('sig_gm'), name: po.approver?.full_name, sig: po.approver?.signature, noPrint: true }])}</div>
+        { label: t('sig_gm'), name: po.approver?.full_name, sig: po.approver?.signature, noPrint: !(s === 'received' && po.approver) }])}</div>
     ${returns.length ? `<div class="card card-pad no-print" style="margin-top:16px"><h3>↩ ${esc(t('ret_docs'))}</h3>
       <div class="table-wrap"><table><thead><tr><th>${esc(t('ret_doc'))}</th><th>${esc(t('date'))}</th><th>${esc(t('invoice_no'))}</th>
         <th class="num">${esc(t('lines'))}</th><th class="num">${esc(t('total'))}</th><th></th></tr></thead><tbody>
