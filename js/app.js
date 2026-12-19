@@ -3538,8 +3538,8 @@ async function pageRfq(el, id) {
   }); });
 }
 
-// اسم بدائرة الحرف الأول (نفس شكل جداول التقارير)
-const rmUser = (name) => name ? `<span class="rm-sup"><span class="rm-av">${esc((String(name).trim()[0] || '؟').toUpperCase())}</span><strong>${esc(name)}</strong></span>` : '—';
+// اسم مقدّم الطلب أو المورد بخط عريض (بدون دائرة الحرف الأول)
+const rmUser = (name) => name ? `<strong>${esc(name)}</strong>` : '—';
 
 async function pageRequests(el, id) {
   if (id) return pageRequestDetail(el, Number(id));
