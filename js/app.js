@@ -3538,6 +3538,9 @@ async function pageRfq(el, id) {
   }); });
 }
 
+// اسم بدائرة الحرف الأول (نفس شكل جداول التقارير)
+const rmUser = (name) => name ? `<span class="rm-sup"><span class="rm-av">${esc((String(name).trim()[0] || '؟').toUpperCase())}</span><strong>${esc(name)}</strong></span>` : '—';
+
 async function pageRequests(el, id) {
   if (id) return pageRequestDetail(el, Number(id));
   const [rows, rfqs] = await Promise.all([
@@ -3564,7 +3567,7 @@ async function pageRequests(el, id) {
       <button data-tab="all">${esc(t('tab_all'))} (${rows.length})</button>
       <button data-tab="rfq">📋 ${esc(t('rfqs_tab'))} (${rfqs.length})</button>`}
     </div>
-    <div class="card"><div class="table-wrap"><table><thead><tr>
+    <div class="card"><div class="table-wrap"><table class="rep-modern"><thead><tr>
       <th>${esc(t('number'))}</th><th>${esc(t('req_type'))}</th><th>${esc(t('date'))}</th><th>${esc(t('requested_by'))}</th><th>${esc(t('deliver_to'))}</th>
       <th>${esc(t('supplier'))}</th><th class="num">${esc(t('lines'))}</th><th class="num">${esc(t('total'))}</th><th>${esc(t('status'))}</th></tr></thead>
       <tbody id="tbody"></tbody></table></div></div>`;
@@ -3575,8 +3578,8 @@ async function pageRequests(el, id) {
       $('thead', el).innerHTML = `<tr><th>${esc(t('number'))}</th><th>${esc(t('date'))}</th><th>${esc(t('requested_by'))}</th><th>${esc(t('deliver_to'))}</th>
         <th class="num">${esc(t('lines'))}</th><th>${esc(t('rfq_suppliers_short'))}</th><th>${esc(t('status'))}</th></tr>`;
       $('#tbody', el).innerHTML = rfqs.length ? rfqs.map((x) => `<tr style="cursor:pointer" data-rfq="${x.id}">
-        <td><strong>${esc(x.number)}</strong></td><td>${esc(dt(x.created_at))}</td><td>${esc(x.creator?.full_name ?? '')}</td>
-        <td>${esc(x.warehouses ? whLabel(x.warehouses) : '')}${x.unit_id ? `<br><small class="muted">${esc(t('bunit'))}: ${esc(unitLabel(unitById(x.unit_id)))}</small>` : ''}</td>
+        <td><strong>${esc(x.number)}</strong></td><td><span class="rm-date">${esc(dt(x.created_at))}</span></td><td>${rmUser(x.creator?.full_name)}</td>
+        <td>${x.warehouses ? `<span class="rm-place">${esc(whLabel(x.warehouses))}</span>` : ''}${x.unit_id ? `<br><small class="muted">${esc(t('bunit'))}: ${esc(unitLabel(unitById(x.unit_id)))}</small>` : ''}</td>
         <td class="num">${x.rfq_lines.length}</td><td>${x.rfq_suppliers.length ? `${x.rfq_suppliers.length} — ${esc(t('rfq_quoted'))}: ${x.rfq_suppliers.filter((s) => s.quoted_at).length}` : `<span class="muted">${esc(t('rfq_wait_purchasing'))}</span>`}</td>
         <td>${rfqBadge(x.status)}</td></tr>`).join('') : `<tr><td colspan="99" class="empty">${esc(t('no_data'))}</td></tr>`;
       return;
@@ -3584,10 +3587,10 @@ async function pageRequests(el, id) {
     $('thead', el).innerHTML = prHead;
     const list = rows.filter((r) => tab === 'all' || (tab === 'open' ? PR_OPEN.includes(r.status) : tab === 'drafts' ? r.status === 'draft' : inbox.includes(r.status)));
     $('#tbody', el).innerHTML = list.length ? list.map((r) => `<tr style="cursor:pointer" data-id="${r.id}" class="${inbox.includes(r.status) ? 'row-attn' : ''}">
-      <td><strong>${esc(r.number)}</strong></td><td>${rtBadge(r.request_type) || '—'}</td><td>${esc(dt(r.created_at))}</td><td>${esc(r.requester?.full_name)}</td>
-      <td>${esc(r.warehouses ? whLabel(r.warehouses) : '')}${r.unit_id ? `<br><small class="muted">${esc(t('bunit'))}: ${esc(unitLabel(unitById(r.unit_id)))}</small>` : ''}</td><td>${esc(r.suppliers?.name ?? '—')}</td>
+      <td><strong>${esc(r.number)}</strong></td><td>${rtBadge(r.request_type) || '—'}</td><td><span class="rm-date">${esc(dt(r.created_at))}</span></td><td>${rmUser(r.requester?.full_name)}</td>
+      <td>${r.warehouses ? `<span class="rm-place">${esc(whLabel(r.warehouses))}</span>` : ''}${r.unit_id ? `<br><small class="muted">${esc(t('bunit'))}: ${esc(unitLabel(unitById(r.unit_id)))}</small>` : ''}</td><td>${esc(r.suppliers?.name ?? '—')}</td>
       <td class="num">${r.purchase_request_lines.length}</td>
-      <td class="num">${prTotal(r.purchase_request_lines) ? num(prTotal(r.purchase_request_lines)) : '—'}</td>
+      <td class="num">${prTotal(r.purchase_request_lines) ? `<span class="rm-num">${num(prTotal(r.purchase_request_lines))}</span>` : '—'}</td>
       <td>${prBadge(r.status)}</td></tr>`).join('') : `<tr><td colspan="99" class="empty">${esc(t('no_data'))}</td></tr>`;
   };
   draw();
@@ -4058,7 +4061,7 @@ async function pageOrders(el, id) {
       <div class="toolbar"><select id="f-st"><option value="">${esc(t('status'))}: ${esc(t('all'))}</option>
         ${['draft', 'approved', 'sent', 'partially_received', 'received', 'cancelled'].map((s) => `<option value="${s}">${esc(t(`st_${s}`))}</option>`).join('')}
       </select><input id="search" placeholder="${esc(t('search'))}"></div>
-      <div class="table-wrap"><table><thead><tr>
+      <div class="table-wrap"><table class="rep-modern"><thead><tr>
         <th>${esc(t('number'))}</th><th>${esc(t('req_type'))}</th><th>${esc(t('order_date'))}</th><th>${esc(t('supplier'))}</th><th>${esc(t('warehouse'))}</th>
         <th>${esc(t('received_date'))}</th><th class="num">${esc(t('total'))}</th><th>${esc(t('status'))}</th><th>${esc(t('payment'))}</th></tr></thead>
         <tbody id="tbody"></tbody></table></div>
@@ -4069,8 +4072,8 @@ async function pageOrders(el, id) {
     const term = $('#search', el).value.trim().toLowerCase();
     list = rows.filter((r) => (!st || r.status === st) && (!term || `${r.number} ${r.suppliers?.name}`.toLowerCase().includes(term)));
     $('#tbody', el).innerHTML = list.length ? list.map((r) => `<tr style="cursor:pointer" data-id="${r.id}">
-      <td><strong>${esc(r.number)}</strong></td><td>${rtBadge(r.request_type) || '—'}</td><td>${esc(dt(r.order_date))}</td><td>${esc(r.suppliers?.name)}</td>
-      <td>${esc(nm(r.warehouses))}${r.unit_id ? `<br><small class="muted">${esc(t('bunit'))}: ${esc(unitLabel(unitById(r.unit_id)))}</small>` : ''}</td><td>${r.received_date ? esc(dt(r.received_date)) : '—'}</td><td class="num">${num(poNet(r))}</td>
+      <td><strong>${esc(r.number)}</strong></td><td>${rtBadge(r.request_type) || '—'}</td><td><span class="rm-date">${esc(dt(r.order_date))}</span></td><td>${rmUser(r.suppliers?.name)}</td>
+      <td>${r.warehouses ? `<span class="rm-place">${esc(nm(r.warehouses))}</span>` : ''}${r.unit_id ? `<br><small class="muted">${esc(t('bunit'))}: ${esc(unitLabel(unitById(r.unit_id)))}</small>` : ''}</td><td>${r.received_date ? `<span class="rm-date">${esc(dt(r.received_date))}</span>` : '—'}</td><td class="num"><span class="rm-num">${num(poNet(r))}</span></td>
       <td>${badge(r.status)}</td><td>${r.payment_method ? `<small>${esc(t(`pm_${r.payment_method}`))}</small> ` : ''}${paidBadge(r)}</td></tr>`).join('') : `<tr><td colspan="99" class="empty">${esc(t('no_data'))}</td></tr>`;
   };
   draw();
