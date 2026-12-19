@@ -118,6 +118,8 @@ function errMsg(e) {
   const dupName = m.match(/DUP_ITEM_NAME:(\S*)/);
   if (dupName) return `${t('dup_name_err')}: ${dupName[1]}`;
   if (m.includes('DUP_ITEM_SKU')) return t('err_DUP_ITEM_SKU');
+  if (m.includes('DUP_UNIT_TYPE') || m.includes('unit_types_name_uq')) return t('err_DUP_UNIT_TYPE');
+  if (m.includes('UNIT_TYPE_REQUIRED')) return t('err_required');
   if (m.includes('DUP_UNIT') || m.includes('measure_units_name_uq')) return t('err_DUP_UNIT');
   if (m.includes('UNIT_NAME_REQUIRED')) return t('err_required');
   if (m.includes('ITEM_NAME_REQUIRED')) return t('err_required');
@@ -796,7 +798,7 @@ function readFields(form, fields) {
 //  Reference data (cached lookups)
 // =====================================================================
 async function loadRefs() {
-  const [warehouses, categories, items, suppliers, buildings, priceRows, bunits, warranties, supplierItems, munits, unitItems] = await Promise.all([
+  const [warehouses, categories, items, suppliers, buildings, priceRows, bunits, warranties, supplierItems, munits, unitItems, utypes] = await Promise.all([
     q(sb.from('warehouses').select('*').order('code')),
     q(sb.from('categories').select('*').order('name_ar')),
     q(sb.from('items').select('*').order('sku')).then(sortSku),
@@ -808,9 +810,10 @@ async function loadRefs() {
     q(sb.from('supplier_items').select('supplier_id, item_id, last_price, last_date')),
     q(sb.from('measure_units').select('id, name_ar').order('id')).catch(() => []),
     q(sb.from('unit_items').select('*').order('id')).catch(() => []),
+    q(sb.from('unit_types').select('id, name_ar').order('id')).catch(() => []),
   ]);
   const priceStats = Object.fromEntries(priceRows.map((r) => [r.item_id, r]));
-  Object.assign(state.refs, { warehouses, categories, items, suppliers, buildings, priceStats, bunits, warranties, supplierItems, munits, unitItems });
+  Object.assign(state.refs, { warehouses, categories, items, suppliers, buildings, priceStats, bunits, warranties, supplierItems, munits, unitItems, utypes });
 }
 // items a supplier is known to sell
 const supplierItemIds = (sid) => new Set(state.refs.supplierItems.filter((x) => x.supplier_id === Number(sid)).map((x) => x.item_id));
@@ -894,7 +897,7 @@ const unitsOfWh = (whId) => {
   const b = state.refs.buildings.find((x) => String(x.warehouse_id) === String(whId));
   return b ? state.refs.bunits.filter((u) => u.building_id === b.id) : [];
 };
-const unitLabel = (u) => (u ? `${u.unit_no} — ${t(`ut_${u.unit_type}`)}${u.floor ? ` · ${u.floor}` : ''}` : '');
+const unitLabel = (u) => (u ? `${u.unit_no} — ${utLabel(u.unit_type)}${u.floor ? ` · ${u.floor}` : ''}` : '');
 const unitById = (id) => state.refs.bunits?.find((u) => u.id === Number(id));
 // A <select name="unit_id"> that follows the chosen warehouse; hidden when the warehouse is not a plot with units
 function unitFieldHtml() {
@@ -1759,9 +1762,55 @@ function sendPlotLocation(b) {
 }
 
 const UNIT_TYPES = ['apartment', 'floor', 'shop', 'office', 'basement', 'annex', 'roof', 'other'];
+// fixed types (stored as a key) + types added by users (unit_types, stored by their name)
+const allUnitTypes = () => [...UNIT_TYPES, ...(state.refs.utypes ?? []).map((x) => x.name_ar)];
+const utLabel = (v) => (UNIT_TYPES.includes(v) ? t(`ut_${v}`) : (v ?? ''));
+const ADD_UTYPE = '__add_utype__';
+function unitTypeOptions(current) {
+  const v = current || 'apartment';
+  const all = allUnitTypes();
+  const list = all.includes(v) ? all : [...all, v]; // keep an older type when editing
+  return list.map((x) => `<option value="${esc(x)}" ${x === v ? 'selected' : ''}>${esc(utLabel(x))}</option>`).join('')
+    + (can('buildings') || can('buildings_edit') ? `<option value="${ADD_UTYPE}">➕ ${esc(t('qa_add_utype'))}</option>` : '');
+}
+async function quickAddUnitType() {
+  return openModal({
+    title: t('qa_add_utype'), stack: true,
+    body: `<label class="field req"><span>${esc(t('unit_type'))}</span><input name="qt_name" required></label><div class="qa-warn" hidden></div>`,
+    onOpen: (form) => {
+      const warn = $('.qa-warn', form);
+      form.qt_check = () => {
+        const k = normName(form.elements.qt_name.value);
+        const d = k && allUnitTypes().find((x) => [x, utLabel(x), dict.ar[`ut_${x}`], dict.en[`ut_${x}`]].some((l) => l && normName(l) === k));
+        warn.textContent = d ? `⚠ ${t('err_DUP_UNIT_TYPE')}: ${utLabel(d)}` : ''; warn.hidden = !d;
+        return !d;
+      };
+      form.elements.qt_name.oninput = form.qt_check;
+    },
+    onSubmit: async (form) => {
+      if (!form.qt_check()) { toast($('.qa-warn', form).textContent, true); return false; }
+      const u = await q(sb.rpc('add_unit_type', { p_name: form.elements.qt_name.value }));
+      state.refs.utypes = [...(state.refs.utypes ?? []).filter((x) => x.id !== u.id), u];
+      toast(`${t('qa_utype_added')}: ${u.name_ar}`);
+      return u;
+    },
+  });
+}
+// picking "add new type" opens the dialog, then the new type is chosen
+function bindUnitType(sel) {
+  if (!sel) return;
+  sel.dataset.prev = sel.value;
+  sel.addEventListener('change', async () => {
+    if (sel.value !== ADD_UTYPE) { sel.dataset.prev = sel.value; return; }
+    sel.value = sel.dataset.prev;
+    const u = await quickAddUnitType();
+    if (!u) return;
+    sel.innerHTML = unitTypeOptions(u.name_ar); sel.value = u.name_ar; sel.dataset.prev = u.name_ar;
+  });
+}
 const UNIT_FIELDS = [
   { k: 'unit_no', req: true },
-  { k: 'unit_type', type: 'select', numeric: false, options: (v) => UNIT_TYPES.map((x) => `<option value="${x}" ${x === (v || 'apartment') ? 'selected' : ''}>${esc(t(`ut_${x}`))}</option>`).join('') },
+  { k: 'unit_type', type: 'select', numeric: false, options: unitTypeOptions },
   { k: 'floor' },
   { k: 'notes', type: 'textarea', full: true },
 ];
@@ -1769,8 +1818,10 @@ async function unitForm(b, u = null) {
   const done = await openModal({
     title: `${t(u ? 'edit' : 'add_bunit')} — ${nm(b)}`,
     body: `<div class="form-grid">${UNIT_FIELDS.map((f) => fieldHtml(f, u?.[f.k])).join('')}</div>`,
+    onOpen: (form) => bindUnitType(form.elements.unit_type),
     onSubmit: async (form) => {
       const data = readFields(form, UNIT_FIELDS);
+      if (data.unit_type === ADD_UTYPE) data.unit_type = form.elements.unit_type.dataset.prev || 'apartment';
       try {
         if (u) await q(sb.from('building_units').update(data).eq('id', u.id));
         else await q(sb.from('building_units').insert({ ...data, building_id: b.id }));
@@ -2054,7 +2105,7 @@ async function pageBuildingDetail(el, id) {
       </div>
       <div class="table-wrap"><table><thead><tr>
       <th class="ln">#</th><th>${esc(t('unit_no'))}</th><th>${esc(t('unit_type'))}</th><th>${esc(t('floor'))}</th><th class="num">${esc(t('unit_spent'))}</th><th>${esc(t('warranties'))}</th><th>${esc(t('notes'))}</th><th></th></tr></thead><tbody>
-      ${units.map((u, i) => `<tr><td class="ln">${i + 1}</td><td><strong>${esc(u.unit_no)}</strong></td><td>${esc(t(`ut_${u.unit_type}`))}</td>
+      ${units.map((u, i) => `<tr><td class="ln">${i + 1}</td><td><strong>${esc(u.unit_no)}</strong></td><td>${esc(utLabel(u.unit_type))}</td>
         <td>${esc(u.floor || '')}</td><td class="num">${num(unitSpent(u.id))}</td>
         <td>${(() => { const ws = unitWarranties(u.id); const a = ws.filter((w) => wState(w) === 'active').length;
           return ws.length ? `<span class="badge ${a ? 'ok' : ''}">${a} ${esc(t('w_active'))}</span> <small class="muted">/ ${ws.length}</small>` : '<span class="muted">—</span>'; })()}</td>
@@ -2467,16 +2518,17 @@ const UNIT_FIELDS_XL = {
 const unitTypeOf = (v) => {
   const n = normalizeHeader(str(v));
   if (!n) return '';
-  return UNIT_TYPES.find((x) => [x, dict.ar[`ut_${x}`], dict.en[`ut_${x}`]].some((l) => normalizeHeader(l) === n)) ?? null;
+  return UNIT_TYPES.find((x) => [x, dict.ar[`ut_${x}`], dict.en[`ut_${x}`]].some((l) => normalizeHeader(l) === n))
+    ?? (state.refs.utypes ?? []).find((x) => normalizeHeader(x.name_ar) === n)?.name_ar ?? null;
 };
 function unitsTemplate(b) {
   const units = state.refs.bunits.filter((u) => u.building_id === b.id);
   return {
     name: `units_${b.code}`,
     headers: [t('unit_no'), t('unit_type'), t('floor'), t('notes')],
-    rows: units.length ? units.map((u) => [u.unit_no, t(`ut_${u.unit_type}`), u.floor ?? '', u.notes ?? ''])
+    rows: units.length ? units.map((u) => [u.unit_no, utLabel(u.unit_type), u.floor ?? '', u.notes ?? ''])
       : [['1', t('ut_apartment'), t('ground_floor'), ''], ['2', t('ut_shop'), t('ground_floor'), ''], ['3', t('ut_office'), '1', '']],
-    lists: { 1: UNIT_TYPES.map((x) => t(`ut_${x}`)) },
+    lists: { 1: allUnitTypes().map(utLabel) },
   };
 }
 function importUnits(b) {
@@ -2496,9 +2548,9 @@ function importUnits(b) {
         const typeRaw = str(h.get(r, 'unit_type'));
         const type = unitTypeOf(typeRaw);
         const d = { unit_type: type || '', floor: phoneStr(h.get(r, 'floor')), notes: str(h.get(r, 'notes')) };
-        const L = { line, no, d, cells: [no, type ? t(`ut_${type}`) : typeRaw, d.floor, d.notes] };
+        const L = { line, no, d, cells: [no, type ? utLabel(type) : typeRaw, d.floor, d.notes] };
         if (!no) return { ...L, status: 'error', msg: t('imp_no_unit_no') };
-        if (type === null) return { ...L, status: 'error', msg: `${t('imp_bad_unit_type')}: ${UNIT_TYPES.map((x) => t(`ut_${x}`)).join('، ')}` };
+        if (type === null) return { ...L, status: 'error', msg: `${t('imp_bad_unit_type')}: ${allUnitTypes().map(utLabel).join('، ')}` };
         const key = ukey(no, d.floor);
         L.existing = existing.get(key);
         if (L.existing && !can('buildings_edit')) return { ...L, status: 'error', msg: t('imp_no_edit_perm') };
@@ -5384,7 +5436,7 @@ async function pageReports(el, tab = 'valuation') {
         const mv = moves.filter((m) => m.unit_id === u.id);
         const pr = livePr.filter((r) => r.unit_id === u.id);
         const po = livePo.filter((o) => o.unit_id === u.id);
-        return [u.unit_no, t(`ut_${u.unit_type}`), u.floor ?? '', N(mv.reduce((s2, m) => s2 + mval(m), 0)),
+        return [u.unit_no, utLabel(u.unit_type), u.floor ?? '', N(mv.reduce((s2, m) => s2 + mval(m), 0)),
           N(pr.length, 0), N(pr.reduce((s2, r) => s2 + prTotal(r.purchase_request_lines), 0)),
           N(po.length, 0), ...(rt ? [] : [N(poSum(po, 'maintenance')), N(poSum(po, 'contracting'))]),
           N(po.reduce((s2, o) => s2 + poNet(o), 0))];
