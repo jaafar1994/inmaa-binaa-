@@ -2819,7 +2819,7 @@ async function pageDashboard(el) {
     q(sb.from('stock_movements').select('*, items(sku,name_ar,name_en,unit), warehouses(code,name_ar,name_en)').order('created_at', { ascending: false }).limit(8)),
     canView('orders') ? safe(q(sb.from('purchase_orders').select('supplier_id, warehouse_id, discount, purchase_order_lines(quantity,unit_price)').not('status', 'in', '(draft,cancelled)')), []) : Promise.resolve([]),
     canBalance() ? safe(supplierEntries(), []) : Promise.resolve([]),
-    canView('requests') ? safe(q(sb.from('purchase_requests').select('warehouse_id').neq('status', 'cancelled')), []) : Promise.resolve([]),
+    canView('requests') ? safe(q(sb.from('purchase_requests').select('warehouse_id').not('status', 'in', '(cancelled,draft)')), []) : Promise.resolve([]),
   ]);
   const low = totals.filter((r) => r.below_reorder && Number(r.reorder_level) > 0);
   const totalValue = totals.reduce((s, r) => s + Number(r.total_value || 0), 0);
@@ -3232,7 +3232,7 @@ function initLinesEditor(form, withPrice, initial = [], { keepIds = false, lineS
 //  approves / rejects / returns → 4) purchasing manager final-approves → purchase order is issued
 // =====================================================================
 const PR_OPEN = ['submitted', 'priced', 'returned', 'gm_approved', 'fin_approved'];
-const prBadge = (s) => `<span class="badge ${{ submitted: 'warn', priced: 'info', returned: 'danger', gm_approved: 'info', fin_approved: 'info', rejected: 'danger', ordered: 'ok', cancelled: '' }[s] ?? ''}">${esc(t(`pst_${s}`))}</span>`;
+const prBadge = (s) => `<span class="badge ${{ draft: '', submitted: 'warn', priced: 'info', returned: 'danger', gm_approved: 'info', fin_approved: 'info', rejected: 'danger', ordered: 'ok', cancelled: '' }[s] ?? ''}">${esc(t(`pst_${s}`))}</span>`;
 const prTotal = (lines) => lines.reduce((s2, l) => s2 + Number(l.quantity) * Number(l.unit_price || 0), 0);
 // Statuses waiting for the current user's action
 function myInbox() {
@@ -3546,6 +3546,7 @@ async function pageRequests(el, id) {
   ]);
   const inbox = myInbox();
   const only = prInboxOnly(); // page hidden for this account: show its approval inbox only
+  const drafts = rows.filter((r) => r.status === 'draft');   // مسودات المستخدم (لا يرى غيره مسوداته)
   let tab = only ? 'inbox' : state.reqTab === 'rfq' ? 'rfq' : inbox.length ? 'inbox' : 'open';
   state.reqTab = null;
   if (window.__rfqBack) { tab = 'rfq'; window.__rfqBack = 0; }
@@ -3559,6 +3560,7 @@ async function pageRequests(el, id) {
     <div class="tabs">
       ${inbox.length ? `<button data-tab="inbox">${esc(t('tab_inbox'))} (${rows.filter((r) => inbox.includes(r.status)).length})</button>` : ''}
       ${only ? '' : `<button data-tab="open">${esc(t('tab_open'))} (${rows.filter((r) => PR_OPEN.includes(r.status)).length})</button>
+      ${drafts.length ? `<button data-tab="drafts">📝 ${esc(t('tab_drafts'))} (${drafts.length})</button>` : ''}
       <button data-tab="all">${esc(t('tab_all'))} (${rows.length})</button>
       <button data-tab="rfq">📋 ${esc(t('rfqs_tab'))} (${rfqs.length})</button>`}
     </div>
@@ -3580,7 +3582,7 @@ async function pageRequests(el, id) {
       return;
     }
     $('thead', el).innerHTML = prHead;
-    const list = rows.filter((r) => tab === 'all' || (tab === 'open' ? PR_OPEN.includes(r.status) : inbox.includes(r.status)));
+    const list = rows.filter((r) => tab === 'all' || (tab === 'open' ? PR_OPEN.includes(r.status) : tab === 'drafts' ? r.status === 'draft' : inbox.includes(r.status)));
     $('#tbody', el).innerHTML = list.length ? list.map((r) => `<tr style="cursor:pointer" data-id="${r.id}" class="${inbox.includes(r.status) ? 'row-attn' : ''}">
       <td><strong>${esc(r.number)}</strong></td><td>${rtBadge(r.request_type) || '—'}</td><td>${esc(dt(r.created_at))}</td><td>${esc(r.requester?.full_name)}</td>
       <td>${esc(r.warehouses ? whLabel(r.warehouses) : '')}${r.unit_id ? `<br><small class="muted">${esc(t('bunit'))}: ${esc(unitLabel(unitById(r.unit_id)))}</small>` : ''}</td><td>${esc(r.suppliers?.name ?? '—')}</td>
@@ -3605,48 +3607,77 @@ async function pageRequests(el, id) {
 }
 
 // طلب شراء جديد: العادي للقسائم (بدون تخزين)، و"طلب شراء للمخزن" للمخازن (يُخزَّن) — نفس المراحل
-async function newRequestDialog({ store = false } = {}) {
+// "حفظ الطلب" يحفظه مسودة لا يراها غير صاحبها، ويُعدَّل بنفس النافذة (draft) ثم يُقدَّم
+async function newRequestDialog({ store = false, draft = null } = {}) {
+  if (draft) store = !draft.direct_unit;
   let getLines;
   let wCheck = () => true;
+  const header = (form) => ({
+    warehouse_id: Number(form.warehouse_id.value), unit_id: !store && form.unit_id.value ? Number(form.unit_id.value) : null,
+    request_type: form.request_type.value || null, needed_by: form.needed_by.value || null, notes: form.notes.value.trim() || null,
+  });
+  // كتابة الطلب وبنوده: جديد (مسودة أو مقدَّم) أو تحديث مسودة موجودة
+  const save = async (form, status, lines) => {
+    if (draft) {
+      await q(sb.from('purchase_requests').update(header(form)).eq('id', draft.id));
+      await q(sb.from('purchase_request_lines').delete().eq('request_id', draft.id));
+      if (lines.length) await q(sb.from('purchase_request_lines').insert(lines.map((l) => ({ ...l, request_id: draft.id }))));
+      if (status === 'submitted') await q(sb.rpc('pr_action', { p_id: draft.id, p_action: 'submit', p_comment: null }));
+      return draft.id;
+    }
+    const pr = await q(sb.from('purchase_requests').insert({
+      ...header(form),
+      // طلب القسيمة بدون تخزين (مدير المشتريات يغيّره عند التسعير)، وطلب المخزن يُخزَّن
+      direct_unit: !store, status, requested_by: state.session.user.id,
+    }).select().single());
+    try {
+      if (lines.length) await q(sb.from('purchase_request_lines').insert(lines.map((l) => ({ ...l, request_id: pr.id }))));
+    } catch (e) { await sb.from('purchase_requests').delete().eq('id', pr.id); throw e; }
+    return pr.id;
+  };
+  let savedDraft = false;
   const newId = await openModal({
-    title: t(store ? 'pr_for_store' : 'new_request'), wide: true,
+    title: draft ? `${t('edit_draft')} — ${draft.number}` : t(store ? 'pr_for_store' : 'new_request'), wide: true,
     body: `<div class="form-grid">
-        <label class="field req"><span>${esc(t(store ? 'warehouse' : 'building'))}</span><select name="warehouse_id" required>${whOptions({ empty: '—', only: store ? undefined : 'site' })}</select></label>
+        <label class="field req"><span>${esc(t(store ? 'warehouse' : 'building'))}</span><select name="warehouse_id" required>${whOptions({ empty: '—', only: store ? undefined : 'site', selected: draft?.warehouse_id })}</select></label>
         ${store ? '' : unitFieldHtml()}
-        ${reqTypeField('')}
-        <label class="field"><span>${esc(t('needed_by'))}</span><input type="date" name="needed_by"></label>
-        <label class="field full"><span>${esc(t('notes'))}</span><input name="notes"></label></div>
+        ${reqTypeField(draft?.request_type ?? '')}
+        <label class="field"><span>${esc(t('needed_by'))}</span><input type="date" name="needed_by" value="${esc(draft?.needed_by ?? '')}"></label>
+        <label class="field full"><span>${esc(t('notes'))}</span><input name="notes" value="${esc(draft?.notes ?? '')}"></label></div>
       <h3>${esc(t('lines'))}</h3>${linesEditorHtml(false)}`,
     submitLabel: t('submit_request'),
-    onOpen: (form) => {
-      getLines = initLinesEditor(form, false);
+    onOpen: (form, close) => {
+      getLines = initLinesEditor(form, false, (draft?.purchase_request_lines ?? []).map((l) => ({ item_id: l.item_id, quantity: l.quantity, unit: l.unit })));
+      // زر "حفظ الطلب" بجانب "تقديم الطلب": يحفظ بدون تقديم ولا يحتاج كل الحقول
+      const sub = $('button[type=submit]', form);
+      const keep = document.createElement('button');
+      keep.type = 'button'; keep.className = 'btn'; keep.textContent = `💾 ${t('save_draft')}`;
+      sub.before(keep);
+      keep.onclick = async () => {
+        if (!form.warehouse_id.value) { toast(t('err_required'), true); form.warehouse_id.focus(); return; }
+        // صنف بدون كمية لا يُحفظ، فننبّه بدل أن يضيع
+        if ($$('#lines tr', form).some((tr) => $('[name=litem]', tr).value && !(Number($('[name=lqty]', tr).value) > 0))) { toast(t('draft_need_qty'), true); return; }
+        keep.disabled = true;
+        try { const id = await save(form, 'draft', getLines()); savedDraft = true; close(id); } catch (e) { toast(errMsg(e), true); keep.disabled = false; }
+      };
       if (store) return;
-      bindUnitField(form, 'warehouse_id');
-      wCheck = bindWarrantyWarn(form, () => form.unit_id.value, () => getLines());
+      bindUnitField(form, 'warehouse_id', draft?.unit_id ?? null);
+      wCheck = bindWarrantyWarn(form, () => form.unit_id.value, () => getLines(), draft ? { pr: draft.id } : {});
     },
     onSubmit: async (form) => {
       const lines = getLines();
       if (!lines.length) { toast(t('err_NEED_LINES'), true); return false; }
       if (!wCheck()) return false;
-      const pr = await q(sb.from('purchase_requests').insert({
-        warehouse_id: Number(form.warehouse_id.value), unit_id: !store && form.unit_id.value ? Number(form.unit_id.value) : null,
-        // طلب القسيمة بدون تخزين (مدير المشتريات يغيّره عند التسعير)، وطلب المخزن يُخزَّن
-        direct_unit: !store,
-        request_type: form.request_type.value, needed_by: form.needed_by.value || null,
-        notes: form.notes.value.trim() || null, requested_by: state.session.user.id,
-      }).select().single());
-      try {
-        await q(sb.from('purchase_request_lines').insert(lines.map((l) => ({ ...l, request_id: pr.id }))));
-      } catch (e) { await sb.from('purchase_requests').delete().eq('id', pr.id); throw e; }
-      return pr.id;
+      return save(form, 'submitted', lines);
     },
   });
-  if (newId) { toast(t('saved')); location.hash = `#/requests/${newId}`; }
+  if (newId) { toast(t(savedDraft ? 'draft_saved' : 'saved')); location.hash = `#/requests/${newId}`; }
+  return newId;
 }
 
 function prStepper(r) {
   // step index of current status
-  const cur = { submitted: 2, returned: 2, priced: 3, gm_approved: 4, fin_approved: 5, ordered: 6, rejected: r.fin_at ? 4 : 3, cancelled: 1 }[r.status];
+  const cur = { draft: 1, submitted: 2, returned: 2, priced: 3, gm_approved: 4, fin_approved: 5, ordered: 6, rejected: r.fin_at ? 4 : 3, cancelled: 1 }[r.status];
   return `<div class="stepper">${[1, 2, 3, 4, 5].map((n) => {
     let cls = n < cur ? 'done' : n === cur ? 'current' : '';
     if (n === cur && (r.status === 'rejected' || r.status === 'cancelled')) cls = 'stopped';
@@ -3701,14 +3732,18 @@ async function pageRequestDetail(el, id) {
       <h1>${esc(t('request_doc'))} — ${esc(r.number)} ${prBadge(s)}</h1>
       <div class="btn-row">
         ${pos.map((x) => `<a class="btn primary" href="#/orders/${x.id}">${esc(t('view_po'))} ${esc(x.number)}${pos.length > 1 ? ` — ${esc(x.suppliers?.name ?? '')}` : ''}</a>`).join('')}
+        ${s === 'draft' && mine ? `<button class="btn" data-act="draft-edit">✎ ${esc(t('edit_draft'))}</button>
+          <button class="btn primary" data-act="draft-submit">${esc(t('submit_request'))}</button>
+          <button class="btn danger" data-act="draft-del">✕ ${esc(t('delete_draft'))}</button>` : ''}
         ${s === 'submitted' && (mine || can('delete')) ? `<button class="btn danger" data-act="cancel">${esc(t('cancel_request'))}</button>` : ''}
         ${PR_OPEN.includes(s) ? `<button class="btn" data-act="remind">⏰ ${esc(t('send_reminder'))}</button>` : ''}
-        <button class="btn wa-main" data-act="wa">📲 ${esc(t('whatsapp'))}</button>
+        ${s === 'draft' ? '' : `<button class="btn wa-main" data-act="wa">📲 ${esc(t('whatsapp'))}</button>`}
         ${isAdmin() ? `<button class="btn" data-act="admin-edit">✎ ${esc(t('admin_edit'))}</button>
           <button class="btn danger" data-act="admin-del">✕ ${esc(t('admin_delete'))}</button>` : ''}
         <button class="btn" onclick="window.print()">${esc(t('print'))}</button>
       </div></div>
     ${prStepper(r)}
+    ${s === 'draft' ? `<div class="notice">📝 ${esc(t('draft_hint'))}</div>` : ''}
     ${PR_OPEN.includes(s) && r.unit_id ? warrantyNoticeHtml(warrantyHits(r.unit_id, lines.map((l) => l.item_id)), r.unit_id) : ''}
     ${PR_OPEN.includes(s) && r.unit_id ? '<div class="w-box" id="pr-repeat"></div>' : ''}
     ${r.last_comment && ['returned', 'rejected'].includes(s) ? `<div class="notice ${s === 'rejected' ? 'danger' : ''}"><strong>${esc(t('gm_comment'))}:</strong> ${esc(r.last_comment)}</div>` : ''}
@@ -3855,6 +3890,24 @@ async function pageRequestDetail(el, id) {
   $('[data-act=cancel]', el)?.addEventListener('click', async () => {
     if (!(await confirmBox(`${t('cancel_request')}?`))) return;
     try { await act('cancel'); refresh(); } catch (e) { toast(errMsg(e), true); }
+  });
+  // المسودة: تعديل / تقديم / حذف (صاحبها فقط)
+  $('[data-act=draft-edit]', el)?.addEventListener('click', async () => {
+    if (await newRequestDialog({ draft: r })) refresh();
+  });
+  $('[data-act=draft-submit]', el)?.addEventListener('click', async () => {
+    // صنف تحت الكفالة يحتاج الإقرار في نافذة التعديل
+    if (r.unit_id && warrantyHits(r.unit_id, lines.map((l) => l.item_id)).length) {
+      if (await newRequestDialog({ draft: r })) refresh();
+      return;
+    }
+    if (!lines.length) { toast(t('err_NEED_LINES'), true); return; }
+    if (!(await confirmBox(t('draft_submit_confirm')))) return;
+    try { await act('submit'); refresh(); } catch (e) { toast(errMsg(e), true); }
+  });
+  $('[data-act=draft-del]', el)?.addEventListener('click', async () => {
+    if (!(await confirmBox(`${t('delete_draft')} — ${r.number}؟`))) return;
+    try { await q(sb.from('purchase_requests').delete().eq('id', r.id)); toast(t('deleted')); location.hash = '#/requests'; } catch (e) { toast(errMsg(e), true); }
   });
   $('[data-act=admin-edit]', el)?.addEventListener('click', async () => {
     if (await adminPrForm(r)) { toast(t('saved')); refresh(); }
@@ -5268,7 +5321,7 @@ async function pageReports(el, tab = 'valuation') {
       q(range(sb.from('stock_movements').select('movement_type, unit_id, quantity, unit_cost, created_at, note, item_id, items(sku,name_ar,name_en,unit,unit_cost)')
         .eq('movement_type', 'issue').in('unit_id', ids), 'created_at')),
       q(range(sb.from('purchase_requests').select('id, number, status, created_at, unit_id, request_type, purchase_request_lines(quantity,unit_price)')
-        .in('unit_id', ids), 'created_at').order('created_at')),
+        .in('unit_id', ids).neq('status', 'draft'), 'created_at').order('created_at')),
       q(range(sb.from('purchase_orders').select('id, number, status, order_date, unit_id, request_type, suppliers(name), discount, purchase_order_lines(quantity,unit_price)')
         .in('unit_id', ids), 'order_date', true).order('order_date')),
     ]) : [[], [], []];
