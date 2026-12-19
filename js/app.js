@@ -3473,8 +3473,8 @@ async function pageRfq(el, id) {
       ${canR && open ? `<p class="hint no-print" style="margin:0 16px 8px">${esc(t('rfq_send_hint'))}</p>` : ''}
       <div class="table-wrap"><table><thead><tr><th>${esc(t('supplier'))}</th><th>${esc(t('phone'))}</th><th>${esc(t('rfq_sent_col'))}</th><th>${esc(t('rfq_quote_col'))}</th><th class="no-print"></th></tr></thead><tbody>
       ${r.rfq_suppliers.map((x) => `<tr class="${x.supplier_id === r.chosen_supplier_id ? 'row-chosen' : ''}"><td><strong>${x.supplier_id === r.chosen_supplier_id ? '✓ ' : ''}${esc(x.suppliers?.name ?? '')}</strong></td><td dir="ltr">${esc(x.suppliers?.phone ?? '—')}</td>
-        <td>${x.sent_at ? `<span class="badge ok">✓ ${esc(t('rfq_sent'))}</span> <small class="muted">${esc(dt(x.sent_at, true))}</small>` : `<span class="badge">${esc(t('rfq_not_sent'))}</span>`}</td>
-        <td>${(x.rfq_quotes ?? []).length ? `<span class="badge ok">✓ ${esc(t('rfq_quoted'))}</span>` : `<span class="badge">${esc(t('rfq_waiting'))}</span>`}</td>
+        <td>${x.sent_at ? `<span class="badge ok" style="white-space:nowrap">✓ ${esc(t('rfq_sent'))}</span> <small class="muted">${esc(dt(x.sent_at, true))}</small>` : `<span class="badge">${esc(t('rfq_not_sent'))}</span>`}</td>
+        <td>${(x.rfq_quotes ?? []).length ? `<span class="badge ok" style="white-space:nowrap">✓ ${esc(t('rfq_quoted'))}</span>` : `<span class="badge">${esc(t('rfq_waiting'))}</span>`}</td>
         <td class="actions no-print">${canR ? `<button class="btn sm" data-send="${x.id}">📄 ${esc(t('rfq_send'))}</button>
           ${open ? `<button class="btn sm primary" data-quote="${x.id}">💰 ${esc(t('rfq_enter_prices'))}</button>
           <button class="btn sm danger" data-rm="${x.id}">✕</button>` : ''}` : ''}</td></tr>`).join('')
@@ -5616,15 +5616,15 @@ async function pageUsers(el) {
   el.innerHTML = `
     <div class="page-head"><h1>${esc(t('users'))}</h1><span class="presence on big" id="online-count"><i></i>${esc(t('online_count'))}: ${onlineCount(rows)}</span>
       ${state.profile.role === 'admin' ? `<button class="btn" id="domains">🌐 ${esc(t('allowed_domains'))}</button>` : ''}</div>
-    <div class="card"><div class="table-wrap"><table><thead><tr>
+    <div class="card"><div class="table-wrap"><table class="users-tbl"><thead><tr>
       <th>${esc(t('presence'))}</th><th>${esc(t('full_name'))}</th><th>${esc(t('email'))}</th><th>${esc(t('grg_dir'))}</th><th>${esc(t('whatsapp'))}</th><th>${esc(t('role'))}</th><th>${esc(t('active'))}</th><th>${esc(t('permissions'))}</th><th>${esc(t('signature'))}</th><th>${esc(t('date'))}</th><th></th>
     </tr></thead><tbody>
       ${rows.map((u) => `<tr data-id="${u.id}">
         <td class="presence-cell">${lastSeenHtml(u.id === state.session.user.id ? new Date().toISOString() : u.last_seen_at)}</td>
-        <td><input name="full_name" value="${esc(u.full_name)}" style="min-width:140px"></td><td>${esc(u.email)}</td>
-        <td class="grg-cell"><span class="muted">…</span></td>
+        <td><input name="full_name" value="${esc(u.full_name)}" style="min-width:120px"></td><td>${esc(u.email)}</td>
+        <td class="grg-cell" style="white-space:normal;width:150px;min-width:150px;max-width:150px;line-height:1.35"><span class="muted">…</span></td>
         <td><input name="whatsapp" type="tel" dir="ltr" placeholder="9xxxxxxx" value="${esc(u.whatsapp ?? '')}" style="min-width:130px"></td>
-        <td><select name="role" style="min-width:140px">${ROLES.map((r) => `<option value="${r}" ${u.role === r ? 'selected' : ''}>${esc(t(`role_${r}`))}</option>`).join('')}</select></td>
+        <td><select name="role" style="min-width:135px">${ROLES.map((r) => `<option value="${r}" ${u.role === r ? 'selected' : ''}>${esc(t(`role_${r}`))}</option>`).join('')}</select></td>
         <td><input type="checkbox" name="active" ${u.active ? 'checked' : ''} style="width:auto"></td>
         <td><button type="button" class="btn sm" data-perms="${u.id}">🔐 ${esc(t('permissions'))}${Object.keys(u.perms || {}).length && u.role !== 'admin' ? ` <span class="badge info">${Object.keys(u.perms).length}</span>` : ''}${(u.building_ids || []).length && u.role !== 'admin' ? ` <span class="badge warn" title="${esc(t('perm_scope'))}">🏢 ${u.building_ids.length}</span>` : ''}</button></td>
         <td><button type="button" class="sig-thumb" data-sig="${u.id}" title="${esc(t('e_signature'))}">${u.signature ? `<img src="${esc(u.signature)}" alt="">` : `<span>✍️ ${esc(t('add_signature'))}</span>`}</button></td>
@@ -5673,7 +5673,7 @@ async function grgSyncUsers(el, rows) {
     if (!c) return;
     const emp = list.length ? grgFind(list, u.email) : null;
     c.innerHTML = emp
-      ? `<span class="badge ok">✓ ${esc(t('grg_linked'))}</span><br><small>${esc([emp.job_title, emp.department, emp.company].filter(Boolean).join(' · '))}</small>`
+      ? `<span class="badge ok" style="white-space:nowrap" title="${esc([emp.job_title, emp.department, emp.company].filter(Boolean).join(' · '))}">✓ ${esc(t('grg_linked'))}</span>${emp.job_title ? `<small style="display:block;margin-top:3px;font-size:11px">${esc(emp.job_title)}</small>` : ''}`
       : `<span class="muted">${esc(list.length ? t('grg_not_found') : '—')}</span>`;
   });
   if (!list.length) return;
