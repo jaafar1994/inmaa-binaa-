@@ -49,7 +49,7 @@ const sortCode = (rows) => rows.sort((a, b) => String(a.code ?? '').localeCompar
 const xlDate = (v) => { if (!v) return ''; const d = new Date(v); const p = (n) => String(n).padStart(2, '0');
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`; };
 
-const ROLES = ['admin', 'general_manager', 'finance', 'purchasing', 'storekeeper', 'guard', 'requester', 'viewer'];
+const ROLES = ['admin', 'general_manager', 'finance', 'purchasing', 'storekeeper', 'guard', 'property_manager', 'property_officer', 'requester', 'viewer'];
 const PERMS = {
   warehouses: ['admin', 'storekeeper'],
   buildings: ['admin', 'storekeeper', 'purchasing'],
