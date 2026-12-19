@@ -5673,7 +5673,7 @@ async function grgSyncUsers(el, rows) {
     if (!c) return;
     const emp = list.length ? grgFind(list, u.email) : null;
     c.innerHTML = emp
-      ? `<span class="badge ok" style="white-space:nowrap" title="${esc([emp.job_title, emp.department, emp.company].filter(Boolean).join(' · '))}">✓ ${esc(t('grg_linked'))}</span>${emp.job_title ? `<small style="display:block;margin-top:3px;font-size:11px">${esc(emp.job_title)}</small>` : ''}`
+      ? `<span class="badge ok" style="white-space:nowrap" title="${esc([emp.job_title, emp.department, emp.company].filter(Boolean).join(' · '))}">✓ ${esc(t('grg_linked'))}</span>${[emp.job_title, emp.department, emp.company].filter(Boolean).map((v) => `<small style="display:block;margin-top:2px;font-size:11px">${esc(v)}</small>`).join('')}`
       : `<span class="muted">${esc(list.length ? t('grg_not_found') : '—')}</span>`;
   });
   if (!list.length) return;
