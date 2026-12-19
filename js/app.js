@@ -2487,7 +2487,9 @@ function importUnits(b) {
     analyze: async (rows) => {
       const h = findHeader(rows, UNIT_FIELDS_XL, ['unit_no']);
       await loadRefs();
-      const existing = new Map(state.refs.bunits.filter((u) => u.building_id === b.id).map((u) => [u.unit_no.trim().toLowerCase(), u]));
+      // الوحدة تُعرَّف برقمها + دورها: نفس الرقم في دورين مختلفين = وحدتان مختلفتان
+      const ukey = (no, floor) => `${String(no ?? '').trim().toLowerCase()}|${normalizeHeader(String(floor ?? ''))}`;
+      const existing = new Map(state.refs.bunits.filter((u) => u.building_id === b.id).map((u) => [ukey(u.unit_no, u.floor), u]));
       const seen = new Map();
       const lines = h.data.map(({ r, line }) => {
         const no = phoneStr(h.get(r, 'unit_no'));
@@ -2497,7 +2499,7 @@ function importUnits(b) {
         const L = { line, no, d, cells: [no, type ? t(`ut_${type}`) : typeRaw, d.floor, d.notes] };
         if (!no) return { ...L, status: 'error', msg: t('imp_no_unit_no') };
         if (type === null) return { ...L, status: 'error', msg: `${t('imp_bad_unit_type')}: ${UNIT_TYPES.map((x) => t(`ut_${x}`)).join('، ')}` };
-        const key = no.toLowerCase();
+        const key = ukey(no, d.floor);
         L.existing = existing.get(key);
         if (L.existing && !can('buildings_edit')) return { ...L, status: 'error', msg: t('imp_no_edit_perm') };
         L.status = L.existing ? 'update' : 'new';

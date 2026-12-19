@@ -8,10 +8,12 @@ create table if not exists public.building_units (
   unit_type    text not null default 'apartment',     -- نوع الوحدة
   floor        text,                                  -- الدور
   notes        text,
-  created_at   timestamptz not null default now(),
-  unique (building_id, unit_no)
+  created_at   timestamptz not null default now()
 );
 create index if not exists building_units_building_idx on public.building_units(building_id);
+-- رقم الوحدة + الدور (نفس الرقم مسموح في أدوار مختلفة)
+create unique index if not exists building_units_no_floor_uniq
+  on public.building_units (building_id, unit_no, coalesce(floor, ''));
 
 alter table public.building_units enable row level security;
 drop policy if exists "bu_read" on public.building_units;
