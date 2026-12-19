@@ -1,5 +1,5 @@
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
-import { SUPABASE_URL, SUPABASE_ANON_KEY, COMPANY_NAME, SYSTEM_NAME, LOGO, CURRENCY } from './config.js';
+import { SUPABASE_URL, SUPABASE_ANON_KEY, COMPANY_NAME, SYSTEM_NAME, LOGO, CURRENCY, GRG_DIRECTORY } from './config.js';
 import { dict } from './i18n.js';
 import { buildXlsx } from './xlsx.js';
 import { readSpreadsheet, mapColumns, normalizeHeader } from './import.js';
@@ -385,6 +385,25 @@ const waNumber = (v) => {
   return d.length >= 10 ? d : '';
 };
 const waLink = (num, text) => `https://wa.me/${waNumber(num)}?text=${encodeURIComponent(text)}`;
+
+// GRG employee directory (read-only). Cached for 5 minutes; returns [] if unreachable.
+async function grgDirectory() {
+  const c = grgDirectory.cache;
+  if (c && Date.now() - c.at < 300_000) return c.list;
+  try {
+    const res = await fetch(GRG_DIRECTORY.url, {
+      method: 'POST',
+      headers: { apikey: GRG_DIRECTORY.key, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ p_token: GRG_DIRECTORY.token }),
+    });
+    if (!res.ok) return c?.list ?? [];
+    const data = await res.json();
+    const list = (Array.isArray(data) ? data : data?.employees ?? []).filter((e) => e && e.status !== 'inactive' && !e.end_date);
+    grgDirectory.cache = { at: Date.now(), list };
+    return list;
+  } catch { return c?.list ?? []; }
+}
+const grgFind = (list, email) => { const m = String(email ?? '').trim().toLowerCase(); return m ? list.find((e) => String(e.email ?? '').trim().toLowerCase() === m) : null; };
 const appLink = (hash) => `${location.origin}${location.pathname}${hash}`;
 // recipients: suggested roles / user ids first, everyone else with a number after; extra = [{ name, sub, phone }]
 async function whatsappDialog({ title, message, roles = [], userIds = [], extra = [], others = true, note = '' }) {
@@ -1270,6 +1289,14 @@ function renderAuth(mode = 'login') {
     </div>`;
   $('#lang-btn').onclick = toggleLang;
   $('#switch-mode').onclick = (e) => { e.preventDefault(); renderAuth(isLogin ? 'signup' : 'login'); };
+  if (!isLogin) {
+    // fill the name automatically from the GRG employee directory when the e-mail matches
+    $('#auth-form [name=email]').addEventListener('change', async (e) => {
+      const emp = grgFind(await grgDirectory(), e.target.value);
+      const nameIn = $('#auth-form [name=full_name]');
+      if (emp?.name && nameIn && !nameIn.value.trim()) nameIn.value = emp.name;
+    });
+  }
   $('#auth-form').onsubmit = async (e) => {
     e.preventDefault();
     const f = e.target;
@@ -5613,6 +5640,7 @@ async function pageUsers(el) {
       const oc = $('#online-count', el); if (oc) oc.innerHTML = `<i></i>${esc(t('online_count'))}: ${onlineCount(ps)}`;
     } catch { /* ignore */ }
   }, 30_000);
+  grgSyncUsers(el, rows);
   $('#domains', el)?.addEventListener('click', () => domainsDialog());
   $$('[data-perms]', el).forEach((b) => { b.onclick = async () => {
     const u = rows.find((x) => x.id === b.dataset.perms);
@@ -5633,6 +5661,29 @@ async function pageUsers(el) {
       toast(t('saved'));
     } catch (e) { toast(errMsg(e), true); }
   }; });
+}
+
+// Fill missing names / WhatsApp numbers of users from the GRG employee directory (matched by e-mail) and save them.
+async function grgSyncUsers(el, rows) {
+  const list = await grgDirectory();
+  if (!list.length) return;
+  let n = 0;
+  for (const u of rows) {
+    const emp = grgFind(list, u.email);
+    if (!emp) continue;
+    const patch = {};
+    if (!String(u.full_name ?? '').trim() && emp.name) patch.full_name = emp.name.trim();
+    if (!waNumber(u.whatsapp) && waNumber(emp.mobile)) patch.whatsapp = String(emp.mobile).trim();
+    if (!Object.keys(patch).length) continue;
+    try {
+      await q(sb.from('profiles').update(patch).eq('id', u.id));
+      Object.assign(u, patch); n++;
+      const tr = $(`tr[data-id="${u.id}"]`, el);
+      if (tr && patch.full_name) $('[name=full_name]', tr).value = patch.full_name;
+      if (tr && patch.whatsapp) $('[name=whatsapp]', tr).value = patch.whatsapp;
+    } catch { /* ignore */ }
+  }
+  if (n) toast(`${t('grg_synced')}: ${n}`);
 }
 
 // =====================================================================
