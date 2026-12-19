@@ -5907,10 +5907,15 @@ function timeAgo(v) {
   return dt(v);
 }
 
+const NOTIF_READ_TTL = 24 * 3600 * 1000;
+const notifVisible = (n) => !n.read_at || Date.now() - new Date(n.read_at).getTime() < NOTIF_READ_TTL;
+
 async function loadNotifications() {
   if (!state.session) return;
   const [list, unread] = await Promise.all([
-    q(sb.from('notifications').select('*').order('created_at', { ascending: false }).limit(40)),
+    // Read notifications disappear automatically 24 hours after they were read
+    q(sb.from('notifications').select('*').or(`read_at.is.null,read_at.gt.${new Date(Date.now() - NOTIF_READ_TTL).toISOString()}`)
+      .order('created_at', { ascending: false }).limit(40)),
     q(sb.from('notifications').select('id', { count: 'exact', head: true }).is('read_at', null)),
   ]);
   notif.list = list;
@@ -5934,7 +5939,7 @@ function renderNotifPanel() {
       ${notif.unread ? `<button class="btn sm" id="np-all">${esc(t('mark_all_read'))}</button>` : ''}</div>
     ${perm === 'default' ? `<button class="np-enable" id="np-enable">🔔 ${esc(t('enable_device_notif'))}<small>${esc(t('enable_device_notif_hint'))}</small></button>` : ''}
     ${perm === 'denied' ? `<div class="np-denied">${esc(t('device_notif_denied'))}</div>` : ''}
-    <div class="np-list">${notif.list.length ? notif.list.map((n) => `
+    <div class="np-list">${notif.list.some(notifVisible) ? notif.list.filter(notifVisible).map((n) => `
       <a class="np-item ${n.read_at ? '' : 'unread'}" href="${esc(n.link || '#/dashboard')}" data-id="${n.id}">
         <span class="np-ico">${NOTIF_ICON[n.kind] || '🔔'}</span>
         <span class="np-text"><strong>${esc(nTitle(n))}</strong>${n.body ? `<span>${esc(n.body)}</span>` : ''}<small>${esc(timeAgo(n.created_at))}</small></span>
