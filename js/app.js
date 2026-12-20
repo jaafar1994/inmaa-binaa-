@@ -49,7 +49,7 @@ const sortCode = (rows) => rows.sort((a, b) => String(a.code ?? '').localeCompar
 const xlDate = (v) => { if (!v) return ''; const d = new Date(v); const p = (n) => String(n).padStart(2, '0');
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`; };
 
-const ROLES = ['admin', 'general_manager', 'finance', 'purchasing', 'storekeeper', 'guard', 'property_manager', 'property_officer', 'requester', 'viewer'];
+const ROLES = ['admin', 'general_manager', 'finance', 'purchasing', 'maint_purchasing', 'storekeeper', 'guard', 'property_manager', 'property_officer', 'requester', 'viewer'];
 const PERMS = {
   warehouses: ['admin', 'storekeeper'],
   buildings: ['admin', 'storekeeper', 'purchasing'],
@@ -68,6 +68,12 @@ const PERMS = {
   receive: ['admin', 'storekeeper'],
   users: ['admin'],
   delete: ['admin'],
+  // طلبات الصيانة (صلاحيات مستقلة)
+  mpr: ['admin', 'maint_purchasing', 'requester'],
+  mprice: ['admin', 'maint_purchasing'],
+  mprop: ['admin', 'property_officer'],
+  mgm: ['admin', 'general_manager'],
+  mfinance: ['admin', 'finance'],
 };
 // Default permission of a role (same rules as public.role_perm_default in the database)
 function permDefault(role, key) {
@@ -75,7 +81,7 @@ function permDefault(role, key) {
   if (key.startsWith('view_')) return true;
   // "control" (edit) of a section follows its "entry" permission unless set on its own
   if (key.endsWith('_edit')) return permDefault(role, key.slice(0, -5));
-  if (key === 'see_all_pr') return role !== 'requester';
+  if (key === 'see_all_pr' || key === 'see_all_mpr') return role !== 'requester';
   return (PERMS[key] ?? []).includes(role);
 }
 // Effective permission: the admin's per-account override, otherwise the role default
@@ -90,8 +96,19 @@ const can = (p) => {
 };
 // Approval inbox only: the "purchase requests" page is hidden for the account, but it holds an approval
 // step (finance / general manager / purchasing) → it still sees the requests waiting for its action.
-const prInboxOnly = () => !can('view_requests') && myInbox().length > 0;
-const canOpen = (page) => canView(page) || (page === 'requests' && prInboxOnly());
+const prInboxOnly = (kind = 'contracting') => !can(kind === 'maintenance' ? 'view_mrequests' : 'view_requests') && myInbox(kind).length > 0;
+const canOpen = (page) => canView(page) || (page === 'requests' && prInboxOnly()) || (page === 'mrequests' && prInboxOnly('maintenance'));
+// ---- نوع الطلب: المقاولات (الصلاحيات الحالية) والصيانة (صلاحيات ومراحل مستقلة) ----
+const isMaint = (rt) => rt === 'maintenance';
+const prKind = (rt) => (isMaint(rt) ? 'maintenance' : 'contracting');
+const M_KEYS = { pr: 'mpr', see_all_pr: 'see_all_mpr', price: 'mprice', gm: 'mgm', finance: 'mfinance' };
+const prKey = (rt, k) => (isMaint(rt) ? M_KEYS[k] ?? k : k);
+const canT = (rt, k) => can(prKey(rt, k));
+const prPage = (rt) => (isMaint(rt) ? 'mrequests' : 'requests');
+const prPath = (rt, id) => `#/${prPage(rt)}${id ? `/${id}` : ''}`;
+// مراحل الطلب: [العنوان، المسؤول] — المقاولات 5 مراحل، والصيانة 6 (مسؤول العقار بعد التسعير)
+const prSteps = (rt) => (isMaint(rt) ? [1, 2, 3, 4, 5, 6].map((n) => [t(`mstep${n}`), t(`mstep${n}_who`)])
+  : [1, 2, 3, 4, 5].map((n) => [t(`step${n}`), t(`step${n}_who`)]));
 // Each report tab has its own permission (view_rep_<tab>); the reports page shows only when one of them is allowed
 const REPORT_TABS = ['valuation', 'low', 'consumption', 'units', 'movements', 'purchases', 'payments', 'returns', 'suppliers', 'transport'];
 // supplier statement also needs the supplier-balance permission (it reads the prepayment ledger)
@@ -963,6 +980,7 @@ const NAV = [
   { k: 'warehouses', ico: '⌂' },
   { sec: 'sec_purchasing' },
   { k: 'requests', ico: '✎' },
+  { k: 'mrequests', ico: '⚒' },
   { k: 'orders', ico: '▤' },
   { k: 'suppliers', ico: '☖' },
   { sec: 'sec_admin' },
@@ -1246,7 +1264,7 @@ function renderLayout() {
 const ROUTES = {
   dashboard: pageDashboard, buildings: pageBuildings, stock: pageStock, movements: pageMovements, items: pageItems,
   categories: pageCategories, warehouses: pageWarehouses, suppliers: pageSuppliers,
-  requests: pageRequests, orders: pageOrders, returns: pageReturnDetail, reports: pageReports, users: pageUsers, rfq: pageRfq, audit: pageAudit,
+  requests: pageRequests, mrequests: (el, id) => pageRequests(el, id, 'maintenance'), orders: pageOrders, returns: pageReturnDetail, reports: pageReports, users: pageUsers, rfq: pageRfq, audit: pageAudit,
   settings: pageSettings,
 };
 
@@ -1257,7 +1275,9 @@ async function route() {
   $('#modal-root [data-close]')?.click(); // close any open dialog when the page changes (phone back button)
   const [name = 'dashboard', id] = location.hash.replace(/^#\/?/, '').split('/');
   // a page the account can't open → its first allowed page (the dashboard, unless hidden by permissions)
-  const page = ROUTES[name] && canOpen(name) ? name : homePage();
+  // صفحة طلب واحد: تُفتح من أي رابط (طلبات المقاولات أو الصيانة) إذا كان للحساب أحد القسمين — الصفحة تعرض نوع الطلب نفسه
+  const prDoc = id && ['requests', 'mrequests'].includes(name) && (canOpen('requests') || canOpen('mrequests'));
+  const page = ROUTES[name] && (canOpen(name) || prDoc) ? name : homePage();
   $$('[data-nav]').forEach((a) => a.classList.toggle('active', a.dataset.nav === page));
   const el = $('#content');
   if (!el) return;
@@ -2931,7 +2951,10 @@ async function pageDashboard(el) {
     q(sb.from('v_item_totals').select('*').eq('active', true)),
     q(sb.from('v_stock').select('warehouse_id, stock_value')),
     q(sb.from('purchase_orders').select('id', { count: 'exact', head: true }).in('status', ['draft', 'approved', 'sent', 'partially_received'])),
-    myInbox().length ? q(sb.from('purchase_requests').select('id', { count: 'exact', head: true }).in('status', myInbox())) : Promise.resolve(0),
+    Promise.all([
+      myInbox().length ? q(sb.from('purchase_requests').select('id', { count: 'exact', head: true }).in('status', myInbox()).or('request_type.is.null,request_type.neq.maintenance')) : 0,
+      myInbox('maintenance').length ? q(sb.from('purchase_requests').select('id', { count: 'exact', head: true }).in('status', myInbox('maintenance')).eq('request_type', 'maintenance')) : 0,
+    ]),
     q(sb.from('stock_movements').select('*, items(sku,name_ar,name_en,unit), warehouses(code,name_ar,name_en)').order('created_at', { ascending: false }).limit(8)),
     canView('orders') ? safe(q(sb.from('purchase_orders').select('supplier_id, warehouse_id, discount, purchase_order_lines(quantity,unit_price)').not('status', 'in', '(draft,cancelled)')), []) : Promise.resolve([]),
     canBalance() ? safe(supplierEntries(), []) : Promise.resolve([]),
@@ -3012,7 +3035,7 @@ async function pageDashboard(el) {
     ${state.profile.role === 'viewer' ? `<div class="notice">${esc(t('viewer_notice'))}</div>` : ''}
     <div class="grid kpis">
       ${kpi('po', t('kpi_open_po'), num(openPO, 0), '#/orders')}
-      ${kpi('pr', t('kpi_pending_pr'), num(pendingPR, 0), '#/requests')}
+      ${kpi('pr', t('kpi_pending_pr'), num(pendingPR[0] + pendingPR[1], 0), !pendingPR[0] && pendingPR[1] ? '#/mrequests' : '#/requests')}
     </div>
     ${showBal ? `<div class="grid dash-row dash-row-a">
       <div class="card card-pad dash-card">
@@ -3347,11 +3370,16 @@ function initLinesEditor(form, withPrice, initial = [], { keepIds = false, lineS
 //  1) requester submits → 2) purchasing manager prices & picks supplier → 3) general manager
 //  approves / rejects / returns → 4) purchasing manager final-approves → purchase order is issued
 // =====================================================================
-const PR_OPEN = ['submitted', 'priced', 'returned', 'gm_approved', 'fin_approved'];
-const prBadge = (s) => `<span class="badge ${{ draft: '', submitted: 'warn', priced: 'info', returned: 'danger', gm_approved: 'info', fin_approved: 'info', rejected: 'danger', ordered: 'ok', cancelled: '' }[s] ?? ''}">${esc(t(`pst_${s}`))}</span>`;
+const PR_OPEN = ['submitted', 'priced', 'prop_approved', 'returned', 'gm_approved', 'fin_approved'];
+const prStatusTxt = (s, rt) => t(isMaint(rt) && ['submitted', 'priced'].includes(s) ? `mpst_${s}` : `pst_${s}`);
+const prBadge = (s, rt) => `<span class="badge ${{ draft: '', submitted: 'warn', priced: 'info', prop_approved: 'info', returned: 'danger', gm_approved: 'info', fin_approved: 'info', rejected: 'danger', ordered: 'ok', cancelled: '' }[s] ?? ''}">${esc(prStatusTxt(s, rt))}</span>`;
 const prTotal = (lines) => lines.reduce((s2, l) => s2 + Number(l.quantity) * Number(l.unit_price || 0), 0);
 // Statuses waiting for the current user's action
-function myInbox() {
+function myInbox(kind = 'contracting') {
+  if (kind === 'maintenance') {
+    return [...(can('mprice') ? ['submitted', 'returned'] : []), ...(can('mprop') ? ['priced'] : []), ...(can('mgm') ? ['prop_approved'] : []),
+      ...(can('mfinance') ? ['gm_approved'] : []), ...(can('mprice') ? ['fin_approved'] : [])];
+  }
   return [...(can('price') ? ['submitted', 'returned'] : []), ...(can('gm') ? ['priced'] : []),
     ...(can('finance') ? ['gm_approved'] : []), ...(can('price') ? ['fin_approved'] : [])];
 }
@@ -3649,7 +3677,7 @@ async function pageRfq(el, id) {
           return pr.id;
         },
       });
-      if (prId) { toast(t('saved')); location.hash = `#/requests/${prId}`; }
+      if (prId) { toast(t('saved')); location.hash = `#/requests/${prId}`; } // يفتح بنوع الطلب نفسه
     }
   }); });
 }
@@ -3657,31 +3685,34 @@ async function pageRfq(el, id) {
 // اسم مقدّم الطلب أو المورد بخط عريض (بدون دائرة الحرف الأول)
 const rmUser = (name) => name ? `<strong>${esc(name)}</strong>` : '—';
 
-async function pageRequests(el, id) {
+async function pageRequests(el, id, kind = 'contracting') {
   if (id) return pageRequestDetail(el, Number(id));
+  const maint = kind === 'maintenance';
+  let prQ = sb.from('purchase_requests').select(`${PR_SELECT}, purchase_request_lines(quantity,unit_price)`).order('created_at', { ascending: false });
+  prQ = maint ? prQ.eq('request_type', 'maintenance') : prQ.or('request_type.is.null,request_type.neq.maintenance');
   const [rows, rfqs] = await Promise.all([
-    q(sb.from('purchase_requests').select(`${PR_SELECT}, purchase_request_lines(quantity,unit_price)`).order('created_at', { ascending: false })),
-    q(sb.from('rfqs').select('*, warehouses(code,name_ar,name_en,kind), creator:profiles!rfqs_created_by_fkey(full_name), rfq_lines(id), rfq_suppliers(id, sent_at, quoted_at)').order('created_at', { ascending: false })),
+    q(prQ),
+    maint ? Promise.resolve([]) : q(sb.from('rfqs').select('*, warehouses(code,name_ar,name_en,kind), creator:profiles!rfqs_created_by_fkey(full_name), rfq_lines(id), rfq_suppliers(id, sent_at, quoted_at)').order('created_at', { ascending: false })),
   ]);
-  const inbox = myInbox();
-  const only = prInboxOnly(); // page hidden for this account: show its approval inbox only
+  const inbox = myInbox(kind);
+  const only = prInboxOnly(kind); // page hidden for this account: show its approval inbox only
   const drafts = rows.filter((r) => r.status === 'draft');   // مسودات المستخدم (لا يرى غيره مسوداته)
-  let tab = only ? 'inbox' : state.reqTab === 'rfq' ? 'rfq' : inbox.length ? 'inbox' : 'open';
+  let tab = only ? 'inbox' : state.reqTab === 'rfq' && !maint ? 'rfq' : inbox.length ? 'inbox' : 'open';
   state.reqTab = null;
-  if (window.__rfqBack) { tab = 'rfq'; window.__rfqBack = 0; }
+  if (window.__rfqBack && !maint) { tab = 'rfq'; window.__rfqBack = 0; }
   el.innerHTML = `
-    <div class="page-head"><h1>${esc(t('requests'))}</h1>
+    <div class="page-head"><h1>${esc(t(maint ? 'mrequests' : 'requests'))}</h1>
       <div class="btn-row">
-        ${(can('pr') || can('rfq')) && !only ? `<button class="btn" id="add-rfq">📋 ${esc(t('rfq_new'))}</button>` : ''}
+        ${!maint && (can('pr') || can('rfq')) && !only ? `<button class="btn" id="add-rfq">📋 ${esc(t('rfq_new'))}</button>` : ''}
         ${can('pr_store') ? `<button class="btn" id="add-store">🛒 ${esc(t('pr_for_store'))}</button>` : ''}
-        ${can('pr') ? `<button class="btn primary" id="add">+ ${esc(t('new_request'))}</button>` : ''}</div></div>
-    <div class="workflow-strip">${[1, 2, 3, 4, 5].map((n) => `<div><b>${n}</b><span>${esc(t(`step${n}`))}</span><small>${esc(t(`step${n}_who`))}</small></div>`).join('<i>›</i>')}</div>
+        ${can(maint ? 'mpr' : 'pr') ? `<button class="btn primary" id="add">+ ${esc(t(maint ? 'new_mrequest' : 'new_request'))}</button>` : ''}</div></div>
+    <div class="workflow-strip">${prSteps(kind).map(([a, b], i) => `<div><b>${i + 1}</b><span>${esc(a)}</span><small>${esc(b)}</small></div>`).join('<i>›</i>')}</div>
     <div class="tabs">
       ${inbox.length ? `<button data-tab="inbox">${esc(t('tab_inbox'))} (${rows.filter((r) => inbox.includes(r.status)).length})</button>` : ''}
       ${only ? '' : `<button data-tab="open">${esc(t('tab_open'))} (${rows.filter((r) => PR_OPEN.includes(r.status)).length})</button>
       ${drafts.length ? `<button data-tab="drafts">📝 ${esc(t('tab_drafts'))} (${drafts.length})</button>` : ''}
       <button data-tab="all">${esc(t('tab_all'))} (${rows.length})</button>
-      <button data-tab="rfq">📋 ${esc(t('rfqs_tab'))} (${rfqs.length})</button>`}
+      ${maint ? '' : `<button data-tab="rfq">📋 ${esc(t('rfqs_tab'))} (${rfqs.length})</button>`}`}
     </div>
     <div class="card"><div class="table-wrap"><table class="rep-modern"><thead><tr>
       <th>${esc(t('number'))}</th><th>${esc(t('req_type'))}</th><th>${esc(t('date'))}</th><th>${esc(t('requested_by'))}</th><th>${esc(t('deliver_to'))}</th>
@@ -3707,12 +3738,12 @@ async function pageRequests(el, id) {
       <td>${r.warehouses ? `<span class="rm-place">${esc(whLabel(r.warehouses))}</span>` : ''}${r.unit_id ? `<br><small class="muted">${esc(t('bunit'))}: ${esc(unitLabel(unitById(r.unit_id)))}</small>` : ''}</td><td>${esc(r.suppliers?.name ?? '—')}</td>
       <td class="num">${r.purchase_request_lines.length}</td>
       <td class="num">${prTotal(r.purchase_request_lines) ? `<span class="rm-num">${num(prTotal(r.purchase_request_lines))}</span>` : '—'}</td>
-      <td>${prBadge(r.status)}</td></tr>`).join('') : `<tr><td colspan="99" class="empty">${esc(t('no_data'))}</td></tr>`;
+      <td>${prBadge(r.status, r.request_type)}</td></tr>`).join('') : `<tr><td colspan="99" class="empty">${esc(t('no_data'))}</td></tr>`;
   };
   draw();
   $$('[data-tab]', el).forEach((b) => { b.onclick = () => { tab = b.dataset.tab; draw(); }; });
   $('#tbody', el).onclick = (e) => {
-    const tr = e.target.closest('tr[data-id]'); if (tr) location.hash = `#/requests/${tr.dataset.id}`;
+    const tr = e.target.closest('tr[data-id]'); if (tr) location.hash = prPath(kind, tr.dataset.id);
     const rq = e.target.closest('tr[data-rfq]'); if (rq) location.hash = `#/rfq/${rq.dataset.rfq}`;
   };
   $('#add-rfq', el)?.addEventListener('click', async () => {
@@ -3721,19 +3752,20 @@ async function pageRequests(el, id) {
     if (nid) { toast(t('saved')); location.hash = `#/rfq/${nid}`; }
   });
 
-  $('#add', el)?.addEventListener('click', () => newRequestDialog());
-  $('#add-store', el)?.addEventListener('click', () => newRequestDialog({ store: true }));
+  $('#add', el)?.addEventListener('click', () => newRequestDialog({ kind }));
+  $('#add-store', el)?.addEventListener('click', () => newRequestDialog({ store: true, kind }));
 }
 
 // طلب شراء جديد: العادي للقسائم (بدون تخزين)، و"طلب شراء للمخزن" للمخازن (يُخزَّن) — نفس المراحل
 // "حفظ الطلب" يحفظه مسودة لا يراها غير صاحبها، ويُعدَّل بنفس النافذة (draft) ثم يُقدَّم
-async function newRequestDialog({ store = false, draft = null } = {}) {
-  if (draft) store = !draft.direct_unit;
+async function newRequestDialog({ store = false, draft = null, kind = 'contracting' } = {}) {
+  if (draft) { store = !draft.direct_unit; kind = prKind(draft.request_type); }
+  const maint = kind === 'maintenance';
   let getLines;
   let wCheck = () => true;
   const header = (form) => ({
     warehouse_id: Number(form.warehouse_id.value), unit_id: !store && form.unit_id.value ? Number(form.unit_id.value) : null,
-    request_type: form.request_type.value || null, needed_by: form.needed_by.value || null, notes: form.notes.value.trim() || null,
+    request_type: kind, needed_by: form.needed_by.value || null, notes: form.notes.value.trim() || null,
   });
   // كتابة الطلب وبنوده: جديد (مسودة أو مقدَّم) أو تحديث مسودة موجودة
   const save = async (form, status, lines) => {
@@ -3756,11 +3788,11 @@ async function newRequestDialog({ store = false, draft = null } = {}) {
   };
   let savedDraft = false;
   const newId = await openModal({
-    title: draft ? `${t('edit_draft')} — ${draft.number}` : t(store ? 'pr_for_store' : 'new_request'), wide: true,
+    title: draft ? `${t('edit_draft')} — ${draft.number}` : `${t(store ? 'pr_for_store' : maint ? 'new_mrequest' : 'new_request')}${store ? ` — ${t(`rt_${kind}`)}` : ''}`, wide: true,
     body: `<div class="form-grid">
         <label class="field req"><span>${esc(t(store ? 'warehouse' : 'building'))}</span><select name="warehouse_id" required>${whOptions({ empty: '—', only: store ? undefined : 'site', selected: draft?.warehouse_id })}</select></label>
         ${store ? '' : unitFieldHtml()}
-        ${reqTypeField(draft?.request_type ?? '')}
+        <div class="field"><span>${esc(t('req_type'))}</span><div style="padding:8px 0">${rtBadge(kind)}</div></div>
         <label class="field"><span>${esc(t('needed_by'))}</span><input type="date" name="needed_by" value="${esc(draft?.needed_by ?? '')}"></label>
         <label class="field full"><span>${esc(t('notes'))}</span><input name="notes" value="${esc(draft?.notes ?? '')}"></label></div>
       <h3>${esc(t('lines'))}</h3>${linesEditorHtml(false)}`,
@@ -3790,19 +3822,22 @@ async function newRequestDialog({ store = false, draft = null } = {}) {
       return save(form, 'submitted', lines);
     },
   });
-  if (newId) { toast(t(savedDraft ? 'draft_saved' : 'saved')); location.hash = `#/requests/${newId}`; }
+  if (newId) { toast(t(savedDraft ? 'draft_saved' : 'saved')); location.hash = prPath(kind, newId); }
   return newId;
 }
 
 function prStepper(r) {
   // step index of current status
-  const cur = { draft: 1, submitted: 2, returned: 2, priced: 3, gm_approved: 4, fin_approved: 5, ordered: 6, rejected: r.fin_at ? 4 : 3, cancelled: 1 }[r.status];
-  return `<div class="stepper">${[1, 2, 3, 4, 5].map((n) => {
+  const cur = isMaint(r.request_type)
+    ? { draft: 1, submitted: 2, returned: 2, priced: 3, prop_approved: 4, gm_approved: 5, fin_approved: 6, ordered: 7, rejected: r.fin_at ? 5 : r.gm_at ? 4 : 3, cancelled: 1 }[r.status]
+    : { draft: 1, submitted: 2, returned: 2, priced: 3, gm_approved: 4, fin_approved: 5, ordered: 6, rejected: r.fin_at ? 4 : 3, cancelled: 1 }[r.status];
+  return `<div class="stepper">${prSteps(r.request_type).map(([title, who], i) => {
+    const n = i + 1;
     let cls = n < cur ? 'done' : n === cur ? 'current' : '';
     if (n === cur && (r.status === 'rejected' || r.status === 'cancelled')) cls = 'stopped';
     if (r.status === 'cancelled' && n === 1) cls = 'stopped';
     return `<div class="step ${cls}"><div class="dot">${cls === 'done' ? '✓' : cls === 'stopped' ? '✕' : n}</div>
-      <div class="lbl">${esc(t(`step${n}`))}<small>${esc(t(`step${n}_who`))}</small></div></div>`;
+      <div class="lbl">${esc(title)}<small>${esc(who)}</small></div></div>`;
   }).join('<div class="bar-line"></div>')}</div>`;
 }
 
@@ -3817,11 +3852,17 @@ async function pageRequestDetail(el, id) {
     ? await q(sb.from('purchase_orders').select('id, number, status, supplier_id, suppliers(name)').eq('request_id', r.id).order('id')) : [];
   const po = pos.find((x) => x.id === r.po_id) ?? pos[0] ?? null;
   const s = r.status;
+  const rt = r.request_type;
+  const maint = isMaint(rt);
+  const steps = prSteps(rt);
+  // عنوان لوحة المرحلة: رقم المرحلة في مسار هذا النوع
+  const stepHead = (n) => `${esc(steps[n - 1][0])} — ${esc(steps[n - 1][1])}`;
   const mine = r.requested_by === state.session.user.id;
-  const canPrice = can('price') && ['submitted', 'returned'].includes(s);
-  const canGM = can('gm') && s === 'priced';
-  const canFin = can('finance') && s === 'gm_approved';
-  const canFinal = can('price') && s === 'fin_approved';
+  const canPrice = canT(rt, 'price') && ['submitted', 'returned'].includes(s);
+  const canProp = maint && can('mprop') && s === 'priced';
+  const canGM = canT(rt, 'gm') && s === (maint ? 'prop_approved' : 'priced');
+  const canFin = canT(rt, 'finance') && s === 'gm_approved';
+  const canFinal = canT(rt, 'price') && s === 'fin_approved';
   const lines = r.purchase_request_lines;
   const hasPrices = lines.some((l) => l.unit_price != null);
   // مورد كل بند: مورده الخاص أو مورد الطلب
@@ -3847,8 +3888,8 @@ async function pageRequestDetail(el, id) {
       <tr><td colspan="${multiSup ? 6 : 5}">${esc(t('po_net'))}</td><td class="no-print"></td><td class="num">${esc(money(prTotal(lines) - Number(r.discount)))}</td></tr>` : ''}</tfoot>` : ''}</table></div>`;
 
   el.innerHTML = `
-    <div class="page-head"><a class="btn no-print" href="#/requests">${state.lang === 'ar' ? '→' : '←'} ${esc(t('back'))}</a>
-      <h1>${esc(t('request_doc'))} — ${esc(r.number)} ${prBadge(s)}</h1>
+    <div class="page-head"><a class="btn no-print" href="${prPath(rt)}">${state.lang === 'ar' ? '→' : '←'} ${esc(t('back'))}</a>
+      <h1>${esc(t(maint ? 'mrequest_doc' : 'request_doc'))} — ${esc(r.number)} ${prBadge(s, rt)}</h1>
       <div class="btn-row">
         ${pos.map((x) => `<a class="btn primary" href="#/orders/${x.id}">${esc(t('view_po'))} ${esc(x.number)}${pos.length > 1 ? ` — ${esc(x.suppliers?.name ?? '')}` : ''}</a>`).join('')}
         ${s === 'draft' && mine ? `<button class="btn" data-act="draft-edit">✎ ${esc(t('edit_draft'))}</button>
@@ -3882,8 +3923,8 @@ async function pageRequestDetail(el, id) {
 
     ${canPrice ? `
     <form class="card card-pad action-panel" id="price-form" novalidate>
-      <h3>${esc(t('step2'))} — ${esc(t('step2_who'))}</h3>
-      <p class="hint" style="margin:0 0 12px">${esc(t('prices_hint'))}</p>
+      <h3>${stepHead(2)}</h3>
+      <p class="hint" style="margin:0 0 12px">${esc(t(maint ? 'mprices_hint' : 'prices_hint'))}</p>
       <div class="form-grid">
         <label class="field req"><span>${esc(t('supplier'))}</span><select name="supplier_id">${supOptions(activeS(), r.supplier_id)}</select></label>
         <label class="field"><span>${esc(t('notes'))}</span><input name="notes" value="${esc(r.notes ?? '')}"></label>
@@ -3902,13 +3943,24 @@ async function pageRequestDetail(el, id) {
       <label class="field" style="margin-top:14px"><span>${esc(t('comment'))}</span><input name="comment" placeholder="${esc(t('comment_optional'))}"></label>
       <div class="btn-row">
         <button type="button" class="btn" data-save="draft">${esc(t('save'))}</button>
-        <button type="button" class="btn primary" data-save="send">${esc(t('send_gm'))}</button>
+        <button type="button" class="btn primary" data-save="send">${esc(t(maint ? 'send_prop' : 'send_gm'))}</button>
       </div>
     </form>` : `<div class="card" style="margin-bottom:16px">${readOnlyLines}</div>`}
 
+    ${canProp ? `
+    <div class="card card-pad action-panel gm">
+      <h3>${stepHead(3)}</h3>
+      <label class="field"><span>${esc(t('comment'))}</span><textarea class="decide-comment" rows="2" placeholder="${esc(t('comment_required_hint'))}"></textarea></label>
+      <div class="btn-row">
+        <button class="btn primary" data-gm="prop_approve">✓ ${esc(t('gm_approve'))}</button>
+        <button class="btn" data-gm="prop_return">↺ ${esc(t('gm_return'))}</button>
+        <button class="btn danger" data-gm="prop_reject">✕ ${esc(t('gm_reject'))}</button>
+      </div>
+    </div>` : ''}
+
     ${canGM ? `
     <div class="card card-pad action-panel gm">
-      <h3>${esc(t('step3'))} — ${esc(t('step3_who'))}</h3>
+      <h3>${stepHead(maint ? 4 : 3)}</h3>
       <label class="field"><span>${esc(t('comment'))}</span><textarea class="decide-comment" rows="2" placeholder="${esc(t('comment_required_hint'))}"></textarea></label>
       <div class="btn-row">
         <button class="btn primary" data-gm="gm_approve">✓ ${esc(t('gm_approve'))}</button>
@@ -3919,7 +3971,7 @@ async function pageRequestDetail(el, id) {
 
     ${canFin ? `
     <div class="card card-pad action-panel gm fin">
-      <h3>${esc(t('step4'))} — ${esc(t('step4_who'))}</h3>
+      <h3>${stepHead(maint ? 5 : 4)}</h3>
       <label class="field"><span>${esc(t('comment'))}</span><textarea class="decide-comment" rows="2" placeholder="${esc(t('comment_required_hint'))}"></textarea></label>
       <div class="btn-row">
         <button class="btn primary" data-gm="fin_approve">✓ ${esc(t('gm_approve'))}</button>
@@ -3930,7 +3982,7 @@ async function pageRequestDetail(el, id) {
 
     ${canFinal ? `
     <div class="card card-pad action-panel final">
-      <h3>${esc(t('step5'))} — ${esc(t('step5_who'))}</h3>
+      <h3>${stepHead(maint ? 6 : 5)}</h3>
       <p class="hint" style="margin:0 0 12px">${esc(t('final_hint'))}</p>
       ${multiSup ? `<div class="notice">${esc(t('final_split_hint').replace('{n}', supIds.length))}</div>` : ''}
       <button class="btn primary" id="final-btn">✓ ${esc(t('final_approve'))}</button>
@@ -3938,7 +3990,7 @@ async function pageRequestDetail(el, id) {
 
     <div class="card card-pad" style="margin-top:16px"><h3>${esc(t('approvals'))}</h3>
       <ol class="timeline">${r.purchase_request_events.map((e) => `<li class="ev-${esc(e.action)}">
-        <div><strong>${esc(t(`ev_${e.action}`))}</strong> — ${esc(e.profiles?.full_name ?? '')} <span class="muted">(${esc(t(`role_${e.profiles?.role ?? 'viewer'}`))})</span></div>
+        <div><strong>${esc(t(maint && e.action === 'price' ? 'ev_mprice' : `ev_${e.action}`))}</strong> — ${esc(e.profiles?.full_name ?? '')} <span class="muted">(${esc(t(`role_${e.profiles?.role ?? 'viewer'}`))})</span></div>
         <small>${esc(dt(e.created_at, true))}</small>${e.comment ? `<div class="ev-comment">${esc(e.comment)}</div>` : ''}</li>`).join('')}</ol>
     </div>`;
 
@@ -3995,7 +4047,7 @@ async function pageRequestDetail(el, id) {
     const comment = box.value.trim();
     const action = b.dataset.gm;
     if (!action.endsWith('_approve') && !comment) { toast(t('err_NEED_COMMENT'), true); box.focus(); return; }
-    if (!(await confirmBox(`${t(action.replace(/^fin_/, 'gm_'))}${state.lang === 'ar' ? '؟' : '?'}`))) return;
+    if (!(await confirmBox(`${t(action.replace(/^(fin|prop)_/, 'gm_'))}${state.lang === 'ar' ? '؟' : '?'}`))) return;
     try { await act(action, comment); refresh(); } catch (e) { toast(errMsg(e), true); }
   }; });
   $('#final-btn', el)?.addEventListener('click', async () => {
@@ -4021,12 +4073,12 @@ async function pageRequestDetail(el, id) {
       return;
     }
     if (!lines.length) { toast(t('err_NEED_LINES'), true); return; }
-    if (!(await confirmBox(t('draft_submit_confirm')))) return;
+    if (!(await confirmBox(t(maint ? 'mdraft_submit_confirm' : 'draft_submit_confirm')))) return;
     try { await act('submit'); refresh(); } catch (e) { toast(errMsg(e), true); }
   });
   $('[data-act=draft-del]', el)?.addEventListener('click', async () => {
     if (!(await confirmBox(`${t('delete_draft')} — ${r.number}؟`))) return;
-    try { await q(sb.from('purchase_requests').delete().eq('id', r.id)); toast(t('deleted')); location.hash = '#/requests'; } catch (e) { toast(errMsg(e), true); }
+    try { await q(sb.from('purchase_requests').delete().eq('id', r.id)); toast(t('deleted')); location.hash = prPath(rt); } catch (e) { toast(errMsg(e), true); }
   });
   $('[data-act=admin-edit]', el)?.addEventListener('click', async () => {
     if (await adminPrForm(r)) { toast(t('saved')); refresh(); }
@@ -4035,7 +4087,7 @@ async function pageRequestDetail(el, id) {
     const waitText = (d) => (state.lang !== 'ar' ? (d < 1 ? t('remind_today') : `${d} ${t('remind_days')}`)
       : d < 1 ? t('remind_today') : d === 1 ? 'يوم واحد' : d === 2 ? 'يومان' : d <= 10 ? `${d} أيام` : `${d} يوماً`);
     // who is holding the request now, and since when
-    const who = t({ submitted: 'step2_who', returned: 'step2_who', priced: 'step3_who', gm_approved: 'step4_who', fin_approved: 'step5_who' }[s]);
+    const who = steps[({ submitted: 2, returned: 2, priced: 3, prop_approved: 4, gm_approved: maint ? 5 : 4, fin_approved: maint ? 6 : 5 }[s] ?? 1) - 1][1];
     const lastEv = [...r.purchase_request_events].reverse().find((e) => !['remind', 'admin_edit'].includes(e.action));
     const days = Math.floor((Date.now() - new Date(lastEv?.created_at || r.created_at)) / 86400000);
     const sent = await openModal({
@@ -4052,19 +4104,21 @@ async function pageRequestDetail(el, id) {
   });
   $('[data-act=wa]', el)?.addEventListener('click', () => {
     // who acts next on this request
-    const next = { submitted: ['purchasing'], returned: ['purchasing'], priced: ['general_manager'], gm_approved: ['finance'], fin_approved: ['purchasing'], ordered: ['storekeeper'] }[s] ?? [];
+    const next = (maint
+      ? { submitted: ['maint_purchasing'], returned: ['maint_purchasing'], priced: ['property_officer'], prop_approved: ['general_manager'], gm_approved: ['finance'], fin_approved: ['maint_purchasing'], ordered: ['storekeeper'] }
+      : { submitted: ['purchasing'], returned: ['purchasing'], priced: ['general_manager'], gm_approved: ['finance'], fin_approved: ['purchasing'], ordered: ['storekeeper'] })[s] ?? [];
     const total = prTotal(lines);
-    const msg = [t('wa_greeting'), `${t(`wa_pr_${s}`)}`, `${t('request_doc')}: ${r.number}`,
+    const msg = [t('wa_greeting'), `${t(`wa_pr_${s}`)}`, `${t(maint ? 'mrequest_doc' : 'request_doc')}: ${r.number}`,
       r.request_type ? `${t('req_type')}: ${t(`rt_${r.request_type}`)}` : '',
       r.warehouses ? `${t('deliver_to')}: ${whLabel(r.warehouses)}${r.unit_id ? ` — ${t('bunit')} ${unitById(r.unit_id)?.unit_no ?? ''}` : ''}` : '',
       // invoice value after the supplier discount (if any)
-      total ? (Number(r.discount) > 0 ? `${t('po_net')}: ${money(total - Number(r.discount))} (${t('po_discount')}: ${money(r.discount)})` : `${t('total')}: ${money(total)}`) : '', `${t('wa_link')}: ${appLink(`#/requests/${r.id}`)}`].filter(Boolean).join('\n');
+      total ? (Number(r.discount) > 0 ? `${t('po_net')}: ${money(total - Number(r.discount))} (${t('po_discount')}: ${money(r.discount)})` : `${t('total')}: ${money(total)}`) : '', `${t('wa_link')}: ${appLink(prPath(rt, r.id))}`].filter(Boolean).join('\n');
     whatsappDialog({ title: r.number, message: msg, roles: next, userIds: ['ordered', 'rejected', 'returned', 'cancelled'].includes(s) ? [r.requested_by] : [] });
   });
   $('[data-act=admin-del]', el)?.addEventListener('click', async () => {
     if (po) { toast(t('err_PR_HAS_PO'), true); return; }
     if (!(await confirmBox(`${t('admin_delete')} — ${r.number}؟`))) return;
-    try { await q(sb.rpc('admin_delete_pr', { p_id: r.id })); toast(t('deleted')); location.hash = '#/requests'; }
+    try { await q(sb.rpc('admin_delete_pr', { p_id: r.id })); toast(t('deleted')); location.hash = prPath(rt); }
     catch (e) { toast(errMsg(e), true); }
   });
 }
@@ -4122,13 +4176,20 @@ function adminPrForm(r) {
 
 // Approval signatures block (printed on purchase orders created from a request)
 async function approvalSignatures(requestId, printAll = false) {
-  const ev = await q(sb.from('purchase_request_events').select('action, created_at, profiles(full_name, signature)').eq('request_id', requestId).order('id'));
+  const [ev, rq] = await Promise.all([
+    q(sb.from('purchase_request_events').select('action, created_at, profiles(full_name, signature)').eq('request_id', requestId).order('id')),
+    q(sb.from('purchase_requests').select('request_type').eq('id', requestId).maybeSingle()).catch(() => null),
+  ]);
   const last = (a) => [...ev].reverse().find((e) => e.action === a);
-  const boxes = [['sig_requester', last('submit')], ['sig_purchasing', last('price')], ['sig_gm', last('gm_approve')], ['sig_finance', last('fin_approve')], ['sig_final', last('final_approve')]];
+  // طلب الصيانة: توقيع مسؤول العقار بعد التسعير، والمشتريات = مسؤول مشتريات الصيانة
+  const maint = isMaint(rq?.request_type);
+  const boxes = [['sig_requester', last('submit')], ['sig_purchasing', last('price')], ...(maint ? [['sig_prop', last('prop_approve')]] : []),
+    ['sig_gm', last('gm_approve')], ['sig_finance', last('fin_approve')], ['sig_final', last('final_approve')]];
+  const lbl = (k) => t(maint && ['sig_purchasing', 'sig_final'].includes(k) ? `m${k}` : k);
   // all shown on screen; when printing only the purchasing manager's (final approval; pricing step if there is none),
   // except a fully received order, which prints every signature that was actually given
   const keep = last('final_approve') ? 'sig_final' : 'sig_purchasing';
-  return sigGrid(boxes.map(([k, e]) => ({ label: t(k), name: e?.profiles?.full_name, sig: e?.profiles?.signature, at: e?.created_at, noPrint: printAll ? !e : k !== keep })), printAll);
+  return sigGrid(boxes.map(([k, e]) => ({ label: lbl(k), name: e?.profiles?.full_name, sig: e?.profiles?.signature, at: e?.created_at, noPrint: printAll ? !e : k !== keep })), printAll);
 }
 // fitPrint: printed boxes share the full row (columns = boxes that are printed, not all boxes)
 function sigGrid(boxes, fitPrint = false) {
@@ -4724,7 +4785,7 @@ async function pageOrderDetail(el, id) {
       <div><small>${esc(t('received_date'))}</small>${po.received_date ? esc(dt(po.received_date)) : '—'}</div>
       ${invoiceMeta(po)}
       ${paymentMeta(po)}
-      ${po.purchase_requests ? `<div><small>${esc(t('request_doc'))}</small><a href="#/requests/${po.request_id}">${esc(po.purchase_requests.number)}</a></div>` : ''}
+      ${po.purchase_requests ? `<div><small>${esc(t('request_doc'))}</small><a href="${prPath(po.request_type, po.request_id)}">${esc(po.purchase_requests.number)}</a></div>` : ''}
       <div><small>${esc(t('user'))}</small>${esc(po.creator?.full_name)}${po.approver ? ` / ${esc(t('st_approved'))}: ${esc(po.approver.full_name)}` : ''}</div>
       ${po.notes ? `<div><small>${esc(t('notes'))}</small>${esc(po.notes)}</div>` : ''}
     </div></div>
@@ -5516,7 +5577,7 @@ async function pageReports(el, tab = 'valuation') {
     const t1 = table(H1, R1, [3, 4], [t('total'), '', '', '', money(matTotal)]);
     const t2 = table(H2, R2, [4], [t('total'), '', '', '', money(livePr.reduce((s2, r) => s2 + prTotal(r.purchase_request_lines), 0))]);
     const t3 = table(H3, R3, [5], [t('total'), '', '', '', '', money(livePo.reduce((s2, o) => s2 + poNet(o), 0))]);
-    [rt ? `${t('unit_consumed')} (${t('all_types')})` : t('unit_consumed'), t('requests'), t('orders')].forEach((x, i) => { if (pdfTabs[i]) pdfTabs[i].title = x; });
+    [rt ? `${t('unit_consumed')} (${t('all_types')})` : t('unit_consumed'), t('pr_all'), t('orders')].forEach((x, i) => { if (pdfTabs[i]) pdfTabs[i].title = x; });
     $('#rep', el).innerHTML = `<div class="rep-sub"><strong>${esc(b.code)} — ${esc(nm(b))}</strong> · ${esc(t('bunit'))}: <strong>${esc(unitLabel(u))}</strong>${period}</div>
       <div class="grid kpis rep-kpis">
         ${kpi(t('consumed_value'), money(matTotal))}
@@ -5525,7 +5586,7 @@ async function pageReports(el, tab = 'valuation') {
         ${rt ? kpi(t('po_value'), money(livePo.reduce((s2, o) => s2 + poNet(o), 0)))
     : `${kpi(`${t('po_value')} — ${t('rt_maintenance')}`, money(poSum(livePo, 'maintenance')))}${kpi(`${t('po_value')} — ${t('rt_contracting')}`, money(poSum(livePo, 'contracting')))}`}
       </div>
-      ${sec(rt ? `${t('unit_consumed')} (${t('all_types')})` : t('unit_consumed'), t1)}${sec(t('requests'), t2)}${sec(t('orders'), t3)}`;
+      ${sec(rt ? `${t('unit_consumed')} (${t('all_types')})` : t('unit_consumed'), t1)}${sec(t('pr_all'), t2)}${sec(t('orders'), t3)}`;
     // links to documents
     const links = (sel, list, path) => $$(`${sel} tbody tr`, el).forEach((tr, i) => { tr.style.cursor = 'pointer'; tr.onclick = () => { location.hash = `#/${path}/${list[i].id}`; }; });
     const h3s = $$('#rep h3.rep-h', el);
@@ -5537,7 +5598,7 @@ async function pageReports(el, tab = 'valuation') {
     const blank = [''];
     csv = { headers: H1, rows: [
       ...R1.map(flat), [t('total'), '', '', '', matTotal], blank,
-      [`— ${t('requests')} —`], H2, ...R2.map(flat), blank,
+      [`— ${t('pr_all')} —`], H2, ...R2.map(flat), blank,
       [`— ${t('orders')} —`], H3, ...R3.map(flat),
     ] };
     csvTitle = `${t('rep_units')} — ${b.code} ${nm(b)} — ${t('bunit')} ${u.unit_no}`;
@@ -5597,12 +5658,14 @@ const PERM_MATRIX = [
   ['warehouses', 'view_warehouses', 'warehouses', 'warehouses_edit'],
   ['suppliers', 'view_suppliers', 'suppliers', 'suppliers_edit'],
   ['requests', 'view_requests', 'pr', null],
+  ['mrequests', 'view_mrequests', 'mpr', null],
   ['orders', 'view_orders', 'po', null],
   ['reports', 'view_reports', null, null],
 ];
 const PERM_GROUPS = [
   { title: 'perm_reports', keys: REPORT_TABS.map((k) => `view_rep_${k}`) },
   { title: 'perm_purchasing', keys: ['pr_store', 'see_all_pr', 'rfq', 'price', 'gm', 'finance', 'approve', 'receive'] },
+  { title: 'perm_maint', keys: ['see_all_mpr', 'mprice', 'mprop', 'mgm', 'mfinance'] },
   { title: 'perm_other', keys: ['delete'] },
 ];
 const PERM_KEYS = [...PERM_MATRIX.flatMap((r) => r.slice(1).filter(Boolean)), ...PERM_GROUPS.flatMap((g) => g.keys)];
