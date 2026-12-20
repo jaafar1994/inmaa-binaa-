@@ -411,6 +411,12 @@ async function grgLookup(email) {
     return !error && Array.isArray(data) ? grgFind(data, m) : null;
   } catch { return null; }
 }
+// Phone-only accounts (GRG employees with no e-mail): the login id is a placeholder e-mail built from the number
+const PHONE_DOMAIN = 'phone.grc2000.com';
+const phoneEmail = (v) => (waNumber(v) ? `${waNumber(v)}@${PHONE_DOMAIN}` : '');
+const isPhoneEmail = (v) => String(v ?? '').toLowerCase().endsWith(`@${PHONE_DOMAIN}`);
+const loginId = (v) => { const x = String(v ?? '').trim(); return x.includes('@') ? x.toLowerCase() : phoneEmail(x); };
+const showLogin = (v) => (isPhoneEmail(v) ? `📱 ${String(v).split('@')[0]}` : (v ?? ''));
 // Same person? match by e-mail, else WhatsApp/mobile number, else exact name (spaces ignored)
 const grgName = (v) => String(v ?? '').replace(/\s+/g, ' ').trim();
 const grgKey = (e) => String(e.email ?? '').trim().toLowerCase() || waNumber(e.mobile) || grgName(e.name);
@@ -1299,7 +1305,7 @@ function renderAuth(mode = 'login') {
         <h2>${esc(SYSTEM_NAME[state.lang])}</h2>
         <p class="sub">${esc(isLogin ? t('login') : t('signup'))}</p>
         ${isLogin ? '' : `<label class="field"><span>${esc(t('full_name'))}</span><input name="full_name" required></label>`}
-        <label class="field"><span>${esc(t('email'))}</span><input name="email" type="email" required autocomplete="email"></label>
+        <label class="field"><span>${esc(t('email_or_phone'))}</span><input name="email" type="text" dir="ltr" required autocomplete="username" placeholder="name@company.com / 9xxxxxxx"></label>
         <label class="field"><span>${esc(t('password'))}</span><input name="password" type="password" required minlength="6" autocomplete="${isLogin ? 'current-password' : 'new-password'}"></label>
         <button class="btn primary" style="width:100%;justify-content:center" type="submit">${esc(isLogin ? t('login') : t('signup'))}</button>
         <div class="switch">${esc(isLogin ? t('no_account') : t('have_account'))}
@@ -1323,13 +1329,17 @@ function renderAuth(mode = 'login') {
     btn.disabled = true;
     try {
       if (isLogin) {
-        const { error } = await sb.auth.signInWithPassword({ email: f.email.value.trim(), password: f.password.value });
+        const id = loginId(f.email.value);
+        if (!id) throw new Error(t('bad_login_id'));
+        const { error } = await sb.auth.signInWithPassword({ email: id, password: f.password.value });
         if (error) throw error;
       } else {
-        const { data: okDomain, error: dErr } = await sb.rpc('email_domain_allowed', { p_email: f.email.value.trim() });
+        const id = loginId(f.email.value);
+        if (!id) throw new Error(t('bad_login_id'));
+        const { data: okDomain, error: dErr } = await sb.rpc('email_domain_allowed', { p_email: id });
         if (!dErr && okDomain === false) throw new Error('EMAIL_DOMAIN_NOT_ALLOWED');
         const { data, error } = await sb.auth.signUp({
-          email: f.email.value.trim(), password: f.password.value,
+          email: id, password: f.password.value,
           options: { data: { full_name: f.full_name.value.trim() } },
         });
         if (error) throw (/database error saving new user/i.test(error.message) ? new Error('EMAIL_DOMAIN_NOT_ALLOWED') : error);
@@ -5702,7 +5712,7 @@ async function pageUsers(el) {
     </tr></thead><tbody>
       ${rows.map((u) => `<tr data-id="${u.id}">
         <td class="presence-cell">${lastSeenHtml(u.id === state.session.user.id ? new Date().toISOString() : u.last_seen_at)}</td>
-        <td><input name="full_name" value="${esc(u.full_name)}" style="min-width:120px"></td><td>${esc(u.email)}</td>
+        <td><input name="full_name" value="${esc(u.full_name)}" style="min-width:120px"></td><td dir="ltr" style="text-align:start">${esc(showLogin(u.email))}</td>
         <td class="grg-cell" style="white-space:normal;width:150px;min-width:150px;max-width:150px;line-height:1.35"><span class="muted">…</span></td>
         <td><input name="whatsapp" type="tel" dir="ltr" placeholder="9xxxxxxx" value="${esc(u.whatsapp ?? '')}" style="min-width:130px"></td>
         <td><select name="role" style="min-width:135px">${ROLES.map((r) => `<option value="${r}" ${u.role === r ? 'selected' : ''}>${esc(t(`role_${r}`))}</option>`).join('')}</select></td>
@@ -5756,8 +5766,9 @@ async function pageUsers(el) {
 // ---- Approve a GRG employee before they sign up (table grg_approvals, supabase/grg_approvals.sql) ----
 const grgNoPerms = () => Object.fromEntries(PERM_KEYS.map((k) => [k, false]));
 const grgIsNoPerms = (a) => a.role === 'viewer' && PERM_KEYS.every((k) => a.perms?.[k] === false);
+const grgLoginKey = (e) => String(e.email ?? '').trim().toLowerCase() || phoneEmail(e.mobile);
 function grgApprovalCell(e, approvals) {
-  const mail = String(e.email ?? '').trim().toLowerCase();
+  const mail = grgLoginKey(e);
   if (!mail) return `<span class="muted">${esc(t('grg_no_email'))}</span>`;
   const a = approvals.get(mail);
   if (a) {
@@ -5770,7 +5781,7 @@ function grgApprovalCell(e, approvals) {
     <button type="button" class="btn sm" data-grg-act="none" data-email="${esc(mail)}">${esc(t('grg_approve_none'))}</button></div>`;
 }
 async function grgApprovalAction(act, emp, current) {
-  const email = String(emp.email).trim().toLowerCase();
+  const email = grgLoginKey(emp);
   const base = { email, full_name: grgName(emp.name) || null, whatsapp: emp.mobile ? String(emp.mobile).trim() : null };
   if (act === 'cancel') {
     if (!(await confirmBox(`${t('grg_unapprove')}: ${base.full_name || email}؟`))) return false;
@@ -5832,7 +5843,7 @@ async function grgSyncUsers(el, rows, force = false) {
           <td>${grgApprovalCell(e, approvals)}</td></tr>`).join('')}
       </tbody></table></div></div>`;
     $$('[data-grg-act]', box).forEach((b) => { b.onclick = async () => {
-      const emp = rest.find((e) => String(e.email ?? '').trim().toLowerCase() === b.dataset.email);
+      const emp = rest.find((e) => grgLoginKey(e) === b.dataset.email);
       if (!emp) return;
       try {
         if (await grgApprovalAction(b.dataset.grgAct, emp, approvals.get(b.dataset.email))) grgSyncUsers(el, rows, true);
