@@ -5842,14 +5842,16 @@ async function grgSyncUsers(el, rows, force = false) {
     const c = $(`tr[data-id="${u.id}"] .grg-cell`, el);
     if (!c) return;
     const emp = matchOf.get(u.id);
+    const warn = u.grg_suspended ? `<span class="badge danger" style="white-space:nowrap;display:inline-block;margin-top:3px">${esc(t('grg_suspended'))}</span>`
+      : (emp && emp.account_requested !== true ? `<span class="badge warn" style="white-space:nowrap;display:inline-block;margin-top:3px">${esc(t('grg_not_requested'))}</span>` : '');
     c.innerHTML = emp
-      ? `<span class="badge ok" style="white-space:nowrap" title="${esc([emp.job_title, emp.department, emp.company].filter(Boolean).join(' · '))}">✓ ${esc(t('grg_linked'))}</span>${[emp.job_title, emp.department, emp.company].filter(Boolean).map((v) => `<small style="display:block;margin-top:2px;font-size:11px">${esc(v)}</small>`).join('')}`
-      : `<span class="muted">${esc(list.length ? t('grg_not_found') : '—')}</span>`;
+      ? `<span class="badge ok" style="white-space:nowrap" title="${esc([emp.job_title, emp.department, emp.company].filter(Boolean).join(' · '))}">✓ ${esc(t('grg_linked'))}</span>${warn}${[emp.job_title, emp.department, emp.company].filter(Boolean).map((v) => `<small style="display:block;margin-top:2px;font-size:11px">${esc(v)}</small>`).join('')}`
+      : `<span class="muted">${esc(list.length ? t('grg_not_found') : '—')}</span>${warn}`;
   });
-  // the rest of the directory: employees with no account here (no duplicates with the table above)
-  const rest = list.filter((e) => !linked.has(e));
+  // waiting for approval: only employees the GRG owner opened this system for (account_requested), with no account here
+  const rest = list.filter((e) => !linked.has(e) && e.account_requested === true && e.status !== 'terminated');
   const box = $('#grg-rest', el);
-  if (box && list.length) {
+  if (box) {
     box.innerHTML = !rest.length ? '' : `<div class="card" style="margin-top:16px"><div class="card-pad" style="padding-bottom:0"><h3 style="margin:0">${esc(t('grg_no_account'))} <span class="badge info">${rest.length}</span></h3></div>
       <div class="table-wrap"><table class="users-tbl"><thead><tr>
         <th>${esc(t('full_name'))}</th><th>${esc(t('email'))}</th><th>${esc(t('whatsapp'))}</th><th>${esc(t('grg_job'))}</th><th>${esc(t('grg_dept'))}</th><th>${esc(t('grg_company'))}</th><th>${esc(t('grg_approval'))}</th>
@@ -5886,20 +5888,17 @@ async function grgSyncUsers(el, rows, force = false) {
     } catch { /* ignore */ }
   }
   if (n) toast(`${t('grg_synced')}: ${n}`);
-  // the e-mail in GRG wins: a user found by the same phone number but with another e-mail is switched to the GRG e-mail
-  const mails = new Set(rows.map((u) => String(u.email ?? '').toLowerCase()));
-  const needs = list.some((e) => {
-    const m = String(e.email ?? '').trim().toLowerCase();
-    return m.includes('@') && !mails.has(m) && waNumber(e.mobile) && rows.some((u) => waNumber(u.whatsapp) === waNumber(e.mobile));
-  });
-  if (needs && Date.now() - (grgSyncUsers.emailAt ?? 0) > 60_000) {
-    grgSyncUsers.emailAt = Date.now();
+  // server sync (also runs every 5 minutes on its own): the GRG e-mail wins on a phone match,
+  // and access follows account_requested / terminated in the directory
+  if (Date.now() - (grgSyncUsers.syncAt ?? 0) > 60_000) {
+    grgSyncUsers.syncAt = Date.now();
     try {
-      const { data } = await sb.functions.invoke('grg-sync-email', { body: {} });
-      if (data?.changed?.length) {
-        toast(`${t('grg_email_synced')}: ${data.changed.map((c) => c.to).join('، ')}`);
-        if (document.body.contains(el)) route();
-      }
+      const { data } = await sb.functions.invoke('grg-sync', { body: {} });
+      const a = data?.access ?? {};
+      if (data?.changed?.length) toast(`${t('grg_email_synced')}: ${data.changed.map((c) => c.to).join('، ')}`);
+      if (a.stopped?.length) toast(`${t('grg_stopped')}: ${a.stopped.join('، ')}`, true);
+      if (a.restored?.length) toast(`${t('grg_restored')}: ${a.restored.join('، ')}`);
+      if ((data?.changed?.length || a.stopped?.length || a.restored?.length) && document.body.contains(el)) route();
     } catch { /* ignore */ }
   }
 }
