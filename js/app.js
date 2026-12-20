@@ -4144,6 +4144,8 @@ async function pageOrders(el, id) {
     <div class="card">
       <div class="toolbar"><select id="f-st"><option value="">${esc(t('status'))}: ${esc(t('all'))}</option>
         ${['draft', 'approved', 'sent', 'partially_received', 'received', 'cancelled'].map((s) => `<option value="${s}">${esc(t(`st_${s}`))}</option>`).join('')}
+        <option disabled>──────────</option>
+        <option value="paid:yes">${esc(t('paid_yes'))}</option><option value="paid:no">${esc(t('paid_no'))}</option>
       </select><input id="search" placeholder="${esc(t('search'))}"></div>
       <div class="table-wrap"><table class="rep-modern"><thead><tr>
         <th>${esc(t('number'))}</th><th>${esc(t('req_type'))}</th><th>${esc(t('order_date'))}</th><th>${esc(t('supplier'))}</th><th>${esc(t('warehouse'))}</th>
@@ -4154,7 +4156,8 @@ async function pageOrders(el, id) {
   const draw = () => {
     const st = $('#f-st', el).value;
     const term = $('#search', el).value.trim().toLowerCase();
-    list = rows.filter((r) => (!st || r.status === st) && (!term || `${r.number} ${r.suppliers?.name}`.toLowerCase().includes(term)));
+    const stOk = (r) => (!st || (st === 'paid:yes' ? !!r.paid : st === 'paid:no' ? !r.paid : r.status === st));
+    list = rows.filter((r) => stOk(r) && (!term || `${r.number} ${r.suppliers?.name}`.toLowerCase().includes(term)));
     $('#tbody', el).innerHTML = list.length ? list.map((r) => `<tr style="cursor:pointer" data-id="${r.id}">
       <td><strong>${esc(r.number)}</strong></td><td>${rtBadge(r.request_type) || '—'}</td><td><span class="rm-date">${esc(dt(r.order_date))}</span></td><td>${rmUser(r.suppliers?.name)}</td>
       <td>${r.warehouses ? `<span class="rm-place">${esc(nm(r.warehouses))}</span>` : ''}${r.unit_id ? `<br><small class="muted">${esc(t('bunit'))}: ${esc(unitLabel(unitById(r.unit_id)))}</small>` : ''}</td><td>${r.received_date ? `<span class="rm-date">${esc(dt(r.received_date))}</span>` : '—'}</td><td class="num"><span class="rm-num">${num(poNet(r))}</span></td>
