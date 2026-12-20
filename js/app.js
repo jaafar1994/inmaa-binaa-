@@ -5783,7 +5783,7 @@ function grgApprovalCell(e, approvals) {
   if (a) {
     return `<span class="badge ok" style="white-space:nowrap">✓ ${esc(grgIsNoPerms(a) ? t('grg_approved_none') : `${t('grg_approved')} · ${t(`role_${a.role}`)}`)}</span>
       <small class="muted" style="display:block;margin-top:2px">${esc(t('grg_wait_signup'))}</small>
-      <div style="display:flex;gap:4px;margin-top:4px"><button type="button" class="btn sm" data-grg-act="edit" data-email="${esc(mail)}">🔐 ${esc(t('permissions'))}</button>
+      <div style="display:flex;gap:4px;margin-top:4px;flex-wrap:wrap"><button type="button" class="btn sm primary" data-grg-act="activate" data-email="${esc(mail)}">⚡ ${esc(t('grg_activate_now'))}</button><button type="button" class="btn sm" data-grg-act="edit" data-email="${esc(mail)}">🔐 ${esc(t('permissions'))}</button>
       <button type="button" class="btn sm danger" data-grg-act="cancel" data-email="${esc(mail)}">✕ ${esc(t('grg_unapprove'))}</button></div>`;
   }
   return `<div style="display:flex;gap:4px"><button type="button" class="btn sm primary" data-grg-act="perms" data-email="${esc(mail)}">✅ ${esc(t('grg_approve_perms'))}</button>
@@ -5798,10 +5798,10 @@ async function grgApprovalAction(act, emp, current) {
     toast(t('saved'));
     return true;
   }
+  if (act === 'activate') return grgActivate(email);
   if (act === 'none') {
     await q(sb.from('grg_approvals').upsert({ ...base, role: 'viewer', perms: grgNoPerms(), building_ids: [] }));
-    toast(t('saved'));
-    return true;
+    return grgActivate(email);
   }
   // with permissions: pick the role, then fine-tune with the usual permissions dialog
   const role = await openModal({
@@ -5813,9 +5813,17 @@ async function grgApprovalAction(act, emp, current) {
   });
   if (!role) return false;
   const draft = { ...base, perms: current && current.role === role ? current.perms : {}, building_ids: current?.building_ids ?? [] };
-  return permissionsDialog(draft, role, async ({ perms, building_ids }) => {
+  const saved = await permissionsDialog(draft, role, async ({ perms, building_ids }) => {
     await q(sb.from('grg_approvals').upsert({ ...base, role, perms: role === 'admin' ? {} : perms, building_ids: role === 'admin' ? [] : building_ids }));
   });
+  return saved ? grgActivate(email) : false;
+}
+// Create the approved employee's account right away (edge function grg-activate) so the permissions apply at once
+async function grgActivate(email) {
+  const { data, error } = await sb.functions.invoke('grg-activate', { body: { email } });
+  if (error || !data?.ok) { toast(t('grg_activate_failed'), true); return true; }
+  toast(t('grg_activated'));
+  return 'reload';
 }
 
 // Fill missing names / WhatsApp numbers of users from the GRG employee directory (matched by e-mail) and save them.
@@ -5855,7 +5863,8 @@ async function grgSyncUsers(el, rows, force = false) {
       const emp = rest.find((e) => grgLoginKey(e) === b.dataset.email);
       if (!emp) return;
       try {
-        if (await grgApprovalAction(b.dataset.grgAct, emp, approvals.get(b.dataset.email))) grgSyncUsers(el, rows, true);
+        const r = await grgApprovalAction(b.dataset.grgAct, emp, approvals.get(b.dataset.email));
+        if (r === 'reload') route(); else if (r) grgSyncUsers(el, rows, true);
       } catch (err) { toast(errMsg(err), true); }
     }; });
   }
