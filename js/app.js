@@ -1332,7 +1332,16 @@ function renderAuth(mode = 'login') {
         const id = loginId(f.email.value);
         if (!id) throw new Error(t('bad_login_id'));
         const { error } = await sb.auth.signInWithPassword({ email: id, password: f.password.value });
-        if (error) throw error;
+        if (error) {
+          // not an account here (or another password): try the same e-mail and password of the GRG system
+          if (isPhoneEmail(id)) throw error;
+          const { data: g, error: gErr } = await sb.functions.invoke('grg-login', { body: { email: id, password: f.password.value } });
+          let code = g?.error;
+          if (gErr) { try { code = (await gErr.context?.json())?.error; } catch { /* ignore */ } }
+          if (!g?.ok) throw (code === 'NOT_APPROVED' || code === 'INACTIVE' ? new Error(t(`grg_login_${code}`)) : error);
+          const { error: vErr } = await sb.auth.verifyOtp({ token_hash: g.token_hash, type: 'magiclink' });
+          if (vErr) throw vErr;
+        }
       } else {
         const id = loginId(f.email.value);
         if (!id) throw new Error(t('bad_login_id'));
