@@ -27,6 +27,7 @@ create policy grg_approvals_admin on public.grg_approvals
 grant select, insert, update, delete on public.grg_approvals to authenticated;
 -- edge functions grg-activate / grg-login read this table with the service role
 grant select, insert, update, delete on public.grg_approvals to service_role;
+grant select on public.profiles to service_role;
 
 -- approved e-mails may sign up even when their domain is not in allowed_domains
 create or replace function public.email_domain_allowed(p_email text)
