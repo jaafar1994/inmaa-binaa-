@@ -5773,8 +5773,8 @@ function grgApprovalCell(e, approvals) {
   const a = approvals.get(mail);
   if (a) {
     return `<span class="badge ok" style="white-space:nowrap">✓ ${esc(grgIsNoPerms(a) ? t('grg_approved_none') : `${t('grg_approved')} · ${t(`role_${a.role}`)}`)}</span>
-      <small class="muted" style="display:block;margin-top:2px">${esc(t('grg_wait_signup'))}</small>
-      <div style="display:flex;gap:4px;margin-top:4px"><button type="button" class="btn sm" data-grg-act="edit" data-email="${esc(mail)}">🔐 ${esc(t('permissions'))}</button>
+      <small class="muted" style="display:block;margin-top:2px">${esc(t('grg_no_account_yet'))}</small>
+      <div style="display:flex;gap:4px;margin-top:4px;flex-wrap:wrap"><button type="button" class="btn sm primary" data-grg-act="account" data-email="${esc(mail)}">🔑 ${esc(t('grg_create_now'))}</button><button type="button" class="btn sm" data-grg-act="edit" data-email="${esc(mail)}">🔐 ${esc(t('permissions'))}</button>
       <button type="button" class="btn sm danger" data-grg-act="cancel" data-email="${esc(mail)}">✕ ${esc(t('grg_unapprove'))}</button></div>`;
   }
   return `<div style="display:flex;gap:4px"><button type="button" class="btn sm primary" data-grg-act="perms" data-email="${esc(mail)}">✅ ${esc(t('grg_approve_perms'))}</button>
@@ -5789,10 +5789,11 @@ async function grgApprovalAction(act, emp, current) {
     toast(t('saved'));
     return true;
   }
+  if (act === 'account') return grgCreateAccount(base);
   if (act === 'none') {
     await q(sb.from('grg_approvals').upsert({ ...base, role: 'viewer', perms: grgNoPerms(), building_ids: [] }));
     toast(t('saved'));
-    return true;
+    return (await grgCreateAccount(base)) || true;
   }
   // with permissions: pick the role, then fine-tune with the usual permissions dialog
   const role = await openModal({
@@ -5804,9 +5805,44 @@ async function grgApprovalAction(act, emp, current) {
   });
   if (!role) return false;
   const draft = { ...base, perms: current && current.role === role ? current.perms : {}, building_ids: current?.building_ids ?? [] };
-  return permissionsDialog(draft, role, async ({ perms, building_ids }) => {
+  const saved = await permissionsDialog(draft, role, async ({ perms, building_ids }) => {
     await q(sb.from('grg_approvals').upsert({ ...base, role, perms: role === 'admin' ? {} : perms, building_ids: role === 'admin' ? [] : building_ids }));
   });
+  if (!saved) return false;
+  if (act === 'edit') return true;
+  return (await grgCreateAccount(base)) || true;
+}
+// Create the account right away (edge function grg-create-user): the admin picks a temporary password and sends it by WhatsApp
+async function grgCreateAccount(base) {
+  const gen = () => Array.from(crypto.getRandomValues(new Uint8Array(8)), (b) => 'abcdefghjkmnpqrstuvwxyz23456789'[b % 31]).join('');
+  const shown = showLogin(base.email);
+  const pw = await openModal({
+    title: `🔑 ${t('grg_create_now')} — ${base.full_name || shown}`,
+    submitLabel: t('grg_create_now'),
+    body: `<p class="hint">${esc(t('grg_create_hint'))}</p>
+      <label class="field"><span>${esc(t('grg_login_id'))}</span><input value="${esc(shown)}" dir="ltr" readonly></label>
+      <label class="field"><span>${esc(t('grg_temp_pw'))}</span><input name="pw" dir="ltr" required minlength="6" value="${esc(gen())}"></label>`,
+    onSubmit: async (form) => {
+      const v = form.pw.value.trim();
+      if (v.length < 6) { toast(t('grg_pw_short'), true); return false; }
+      const { data, error } = await sb.functions.invoke('grg-create-user', { body: { email: base.email, password: v, full_name: base.full_name } });
+      if (error || !data?.ok) {
+        let code = data?.error;
+        try { code = code || (await error?.context?.json())?.error; } catch { /* ignore */ }
+        throw new Error(t(`grg_err_${code}`) !== `grg_err_${code}` ? t(`grg_err_${code}`) : (code || errMsg(error)));
+      }
+      return v;
+    },
+  });
+  if (!pw) return false;
+  const msg = t('grg_wa_msg').replace('{name}', base.full_name || '').replace('{link}', appLink('#/')).replace('{login}', shown.replace('📱 ', '')).replace('{pw}', pw);
+  await openModal({
+    title: `✓ ${t('grg_created')}`,
+    submitLabel: `📲 ${t('whatsapp')}`,
+    body: `<p class="hint">${esc(t('grg_created_hint'))}</p><textarea readonly rows="6" style="width:100%">${esc(msg)}</textarea>`,
+    onSubmit: async () => { window.open(waLink(base.whatsapp || '', msg), '_blank'); return true; },
+  });
+  return 'reload';
 }
 
 // Fill missing names / WhatsApp numbers of users from the GRG employee directory (matched by e-mail) and save them.
@@ -5846,7 +5882,8 @@ async function grgSyncUsers(el, rows, force = false) {
       const emp = rest.find((e) => grgLoginKey(e) === b.dataset.email);
       if (!emp) return;
       try {
-        if (await grgApprovalAction(b.dataset.grgAct, emp, approvals.get(b.dataset.email))) grgSyncUsers(el, rows, true);
+        const r = await grgApprovalAction(b.dataset.grgAct, emp, approvals.get(b.dataset.email));
+        if (r === 'reload') route(); else if (r) grgSyncUsers(el, rows, true);
       } catch (err) { toast(errMsg(err), true); }
     }; });
   }
