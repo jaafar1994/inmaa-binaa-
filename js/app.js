@@ -410,6 +410,16 @@ async function grgLookup(email) {
     return !error && Array.isArray(data) ? grgFind(data, m) : null;
   } catch { return null; }
 }
+// Same person? match by e-mail, else WhatsApp/mobile number, else exact name (spaces ignored)
+const grgName = (v) => String(v ?? '').replace(/\s+/g, ' ').trim();
+const grgKey = (e) => String(e.email ?? '').trim().toLowerCase() || waNumber(e.mobile) || grgName(e.name);
+const grgUnique = (list) => { const seen = new Set(); return list.filter((e) => { const k = grgKey(e); if (!k || seen.has(k)) return false; seen.add(k); return true; }); };
+function grgMatch(list, u) {
+  return grgFind(list, u.email)
+    || (waNumber(u.whatsapp) && list.find((e) => waNumber(e.mobile) === waNumber(u.whatsapp)))
+    || (grgName(u.full_name) && list.find((e) => grgName(e.name) === grgName(u.full_name)))
+    || null;
+}
 const grgFind = (list, email) => { const m = String(email ?? '').trim().toLowerCase(); return m ? list.find((e) => String(e.email ?? '').trim().toLowerCase() === m) : null; };
 const appLink = (hash) => `${location.origin}${location.pathname}${hash}`;
 // recipients: suggested roles / user ids first, everyone else with a number after; extra = [{ name, sub, phone }]
@@ -5699,7 +5709,8 @@ async function pageUsers(el) {
         <td><button type="button" class="sig-thumb" data-sig="${u.id}" title="${esc(t('e_signature'))}">${u.signature ? `<img src="${esc(u.signature)}" alt="">` : `<span>✍️ ${esc(t('add_signature'))}</span>`}</button></td>
         <td>${esc(dt(u.created_at))}</td>
         <td><button class="btn sm primary" data-save>${esc(t('save'))}</button></td></tr>`).join('')}
-    </tbody></table></div></div>`;
+    </tbody></table></div></div>
+    <div id="grg-rest"></div>`;
   // refresh only the presence column every 30 s while this page is open
   clearInterval(pageUsers.timer);
   pageUsers.timer = setInterval(async () => {
@@ -5735,16 +5746,35 @@ async function pageUsers(el) {
 
 // Fill missing names / WhatsApp numbers of users from the GRG employee directory (matched by e-mail) and save them.
 async function grgSyncUsers(el, rows) {
-  const list = await grgDirectory();
-  // GRG column: show the matched employee's job title / department / company
+  const list = grgUnique(await grgDirectory());
+  // GRG column: show the matched employee's job title / department / company (each employee is linked to one user only)
+  const linked = new Set();
+  const matchOf = new Map();
+  rows.forEach((u) => {
+    const emp = list.length ? grgMatch(list.filter((e) => !linked.has(e)), u) : null;
+    if (emp) { linked.add(emp); matchOf.set(u.id, emp); }
+  });
   rows.forEach((u) => {
     const c = $(`tr[data-id="${u.id}"] .grg-cell`, el);
     if (!c) return;
-    const emp = list.length ? grgFind(list, u.email) : null;
+    const emp = matchOf.get(u.id);
     c.innerHTML = emp
       ? `<span class="badge ok" style="white-space:nowrap" title="${esc([emp.job_title, emp.department, emp.company].filter(Boolean).join(' · '))}">✓ ${esc(t('grg_linked'))}</span>${[emp.job_title, emp.department, emp.company].filter(Boolean).map((v) => `<small style="display:block;margin-top:2px;font-size:11px">${esc(v)}</small>`).join('')}`
       : `<span class="muted">${esc(list.length ? t('grg_not_found') : '—')}</span>`;
   });
+  // the rest of the directory: employees with no account here (no duplicates with the table above)
+  const rest = list.filter((e) => !linked.has(e));
+  const box = $('#grg-rest', el);
+  if (box && rest.length) {
+    box.innerHTML = `<div class="card" style="margin-top:16px"><div class="card-pad" style="padding-bottom:0"><h3 style="margin:0">${esc(t('grg_no_account'))} <span class="badge info">${rest.length}</span></h3></div>
+      <div class="table-wrap"><table class="users-tbl"><thead><tr>
+        <th>${esc(t('full_name'))}</th><th>${esc(t('email'))}</th><th>${esc(t('whatsapp'))}</th><th>${esc(t('grg_job'))}</th><th>${esc(t('grg_dept'))}</th><th>${esc(t('grg_company'))}</th>
+      </tr></thead><tbody>
+        ${rest.map((e) => `<tr><td><strong>${esc(grgName(e.name))}</strong>${e.name_en ? `<small style="display:block" class="muted">${esc(e.name_en)}</small>` : ''}</td>
+          <td>${esc(e.email ?? '—')}</td><td dir="ltr" style="text-align:end">${esc(e.mobile ?? '—')}</td>
+          <td>${esc(e.job_title ?? '—')}</td><td>${esc(e.department ?? '—')}</td><td>${esc(e.company ?? '—')}</td></tr>`).join('')}
+      </tbody></table></div></div>`;
+  }
   if (!list.length) return;
   let n = 0;
   for (const u of rows) {
