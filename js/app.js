@@ -390,9 +390,10 @@ const waLink = (num, text) => `https://wa.me/${waNumber(num)}?text=${encodeURICo
 
 // GRG employee directory (read-only), served by the edge function grg-directory (the directory token stays on the server).
 // Admins get the whole list (cached 5 minutes); everyone else gets []. Returns [] if unreachable.
-async function grgDirectory() {
+const GRG_REFRESH_MS = 10_000; // users page re-reads the GRG directory this often while it is open
+async function grgDirectory(force = false) {
   const c = grgDirectory.cache;
-  if (c && Date.now() - c.at < 300_000) return c.list;
+  if (!force && c && Date.now() - c.at < GRG_REFRESH_MS) return c.list;
   try {
     const { data, error } = await sb.functions.invoke('grg-directory', { body: {} });
     if (error) return c?.list ?? [];
@@ -5721,7 +5722,14 @@ async function pageUsers(el) {
       const oc = $('#online-count', el); if (oc) oc.innerHTML = `<i></i>${esc(t('online_count'))}: ${onlineCount(ps)}`;
     } catch { /* ignore */ }
   }, 30_000);
-  grgSyncUsers(el, rows);
+  grgSyncUsers(el, rows, true);
+  // keep the GRG column and table in step with the directory while this page is open
+  clearInterval(pageUsers.grgTimer);
+  pageUsers.grgTimer = setInterval(() => {
+    if (!document.body.contains(el) || !location.hash.startsWith('#/users')) { clearInterval(pageUsers.grgTimer); return; }
+    if (document.hidden) return;
+    grgSyncUsers(el, rows, true);
+  }, GRG_REFRESH_MS);
   $('#domains', el)?.addEventListener('click', () => domainsDialog());
   $$('[data-perms]', el).forEach((b) => { b.onclick = async () => {
     const u = rows.find((x) => x.id === b.dataset.perms);
@@ -5745,8 +5753,8 @@ async function pageUsers(el) {
 }
 
 // Fill missing names / WhatsApp numbers of users from the GRG employee directory (matched by e-mail) and save them.
-async function grgSyncUsers(el, rows) {
-  const list = grgUnique(await grgDirectory());
+async function grgSyncUsers(el, rows, force = false) {
+  const list = grgUnique(await grgDirectory(force));
   // GRG column: show the matched employee's job title / department / company (each employee is linked to one user only)
   const linked = new Set();
   const matchOf = new Map();
@@ -5765,8 +5773,8 @@ async function grgSyncUsers(el, rows) {
   // the rest of the directory: employees with no account here (no duplicates with the table above)
   const rest = list.filter((e) => !linked.has(e));
   const box = $('#grg-rest', el);
-  if (box && rest.length) {
-    box.innerHTML = `<div class="card" style="margin-top:16px"><div class="card-pad" style="padding-bottom:0"><h3 style="margin:0">${esc(t('grg_no_account'))} <span class="badge info">${rest.length}</span></h3></div>
+  if (box && list.length) {
+    box.innerHTML = !rest.length ? '' : `<div class="card" style="margin-top:16px"><div class="card-pad" style="padding-bottom:0"><h3 style="margin:0">${esc(t('grg_no_account'))} <span class="badge info">${rest.length}</span></h3></div>
       <div class="table-wrap"><table class="users-tbl"><thead><tr>
         <th>${esc(t('full_name'))}</th><th>${esc(t('email'))}</th><th>${esc(t('whatsapp'))}</th><th>${esc(t('grg_job'))}</th><th>${esc(t('grg_dept'))}</th><th>${esc(t('grg_company'))}</th>
       </tr></thead><tbody>

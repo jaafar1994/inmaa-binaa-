@@ -25,7 +25,7 @@ type Emp = { email?: string; name?: string; status?: string; end_date?: string |
 let cache: { at: number; list: Emp[] } | null = null;
 
 async function directory(): Promise<Emp[]> {
-  if (cache && Date.now() - cache.at < 300_000) return cache.list;
+  if (cache && Date.now() - cache.at < 1_000) return cache.list; // live: refetch at most once a second
   const { data: token } = await admin.rpc('grg_directory_token');
   if (!token) return [];
   const res = await fetch(GRG_URL, {
