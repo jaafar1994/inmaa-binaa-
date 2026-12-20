@@ -1,5 +1,5 @@
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
-import { SUPABASE_URL, SUPABASE_ANON_KEY, COMPANY_NAME, SYSTEM_NAME, LOGO, CURRENCY, GRG_DIRECTORY } from './config.js';
+import { SUPABASE_URL, SUPABASE_ANON_KEY, COMPANY_NAME, SYSTEM_NAME, LOGO, CURRENCY } from './config.js';
 import { dict } from './i18n.js';
 import { buildXlsx } from './xlsx.js';
 import { readSpreadsheet, mapColumns, normalizeHeader } from './import.js';
@@ -388,22 +388,27 @@ const waNumber = (v) => {
 };
 const waLink = (num, text) => `https://wa.me/${waNumber(num)}?text=${encodeURIComponent(text)}`;
 
-// GRG employee directory (read-only). Cached for 5 minutes; returns [] if unreachable.
+// GRG employee directory (read-only), served by the edge function grg-directory (the directory token stays on the server).
+// Admins get the whole list (cached 5 minutes); everyone else gets []. Returns [] if unreachable.
 async function grgDirectory() {
   const c = grgDirectory.cache;
   if (c && Date.now() - c.at < 300_000) return c.list;
   try {
-    const res = await fetch(GRG_DIRECTORY.url, {
-      method: 'POST',
-      headers: { apikey: GRG_DIRECTORY.key, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ p_token: GRG_DIRECTORY.token }),
-    });
-    if (!res.ok) return c?.list ?? [];
-    const data = await res.json();
-    const list = (Array.isArray(data) ? data : data?.employees ?? []).filter((e) => e && e.status !== 'inactive' && !e.end_date);
+    const { data, error } = await sb.functions.invoke('grg-directory', { body: {} });
+    if (error) return c?.list ?? [];
+    const list = Array.isArray(data) ? data : [];
     grgDirectory.cache = { at: Date.now(), list };
     return list;
   } catch { return c?.list ?? []; }
+}
+// One employee's name by e-mail (used on the sign-up page, before there is a session).
+async function grgLookup(email) {
+  const m = String(email ?? '').trim();
+  if (!m.includes('@')) return null;
+  try {
+    const { data, error } = await sb.functions.invoke('grg-directory', { body: { email: m } });
+    return !error && Array.isArray(data) ? grgFind(data, m) : null;
+  } catch { return null; }
 }
 const grgFind = (list, email) => { const m = String(email ?? '').trim().toLowerCase(); return m ? list.find((e) => String(e.email ?? '').trim().toLowerCase() === m) : null; };
 const appLink = (hash) => `${location.origin}${location.pathname}${hash}`;
@@ -1295,7 +1300,7 @@ function renderAuth(mode = 'login') {
   if (!isLogin) {
     // fill the name automatically from the GRG employee directory when the e-mail matches
     $('#auth-form [name=email]').addEventListener('change', async (e) => {
-      const emp = grgFind(await grgDirectory(), e.target.value);
+      const emp = await grgLookup(e.target.value);
       const nameIn = $('#auth-form [name=full_name]');
       if (emp?.name && nameIn && !nameIn.value.trim()) nameIn.value = emp.name;
     });
