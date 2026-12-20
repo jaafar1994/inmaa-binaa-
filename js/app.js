@@ -3210,20 +3210,19 @@ function movementForm(kind, preset = {}) {
 // =====================================================================
 //  Lines editor (used by requests & orders)
 // =====================================================================
-function linesEditorHtml(withPrice, { lineSup = false, linePlot = false } = {}) {
-  const extra = (lineSup ? 1 : 0) + (linePlot ? 1 : 0);
+function linesEditorHtml(withPrice, { lineSup = false } = {}) {
   return `
     <div class="table-wrap"><table class="lines-table"><thead><tr>
       <th class="ln-col">${esc(t('line_no'))}</th><th style="min-width:240px">${esc(t('item'))}</th>
-      ${linePlot ? `<th style="min-width:170px">${esc(t('line_plot'))}</th>` : ''}${lineSup ? `<th style="min-width:170px">${esc(t('line_supplier'))}</th>` : ''}<th style="width:120px">${esc(t('quantity'))}</th><th style="width:110px">${esc(t('unit'))}</th>
+      ${lineSup ? `<th style="min-width:170px">${esc(t('line_supplier'))}</th>` : ''}<th style="width:120px">${esc(t('quantity'))}</th><th style="width:110px">${esc(t('unit'))}</th>
       ${withPrice ? `<th style="width:130px">${esc(t('unit_price'))}</th><th>${esc(t('price_history'))}</th><th class="num" style="width:110px">${esc(t('total'))}</th>` : ''}<th></th>
     </tr></thead><tbody id="lines"></tbody>
-    ${withPrice ? `<tfoot id="lfoot"><tr><td colspan="${6 + extra}">${esc(t('total'))}</td><td class="num" id="grand"></td><td></td></tr></tfoot>` : ''}
+    ${withPrice ? `<tfoot id="lfoot"><tr><td colspan="${lineSup ? 7 : 6}">${esc(t('total'))}</td><td class="num" id="grand"></td><td></td></tr></tfoot>` : ''}
     </table></div>
     <button type="button" class="btn sm" id="add-line" style="margin-top:8px">+ ${esc(t('add_line'))}</button>`;
 }
 
-function initLinesEditor(form, withPrice, initial = [], { keepIds = false, lineSup = false, linePlot = false } = {}) {
+function initLinesEditor(form, withPrice, initial = [], { keepIds = false, lineSup = false } = {}) {
   const body = $('#lines', form);
   const recalc = () => {
     $$('tr', body).forEach((tr, i) => { $('.ln', tr).textContent = i + 1; });   // automatic line numbers
@@ -3249,7 +3248,7 @@ function initLinesEditor(form, withPrice, initial = [], { keepIds = false, lineS
         sums.set(sid, (sums.get(sid) ?? 0) + v);
       });
       $$('#lfoot .sup-sum', form).forEach((x) => x.remove());
-      if (sums.size > 1) $('#lfoot', form).insertAdjacentHTML('afterbegin', [...sums].map(([sid, v]) => `<tr class="sup-sum"><td colspan="${linePlot ? 8 : 7}">${esc(t('total'))} — ${esc(supNameOf(sid) || t('no_supplier'))}</td><td class="num">${esc(money(v))}</td><td></td></tr>`).join(''));
+      if (sums.size > 1) $('#lfoot', form).insertAdjacentHTML('afterbegin', [...sums].map(([sid, v]) => `<tr class="sup-sum"><td colspan="7">${esc(t('total'))} — ${esc(supNameOf(sid) || t('no_supplier'))}</td><td class="num">${esc(money(v))}</td><td></td></tr>`).join(''));
     }
   };
   const add = (l = {}) => {
@@ -3257,7 +3256,6 @@ function initLinesEditor(form, withPrice, initial = [], { keepIds = false, lineS
     tr.innerHTML = `
       <td class="ln"></td>
       <td><select name="litem">${options(activeI(), { label: itemLabel, selected: l.item_id, empty: '—' })}</select></td>
-      ${linePlot ? `<td class="lsup lplot"><select name="lplot">${whOptions({ only: 'site', selected: l.warehouse_id, empty: t('plot_same_as_pr') })}</select></td>` : ''}
       ${lineSup ? `<td class="lsup"><select name="lsup">${options(activeS().some((x) => x.id === l.supplier_id) || !l.supplier_id ? activeS() : [...activeS(), ...state.refs.suppliers.filter((x) => x.id === l.supplier_id)], { label: (x) => x.name, selected: l.supplier_id, empty: t('sup_same_as_pr') })}</select></td>` : ''}
       <td><input name="lqty" type="number" step="any" min="0" placeholder="${esc(t('quantity'))}" value="${esc(l.quantity ?? '')}"></td>
       <td class="lunit"><select name="lunit">${lineUnitOptions(l.unit || state.refs.items.find((i) => i.id === l.item_id)?.unit)}</select></td>
@@ -3275,10 +3273,6 @@ function initLinesEditor(form, withPrice, initial = [], { keepIds = false, lineS
     }
     $('[data-rm]', tr).onclick = () => { tr.remove(); recalc(); };
     searchableSelect($('[name=litem]', tr));
-    if (linePlot) {
-      searchableSelect($('[name=lplot]', tr));
-      const pi = $('.lplot .ss-input', tr); if (pi) pi.placeholder = t('plot_same_as_pr');   // فارغ = قسيمة الطلب
-    }
     if (lineSup) {
       searchableSelect($('[name=lsup]', tr));
       const si = $('.lsup .ss-input', tr); if (si) si.placeholder = t('sup_same_as_pr');   // فارغ = مورد الطلب
@@ -3310,7 +3304,6 @@ function initLinesEditor(form, withPrice, initial = [], { keepIds = false, lineS
     unit: $('[name=lunit]', tr).value || null,
     ...(withPrice ? { unit_price: Number($('[name=lprice]', tr).value || 0) } : {}),
     ...(lineSup ? { supplier_id: $('[name=lsup]', tr).value ? Number($('[name=lsup]', tr).value) : null } : {}),
-    ...(linePlot ? { warehouse_id: $('[name=lplot]', tr).value ? Number($('[name=lplot]', tr).value) : null } : {}),
   })).filter((l) => l.item_id && l.quantity > 0);
 }
 
@@ -3735,11 +3728,10 @@ async function newRequestDialog({ store = false, draft = null } = {}) {
         ${reqTypeField(draft?.request_type ?? '')}
         <label class="field"><span>${esc(t('needed_by'))}</span><input type="date" name="needed_by" value="${esc(draft?.needed_by ?? '')}"></label>
         <label class="field full"><span>${esc(t('notes'))}</span><input name="notes" value="${esc(draft?.notes ?? '')}"></label></div>
-      ${store ? '' : `<p class="hint" style="margin:12px 0 6px">${esc(t('line_plot_hint'))}</p>`}
-      <h3>${esc(t('lines'))}</h3>${linesEditorHtml(false, { linePlot: !store })}`,
+      <h3>${esc(t('lines'))}</h3>${linesEditorHtml(false)}`,
     submitLabel: t('submit_request'),
     onOpen: (form, close) => {
-      getLines = initLinesEditor(form, false, (draft?.purchase_request_lines ?? []).map((l) => ({ item_id: l.item_id, quantity: l.quantity, unit: l.unit, warehouse_id: l.warehouse_id })), { linePlot: !store });
+      getLines = initLinesEditor(form, false, (draft?.purchase_request_lines ?? []).map((l) => ({ item_id: l.item_id, quantity: l.quantity, unit: l.unit })));
       // زر "حفظ الطلب" بجانب "تقديم الطلب": يحفظ بدون تقديم ولا يحتاج كل الحقول
       const sub = $('button[type=submit]', form);
       const keep = document.createElement('button');
@@ -3787,7 +3779,7 @@ async function pageRequestDetail(el, id) {
   r.purchase_request_events.sort((a, b) => a.id - b.id);
   // أوامر الشراء الصادرة من الطلب (أمر لكل مورد)
   const pos = ['ordered'].includes(r.status) || r.po_id
-    ? await q(sb.from('purchase_orders').select('id, number, status, supplier_id, warehouse_id, suppliers(name), warehouses(code,name_ar,name_en)').eq('request_id', r.id).order('id')) : [];
+    ? await q(sb.from('purchase_orders').select('id, number, status, supplier_id, suppliers(name)').eq('request_id', r.id).order('id')) : [];
   const po = pos.find((x) => x.id === r.po_id) ?? pos[0] ?? null;
   const s = r.status;
   const mine = r.requested_by === state.session.user.id;
@@ -3802,14 +3794,6 @@ async function pageRequestDetail(el, id) {
   const supIds = [...new Set(lines.map(lineSid))];
   const multiSup = supIds.length > 1;
   const supSum = (sid) => prTotal(lines.filter((l) => lineSid(l) === sid));
-  // قسيمة كل بند: قسيمته الخاصة أو قسيمة الطلب (أمر شراء لكل مورد + قسيمة)
-  const lineWid = (l) => l.warehouse_id ?? r.warehouse_id;
-  const plotIds = [...new Set(lines.map(lineWid))];
-  const multiPlot = plotIds.length > 1;
-  const whName = (wid) => { const w = state.refs.warehouses.find((x) => x.id === wid); return w ? whLabel(w) : '—'; };
-  const poGroups = new Set(lines.map((l) => `${lineSid(l)}|${lineWid(l)}`)).size;
-  const multiPo = poGroups > 1;
-  const cs = 5 + (multiSup ? 1 : 0) + (multiPlot ? 1 : 0);
   // وجهة الطلب داخل القسيمة: مخزن القسيمة أو إحدى وحداتها (بدون تخزين)
   const isSite = r.warehouses?.kind === 'site';
   const destUnits = canPrice && isSite && isAdmin() ? unitsOfWh(r.warehouse_id) : [];
@@ -3817,21 +3801,21 @@ async function pageRequestDetail(el, id) {
 
   const readOnlyLines = `<div class="table-wrap"><table><thead><tr>
       <th class="ln-col">${esc(t('line_no'))}</th><th>${esc(t('item'))}</th><th class="num">${esc(t('quantity'))}</th><th>${esc(t('unit'))}</th>
-      ${multiPlot ? `<th>${esc(t('line_plot'))}</th>` : ''}${multiSup ? `<th>${esc(t('line_supplier'))}</th>` : ''}
+      ${multiSup ? `<th>${esc(t('line_supplier'))}</th>` : ''}
       ${hasPrices ? `<th class="num">${esc(t('unit_price'))}</th><th class="no-print">${esc(t('price_history'))}</th><th class="num">${esc(t('total'))}</th>` : ''}</tr></thead><tbody>
       ${lines.map((l, i) => `<tr><td class="ln">${i + 1}</td><td>${esc(l.items.sku)} — ${esc(nm(l.items))}</td><td class="num">${num(l.quantity, 3)}</td><td>${esc(l.unit || l.items.unit)}</td>
-        ${multiPlot ? `<td>${esc(whName(lineWid(l)))}</td>` : ''}${multiSup ? `<td>${esc(supNameOf(lineSid(l)) || '—')}</td>` : ''}
+        ${multiSup ? `<td>${esc(supNameOf(lineSid(l)) || '—')}</td>` : ''}
         ${hasPrices ? `<td class="num ${pstat(l.item_id) && Number(l.unit_price) > Number(pstat(l.item_id).avg_price) ? 'neg' : ''}">${num(l.unit_price)}</td><td class="no-print">${priceHistoryHtml(l.item_id, Number(l.unit_price))}</td><td class="num">${num(Number(l.quantity) * Number(l.unit_price || 0))}</td>` : ''}</tr>`).join('')}
-    </tbody>${hasPrices ? `<tfoot>${multiSup ? supIds.map((sid) => `<tr class="sup-sum"><td colspan="${cs}">${esc(t('total'))} — ${esc(supNameOf(sid) || t('no_supplier'))}</td><td class="no-print"></td><td class="num">${esc(money(supSum(sid)))}</td></tr>`).join('') : ''}
-      <tr><td colspan="${cs}">${esc(t('total'))}</td><td class="no-print"></td><td class="num">${esc(money(prTotal(lines)))}</td></tr>
-      ${Number(r.discount) > 0 ? `<tr><td colspan="${cs}">${esc(t('po_discount'))}${multiSup ? ` — ${esc(supNameOf(r.supplier_id) || '')}` : ''}</td><td class="no-print"></td><td class="num">- ${esc(money(r.discount))}</td></tr>
-      <tr><td colspan="${cs}">${esc(t('po_net'))}</td><td class="no-print"></td><td class="num">${esc(money(prTotal(lines) - Number(r.discount)))}</td></tr>` : ''}</tfoot>` : ''}</table></div>`;
+    </tbody>${hasPrices ? `<tfoot>${multiSup ? supIds.map((sid) => `<tr class="sup-sum"><td colspan="6">${esc(t('total'))} — ${esc(supNameOf(sid) || t('no_supplier'))}</td><td class="no-print"></td><td class="num">${esc(money(supSum(sid)))}</td></tr>`).join('') : ''}
+      <tr><td colspan="${multiSup ? 6 : 5}">${esc(t('total'))}</td><td class="no-print"></td><td class="num">${esc(money(prTotal(lines)))}</td></tr>
+      ${Number(r.discount) > 0 ? `<tr><td colspan="${multiSup ? 6 : 5}">${esc(t('po_discount'))}${multiSup ? ` — ${esc(supNameOf(r.supplier_id) || '')}` : ''}</td><td class="no-print"></td><td class="num">- ${esc(money(r.discount))}</td></tr>
+      <tr><td colspan="${multiSup ? 6 : 5}">${esc(t('po_net'))}</td><td class="no-print"></td><td class="num">${esc(money(prTotal(lines) - Number(r.discount)))}</td></tr>` : ''}</tfoot>` : ''}</table></div>`;
 
   el.innerHTML = `
     <div class="page-head"><a class="btn no-print" href="#/requests">${state.lang === 'ar' ? '→' : '←'} ${esc(t('back'))}</a>
       <h1>${esc(t('request_doc'))} — ${esc(r.number)} ${prBadge(s)}</h1>
       <div class="btn-row">
-        ${pos.map((x) => `<a class="btn primary" href="#/orders/${x.id}">${esc(t('view_po'))} ${esc(x.number)}${pos.length > 1 ? ` — ${esc(x.suppliers?.name ?? '')}${multiPlot && x.warehouses ? ` — ${esc(whLabel(x.warehouses))}` : ''}` : ''}</a>`).join('')}
+        ${pos.map((x) => `<a class="btn primary" href="#/orders/${x.id}">${esc(t('view_po'))} ${esc(x.number)}${pos.length > 1 ? ` — ${esc(x.suppliers?.name ?? '')}` : ''}</a>`).join('')}
         ${s === 'draft' && mine ? `<button class="btn" data-act="draft-edit">✎ ${esc(t('edit_draft'))}</button>
           <button class="btn primary" data-act="draft-submit">${esc(t('submit_request'))}</button>
           <button class="btn danger" data-act="draft-del">✕ ${esc(t('delete_draft'))}</button>` : ''}
@@ -3851,7 +3835,7 @@ async function pageRequestDetail(el, id) {
       <div><small>${esc(t('requested_by'))}</small>${esc(r.requester?.full_name)}</div>
       <div><small>${esc(t('req_type'))}</small>${rtBadge(r.request_type) || '—'}</div>
       <div><small>${esc(t('date'))}</small>${esc(dt(r.created_at))}</div>
-      <div><small>${esc(t('deliver_to'))}</small>${multiPlot ? esc(plotIds.map(whName).join('، ')) : esc(r.warehouses ? whLabel(r.warehouses) : '—')}</div>
+      <div><small>${esc(t('deliver_to'))}</small>${esc(r.warehouses ? whLabel(r.warehouses) : '—')}</div>
       ${r.unit_id ? `<div><small>${esc(t('bunit'))}</small>${esc(unitLabel(unitById(r.unit_id)))}</div>` : ''}
       ${r.warehouses?.kind === 'site' ? `<div><small>${esc(t('pr_dest'))}</small>${esc(destText(r))}</div>` : ''}
       <div><small>${esc(t('needed_by'))}</small>${esc(dt(r.needed_by) || '—')}</div>
@@ -3877,8 +3861,7 @@ async function pageRequestDetail(el, id) {
       ${invoiceFieldsHtml(r)}
       ${paymentFieldsHtml(r)}
       <p class="hint" style="margin:12px 0 6px">${esc(t('line_sup_hint'))}</p>
-      ${isSite ? `<p class="hint" style="margin:0 0 6px">${esc(t('line_plot_hint'))}</p>` : ''}
-      ${linesEditorHtml(true, { lineSup: true, linePlot: isSite })}
+      ${linesEditorHtml(true, { lineSup: true })}
       ${discountFieldHtml(r)}
       <p class="hint" style="margin:4px 0 0">${esc(t('pr_disc_hint'))}</p>
       <label class="field" style="margin-top:14px"><span>${esc(t('comment'))}</span><input name="comment" placeholder="${esc(t('comment_optional'))}"></label>
@@ -3914,8 +3897,7 @@ async function pageRequestDetail(el, id) {
     <div class="card card-pad action-panel final">
       <h3>${esc(t('step5'))} — ${esc(t('step5_who'))}</h3>
       <p class="hint" style="margin:0 0 12px">${esc(t('final_hint'))}</p>
-      ${multiPlot ? `<div class="notice">${esc(t('final_plot_hint').replace('{n}', poGroups))}</div>`
-        : multiSup ? `<div class="notice">${esc(t('final_split_hint').replace('{n}', supIds.length))}</div>` : ''}
+      ${multiSup ? `<div class="notice">${esc(t('final_split_hint').replace('{n}', supIds.length))}</div>` : ''}
       <button class="btn primary" id="final-btn">✓ ${esc(t('final_approve'))}</button>
     </div>` : ''}
 
@@ -3940,7 +3922,7 @@ async function pageRequestDetail(el, id) {
   if (canPrice) {
     const form = $('#price-form', el);
     bindSupplierAdd(form.supplier_id);
-    const getLines = initLinesEditor(form, true, lines, { lineSup: true, linePlot: isSite });
+    const getLines = initLinesEditor(form, true, lines, { lineSup: true });
     bindInvoiceFields(form);
     bindPaymentFields(form);
     // the discount is on the lines of the request's supplier (its purchase order)
@@ -3985,7 +3967,7 @@ async function pageRequestDetail(el, id) {
     if (!(await confirmBox(t('final_confirm')))) return;
     try {
       const poId = await act('final_approve');
-      if (multiPo) { refresh(); return; }   // أكثر من مورد: تظهر أزرار أوامر الشراء في صفحة الطلب
+      if (multiSup) { refresh(); return; }   // أكثر من مورد: تظهر أزرار أوامر الشراء في صفحة الطلب
       if (poId) await offerBalancePay(poId); if (poId) location.hash = `#/orders/${poId}`; else refresh();
     } catch (e) { toast(errMsg(e), true); }
   });
@@ -4068,11 +4050,11 @@ function adminPrForm(r) {
         <label class="field full"><span>${esc(t('notes'))}</span><input name="notes" value="${esc(r.notes ?? '')}"></label></div>
       ${invoiceFieldsHtml(r)}
       ${paymentFieldsHtml(r)}
-      <h3>${esc(t('lines'))}</h3>${linesEditorHtml(true, { lineSup: true, linePlot: true })}
+      <h3>${esc(t('lines'))}</h3>${linesEditorHtml(true, { lineSup: true })}
       <label class="field" style="margin-top:14px"><span>${esc(t('edit_reason'))}</span><input name="comment" placeholder="${esc(t('comment_optional'))}"></label>`,
     onOpen: (form) => {
       bindSupplierAdd(form.supplier_id);
-      getLines = initLinesEditor(form, true, r.purchase_request_lines, { lineSup: true, linePlot: true }); bindUnitField(form, 'warehouse_id', r.unit_id);
+      getLines = initLinesEditor(form, true, r.purchase_request_lines, { lineSup: true }); bindUnitField(form, 'warehouse_id', r.unit_id);
       bindInvoiceFields(form);
       bindPaymentFields(form);
       bindWarrantyWarn(form, () => form.unit_id.value, () => getLines(), { pr: r.id });
