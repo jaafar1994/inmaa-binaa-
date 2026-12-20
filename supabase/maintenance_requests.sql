@@ -158,7 +158,7 @@ grant execute on function public.admin_set_request_type(text, bigint, text) to a
 create or replace function public.pr_action(p_id bigint, p_action text, p_comment text default null)
 returns bigint language plpgsql security definer set search_path = public as $$
 declare pr record; nxt pr_status; po_new bigint; po_one bigint; s record; c text := nullif(trim(p_comment), '');
-  maint boolean;
+  maint boolean; gm_from text;
 begin
   select * into pr from purchase_requests where id = p_id for update;
   if not found then raise exception 'PR not found'; end if;
@@ -195,7 +195,8 @@ begin
 
   elsif p_action in ('gm_approve', 'gm_reject', 'gm_return') then   -- المدير العام
     if not pr_perm(pr.request_type, 'gm') then raise exception 'NOT_ALLOWED'; end if;
-    if pr.status::text <> case when maint then 'prop_approved' else 'priced' end then raise exception 'INVALID_STATUS'; end if;
+    gm_from := case when maint then 'prop_approved' else 'priced' end;
+    if pr.status::text <> gm_from then raise exception 'INVALID_STATUS'; end if;
     if p_action <> 'gm_approve' and c is null then raise exception 'NEED_COMMENT'; end if;
     nxt := case p_action when 'gm_approve' then 'gm_approved' when 'gm_reject' then 'rejected' else 'returned' end;
     perform set_config('app.pr_transition', 'on', true);
