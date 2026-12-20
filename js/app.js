@@ -5710,7 +5710,7 @@ function permissionsDialog(u, role, save = null) {
     title: `🔐 ${t('permissions')} — ${u.full_name || u.email}`, wide: true,
     submitLabel: t('save'),
     body: `<div class="notice">${esc(isAdm ? t('perm_admin_all') : t('perm_help').replace('{role}', t(`role_${role}`)))}</div>
-      ${isAdm ? '' : `<h4 class="perm-h">🏢 ${esc(t('perm_scope'))}</h4><div class="notice">${esc(t('perm_scope_help'))}</div>
+      ${isAdm ? '' : `<div class="perm-group-h"><h4 class="perm-h">🏢 ${esc(t('perm_scope'))}</h4><button type="button" class="btn sm" data-all-bld>☑ ${esc(t('perm_all_toggle'))}</button></div><div class="notice">${esc(t('perm_scope_help'))}</div>
         <div class="perm-grid">${state.refs.buildings.map((b) => `<label class="perm-item ${bset.has(b.id) ? 'custom' : ''}" data-b="${b.id}">
           <input type="checkbox" name="bld_${b.id}" ${bset.has(b.id) ? 'checked' : ''}>
           <span>${esc(b.code)} — ${esc(nm(b))}</span></label>`).join('')}</div>`}
@@ -5747,6 +5747,12 @@ function permissionsDialog(u, role, save = null) {
       });
       $$('.perm-item[data-k]', form).forEach((lab) => { $('input', lab).onchange = () => mark(lab); });
       $$('.perm-item[data-b]', form).forEach((lab) => { $('input', lab).onchange = (e) => lab.classList.toggle('custom', e.target.checked); });
+      // «تحديد الكل» للقسائم: يعلّمها كلها، أو يلغيها إذا كانت كلها معلَّمة
+      $('[data-all-bld]', form)?.addEventListener('click', () => {
+        const labs = $$('.perm-item[data-b]', form);
+        const v = !labs.every((lab) => $('input', lab).checked);
+        labs.forEach((lab) => { $('input', lab).checked = v; lab.classList.toggle('custom', v); });
+      });
       // «تحديد الكل»: يعلّم كل المجموعة، أو يلغيها إذا كانت كلها معلَّمة
       $$('.perm-group', form).forEach((g) => $('[data-all]', g)?.addEventListener('click', () => {
         const ks = g.dataset.group.split(',');
