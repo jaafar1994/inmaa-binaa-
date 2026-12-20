@@ -5886,6 +5886,22 @@ async function grgSyncUsers(el, rows, force = false) {
     } catch { /* ignore */ }
   }
   if (n) toast(`${t('grg_synced')}: ${n}`);
+  // the e-mail in GRG wins: a user found by the same phone number but with another e-mail is switched to the GRG e-mail
+  const mails = new Set(rows.map((u) => String(u.email ?? '').toLowerCase()));
+  const needs = list.some((e) => {
+    const m = String(e.email ?? '').trim().toLowerCase();
+    return m.includes('@') && !mails.has(m) && waNumber(e.mobile) && rows.some((u) => waNumber(u.whatsapp) === waNumber(e.mobile));
+  });
+  if (needs && Date.now() - (grgSyncUsers.emailAt ?? 0) > 60_000) {
+    grgSyncUsers.emailAt = Date.now();
+    try {
+      const { data } = await sb.functions.invoke('grg-sync-email', { body: {} });
+      if (data?.changed?.length) {
+        toast(`${t('grg_email_synced')}: ${data.changed.map((c) => c.to).join('، ')}`);
+        if (document.body.contains(el)) route();
+      }
+    } catch { /* ignore */ }
+  }
 }
 
 // =====================================================================
