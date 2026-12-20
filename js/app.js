@@ -5588,7 +5588,7 @@ const PERM_GROUPS = [
 ];
 const PERM_KEYS = [...PERM_MATRIX.flatMap((r) => r.slice(1).filter(Boolean)), ...PERM_GROUPS.flatMap((g) => g.keys)];
 const permLabel = (k) => (k.startsWith('view_') ? t(k.slice(5)) : t(`perm_${k}`));
-function permissionsDialog(u, role) {
+function permissionsDialog(u, role, save = null) {
   const isAdm = role === 'admin';
   const ov = { ...(u.perms || {}) };
   const eff = (k) => {
@@ -5635,7 +5635,7 @@ function permissionsDialog(u, role) {
       });
     },
     onSubmit: async (form) => {
-      if (isAdm) return true;
+      if (isAdm) { if (save) await save({ perms: {}, building_ids: [] }); return true; }
       // store only what differs from the role's defaults
       const perms = {};
       PERM_KEYS.forEach((k) => {
@@ -5647,7 +5647,8 @@ function permissionsDialog(u, role) {
         if (typeof perms[k.slice(0, -5)] === 'boolean') perms[k] = form.elements[k].checked;
       });
       const building_ids = state.refs.buildings.filter((b) => form.elements[`bld_${b.id}`]?.checked).map((b) => b.id);
-      await q(sb.from('profiles').update({ perms, building_ids }).eq('id', u.id));
+      if (save) await save({ perms, building_ids });
+      else await q(sb.from('profiles').update({ perms, building_ids }).eq('id', u.id));
       toast(t('saved'));
       return true;
     },
@@ -5752,9 +5753,56 @@ async function pageUsers(el) {
   }; });
 }
 
+// ---- Approve a GRG employee before they sign up (table grg_approvals, supabase/grg_approvals.sql) ----
+const grgNoPerms = () => Object.fromEntries(PERM_KEYS.map((k) => [k, false]));
+const grgIsNoPerms = (a) => a.role === 'viewer' && PERM_KEYS.every((k) => a.perms?.[k] === false);
+function grgApprovalCell(e, approvals) {
+  const mail = String(e.email ?? '').trim().toLowerCase();
+  if (!mail) return `<span class="muted">${esc(t('grg_no_email'))}</span>`;
+  const a = approvals.get(mail);
+  if (a) {
+    return `<span class="badge ok" style="white-space:nowrap">✓ ${esc(grgIsNoPerms(a) ? t('grg_approved_none') : `${t('grg_approved')} · ${t(`role_${a.role}`)}`)}</span>
+      <small class="muted" style="display:block;margin-top:2px">${esc(t('grg_wait_signup'))}</small>
+      <div style="display:flex;gap:4px;margin-top:4px"><button type="button" class="btn sm" data-grg-act="edit" data-email="${esc(mail)}">🔐 ${esc(t('permissions'))}</button>
+      <button type="button" class="btn sm danger" data-grg-act="cancel" data-email="${esc(mail)}">✕ ${esc(t('grg_unapprove'))}</button></div>`;
+  }
+  return `<div style="display:flex;gap:4px"><button type="button" class="btn sm primary" data-grg-act="perms" data-email="${esc(mail)}">✅ ${esc(t('grg_approve_perms'))}</button>
+    <button type="button" class="btn sm" data-grg-act="none" data-email="${esc(mail)}">${esc(t('grg_approve_none'))}</button></div>`;
+}
+async function grgApprovalAction(act, emp, current) {
+  const email = String(emp.email).trim().toLowerCase();
+  const base = { email, full_name: grgName(emp.name) || null, whatsapp: emp.mobile ? String(emp.mobile).trim() : null };
+  if (act === 'cancel') {
+    if (!(await confirmBox(`${t('grg_unapprove')}: ${base.full_name || email}؟`))) return false;
+    await q(sb.from('grg_approvals').delete().eq('email', email));
+    toast(t('saved'));
+    return true;
+  }
+  if (act === 'none') {
+    await q(sb.from('grg_approvals').upsert({ ...base, role: 'viewer', perms: grgNoPerms(), building_ids: [] }));
+    toast(t('saved'));
+    return true;
+  }
+  // with permissions: pick the role, then fine-tune with the usual permissions dialog
+  const role = await openModal({
+    title: `✅ ${t('grg_approve_perms')} — ${base.full_name || email}`,
+    submitLabel: t('grg_next'),
+    body: `<p class="hint">${esc(t('grg_approve_hint'))}</p>
+      <label class="field"><span>${esc(t('role'))}</span><select name="role">${ROLES.map((r) => `<option value="${r}" ${(current?.role ?? 'requester') === r ? 'selected' : ''}>${esc(t(`role_${r}`))}</option>`).join('')}</select></label>`,
+    onSubmit: async (form) => form.role.value,
+  });
+  if (!role) return false;
+  const draft = { ...base, perms: current && current.role === role ? current.perms : {}, building_ids: current?.building_ids ?? [] };
+  return permissionsDialog(draft, role, async ({ perms, building_ids }) => {
+    await q(sb.from('grg_approvals').upsert({ ...base, role, perms: role === 'admin' ? {} : perms, building_ids: role === 'admin' ? [] : building_ids }));
+  });
+}
+
 // Fill missing names / WhatsApp numbers of users from the GRG employee directory (matched by e-mail) and save them.
 async function grgSyncUsers(el, rows, force = false) {
   const list = grgUnique(await grgDirectory(force));
+  let approvals = new Map();
+  try { (await q(sb.from('grg_approvals').select('*').is('used_at', null))).forEach((a) => approvals.set(a.email, a)); } catch { /* table not there yet */ }
   // GRG column: show the matched employee's job title / department / company (each employee is linked to one user only)
   const linked = new Set();
   const matchOf = new Map();
@@ -5776,12 +5824,20 @@ async function grgSyncUsers(el, rows, force = false) {
   if (box && list.length) {
     box.innerHTML = !rest.length ? '' : `<div class="card" style="margin-top:16px"><div class="card-pad" style="padding-bottom:0"><h3 style="margin:0">${esc(t('grg_no_account'))} <span class="badge info">${rest.length}</span></h3></div>
       <div class="table-wrap"><table class="users-tbl"><thead><tr>
-        <th>${esc(t('full_name'))}</th><th>${esc(t('email'))}</th><th>${esc(t('whatsapp'))}</th><th>${esc(t('grg_job'))}</th><th>${esc(t('grg_dept'))}</th><th>${esc(t('grg_company'))}</th>
+        <th>${esc(t('full_name'))}</th><th>${esc(t('email'))}</th><th>${esc(t('whatsapp'))}</th><th>${esc(t('grg_job'))}</th><th>${esc(t('grg_dept'))}</th><th>${esc(t('grg_company'))}</th><th>${esc(t('grg_approval'))}</th>
       </tr></thead><tbody>
         ${rest.map((e) => `<tr><td><strong>${esc(grgName(e.name))}</strong>${e.name_en ? `<small style="display:block" class="muted">${esc(e.name_en)}</small>` : ''}</td>
           <td>${esc(e.email ?? '—')}</td><td dir="ltr" style="text-align:end">${esc(e.mobile ?? '—')}</td>
-          <td>${esc(e.job_title ?? '—')}</td><td>${esc(e.department ?? '—')}</td><td>${esc(e.company ?? '—')}</td></tr>`).join('')}
+          <td>${esc(e.job_title ?? '—')}</td><td>${esc(e.department ?? '—')}</td><td>${esc(e.company ?? '—')}</td>
+          <td>${grgApprovalCell(e, approvals)}</td></tr>`).join('')}
       </tbody></table></div></div>`;
+    $$('[data-grg-act]', box).forEach((b) => { b.onclick = async () => {
+      const emp = rest.find((e) => String(e.email ?? '').trim().toLowerCase() === b.dataset.email);
+      if (!emp) return;
+      try {
+        if (await grgApprovalAction(b.dataset.grgAct, emp, approvals.get(b.dataset.email))) grgSyncUsers(el, rows, true);
+      } catch (err) { toast(errMsg(err), true); }
+    }; });
   }
   if (!list.length) return;
   let n = 0;
