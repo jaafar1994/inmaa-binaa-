@@ -71,7 +71,7 @@ const PERMS = {
   // طلبات الصيانة (صلاحيات مستقلة)
   mpr: ['admin', 'maint_purchasing', 'requester'],
   mprice: ['admin', 'maint_purchasing'],
-  mprop: ['admin', 'property_officer'],
+  mprop: ['admin', 'property_manager'],
   mgm: ['admin', 'general_manager'],
   mfinance: ['admin', 'finance'],
 };
@@ -106,7 +106,7 @@ const prKey = (rt, k) => (isMaint(rt) ? M_KEYS[k] ?? k : k);
 const canT = (rt, k) => can(prKey(rt, k));
 const prPage = (rt) => (isMaint(rt) ? 'mrequests' : 'requests');
 const prPath = (rt, id) => `#/${prPage(rt)}${id ? `/${id}` : ''}`;
-// مراحل الطلب: [العنوان، المسؤول] — المقاولات 5 مراحل، والصيانة 6 (مسؤول العقار بعد التسعير)
+// مراحل الطلب: [العنوان، المسؤول] — المقاولات 5 مراحل، والصيانة 6 (مسؤول قسم العقار بعد التسعير)
 const prSteps = (rt) => (isMaint(rt) ? [1, 2, 3, 4, 5, 6].map((n) => [t(`mstep${n}`), t(`mstep${n}_who`)])
   : [1, 2, 3, 4, 5].map((n) => [t(`step${n}`), t(`step${n}_who`)]));
 // Each report tab has its own permission (view_rep_<tab>); the reports page shows only when one of them is allowed
@@ -4105,7 +4105,7 @@ async function pageRequestDetail(el, id) {
   $('[data-act=wa]', el)?.addEventListener('click', () => {
     // who acts next on this request
     const next = (maint
-      ? { submitted: ['maint_purchasing'], returned: ['maint_purchasing'], priced: ['property_officer'], prop_approved: ['general_manager'], gm_approved: ['finance'], fin_approved: ['maint_purchasing'], ordered: ['storekeeper'] }
+      ? { submitted: ['maint_purchasing'], returned: ['maint_purchasing'], priced: ['property_manager'], prop_approved: ['general_manager'], gm_approved: ['finance'], fin_approved: ['maint_purchasing'], ordered: ['storekeeper'] }
       : { submitted: ['purchasing'], returned: ['purchasing'], priced: ['general_manager'], gm_approved: ['finance'], fin_approved: ['purchasing'], ordered: ['storekeeper'] })[s] ?? [];
     const total = prTotal(lines);
     const msg = [t('wa_greeting'), `${t(`wa_pr_${s}`)}`, `${t(maint ? 'mrequest_doc' : 'request_doc')}: ${r.number}`,
@@ -4181,7 +4181,7 @@ async function approvalSignatures(requestId, printAll = false) {
     q(sb.from('purchase_requests').select('request_type').eq('id', requestId).maybeSingle()).catch(() => null),
   ]);
   const last = (a) => [...ev].reverse().find((e) => e.action === a);
-  // طلب الصيانة: توقيع مسؤول العقار بعد التسعير، والمشتريات = مسؤول مشتريات الصيانة
+  // طلب الصيانة: توقيع مسؤول قسم العقار بعد التسعير، والمشتريات = مسؤول مشتريات الصيانة
   const maint = isMaint(rq?.request_type);
   const boxes = [['sig_requester', last('submit')], ['sig_purchasing', last('price')], ...(maint ? [['sig_prop', last('prop_approve')]] : []),
     ['sig_gm', last('gm_approve')], ['sig_finance', last('fin_approve')], ['sig_final', last('final_approve')]];
