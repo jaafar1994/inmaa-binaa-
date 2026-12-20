@@ -5710,6 +5710,10 @@ function permissionsDialog(u, role, save = null) {
     title: `🔐 ${t('permissions')} — ${u.full_name || u.email}`, wide: true,
     submitLabel: t('save'),
     body: `<div class="notice">${esc(isAdm ? t('perm_admin_all') : t('perm_help').replace('{role}', t(`role_${role}`)))}</div>
+      ${isAdm ? '' : `<h4 class="perm-h">🏢 ${esc(t('perm_scope'))}</h4><div class="notice">${esc(t('perm_scope_help'))}</div>
+        <div class="perm-grid">${state.refs.buildings.map((b) => `<label class="perm-item ${bset.has(b.id) ? 'custom' : ''}" data-b="${b.id}">
+          <input type="checkbox" name="bld_${b.id}" ${bset.has(b.id) ? 'checked' : ''}>
+          <span>${esc(b.code)} — ${esc(nm(b))}</span></label>`).join('')}</div>`}
       ${isAdm ? '' : `<div class="perm-quick"><b>⚡ ${esc(t('perm_quick'))}</b>
         <button type="button" class="btn sm" data-preset="view">👁 ${esc(t('perm_preset_view'))}</button>
         <button type="button" class="btn sm" data-preset="none">⛔ ${esc(t('perm_preset_none'))}</button>
@@ -5721,10 +5725,7 @@ function permissionsDialog(u, role, save = null) {
         ${PERM_VIEW_GROUPS.map(group).join('')}</section>
       <section class="perm-part entry"><h4 class="perm-h">✏️ ${esc(t('perm_part_entry'))}</h4><div class="perm-part-help">${esc(t('perm_part_entry_help'))}</div>
         ${PERM_ENTRY_GROUPS.map(group).join('')}</section>
-      ${isAdm ? '' : `<h4 class="perm-h">🏢 ${esc(t('perm_scope'))}</h4><div class="notice">${esc(t('perm_scope_help'))}</div>
-        <div class="perm-grid">${state.refs.buildings.map((b) => `<label class="perm-item ${bset.has(b.id) ? 'custom' : ''}" data-b="${b.id}">
-          <input type="checkbox" name="bld_${b.id}" ${bset.has(b.id) ? 'checked' : ''}>
-          <span>${esc(b.code)} — ${esc(nm(b))}</span></label>`).join('')}</div>`}`,
+`,
     onOpen: (form) => {
       if (isAdm) return;
       const on = (k) => form.elements[k].checked;
