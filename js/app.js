@@ -5662,14 +5662,23 @@ const PERM_MATRIX = [
   ['orders', 'view_orders', 'po', null],
   ['reports', 'view_reports', null, null],
 ];
-const PERM_GROUPS = [
+// المشاهدة منفصلة عن الإدخال: صلاحيات «المشاهدة» = view_* و see_all_*، والباقي إدخال وإجراءات
+const isViewKey = (k) => k.startsWith('view_') || k.startsWith('see_all_');
+const PERM_VIEW_GROUPS = [
+  { title: 'perm_see_others', keys: ['see_all_pr', 'see_all_mpr'] },
   { title: 'perm_reports', keys: REPORT_TABS.map((k) => `view_rep_${k}`) },
-  { title: 'perm_purchasing', keys: ['pr_store', 'see_all_pr', 'rfq', 'price', 'gm', 'finance', 'approve', 'receive'] },
-  { title: 'perm_maint', keys: ['see_all_mpr', 'mprice', 'mprop', 'mgm', 'mfinance'] },
+];
+const PERM_ENTRY_GROUPS = [
+  { title: 'perm_pr_actions', keys: ['pr_store', 'rfq', 'price', 'gm', 'finance', 'approve', 'receive'] },
+  { title: 'perm_mpr_actions', keys: ['mprice', 'mprop', 'mgm', 'mfinance'] },
   { title: 'perm_other', keys: ['delete'] },
 ];
+const PERM_GROUPS = [...PERM_VIEW_GROUPS, ...PERM_ENTRY_GROUPS];
 const PERM_KEYS = [...PERM_MATRIX.flatMap((r) => r.slice(1).filter(Boolean)), ...PERM_GROUPS.flatMap((g) => g.keys)];
 const permLabel = (k) => (k.startsWith('view_') ? t(k.slice(5)) : t(`perm_${k}`));
+// مستوى القسم: 0 بدون، 1 مشاهدة، 2 إدخال، 3 تحكم
+const PERM_LEVELS = [['⛔', 'perm_lvl_none'], ['👁', 'perm_lvl_view'], ['✏️', 'perm_lvl_entry'], ['⚙️', 'perm_lvl_control']];
+const permLevel = (ks, on) => (!on(ks[0]) ? 0 : !ks[1] || !on(ks[1]) ? 1 : !ks[2] || !on(ks[2]) ? 2 : 3);
 function permissionsDialog(u, role, save = null) {
   const isAdm = role === 'admin';
   const ov = { ...(u.perms || {}) };
@@ -5679,42 +5688,77 @@ function permissionsDialog(u, role, save = null) {
     return typeof b === 'boolean' ? b : permDefault(role, k);
   };
   const isCustom = (k) => !isAdm && eff(k) !== permDefault(role, k);
-  const cell = (k) => (!k ? '<td class="perm-na">—</td>' : `<td><label class="perm-item perm-cell ${isCustom(k) ? 'custom' : ''}" data-k="${k}" title="${esc(permLabel(k))}">
-      <input type="checkbox" name="${k}" ${eff(k) || isAdm ? 'checked' : ''} ${isAdm ? 'disabled' : ''}>
-      <small class="perm-src">${esc(isAdm ? '' : t(isCustom(k) ? 'perm_custom' : 'perm_default'))}</small></label></td>`);
+  const src = (custom) => `<small class="perm-src">${esc(isAdm ? '' : t(custom ? 'perm_custom' : 'perm_default'))}</small>`;
+  // كل قسم سطر واحد: اختيار واحد من (بدون / مشاهدة / إدخال / تحكم) بدل ثلاث خانات
+  const row = ([pg, ...ks]) => {
+    const keys = ks.filter(Boolean);
+    const lv = isAdm ? keys.length : permLevel(ks, eff);
+    const custom = keys.some(isCustom);
+    return `<div class="perm-row ${custom ? 'custom' : ''}" data-row="${ks.map((k) => k || '').join(',')}">
+      <span class="perm-sec">${esc(t(pg))}</span>
+      ${keys.map((k) => `<input type="checkbox" name="${k}" hidden ${eff(k) || isAdm ? 'checked' : ''}>`).join('')}
+      <div class="seg perm-seg">${PERM_LEVELS.slice(0, keys.length + 1).map(([ico, lbl], i) => `<button type="button" class="lv${i} ${lv === i ? 'on' : ''}" data-lv="${i}" ${isAdm ? 'disabled' : ''}>${ico} <span>${esc(t(lbl))}</span></button>`).join('')}</div>
+      ${src(custom)}</div>`;
+  };
+  const group = (g) => `<div class="perm-group" data-group="${g.keys.join(',')}">
+      <div class="perm-group-h"><b>${esc(t(g.title))}</b>${isAdm ? '' : `<button type="button" class="btn sm" data-all>☑ ${esc(t('perm_all_toggle'))}</button>`}</div>
+      <div class="perm-grid">${g.keys.map((k) => `<label class="perm-item ${isCustom(k) ? 'custom' : ''}" data-k="${k}">
+        <input type="checkbox" name="${k}" ${eff(k) || isAdm ? 'checked' : ''} ${isAdm ? 'disabled' : ''}>
+        <span>${esc(permLabel(k))}</span>${src(isCustom(k))}</label>`).join('')}</div></div>`;
   const bset = new Set((u.building_ids || []).map(Number));
   return openModal({
     title: `🔐 ${t('permissions')} — ${u.full_name || u.email}`, wide: true,
     submitLabel: t('save'),
     body: `<div class="notice">${esc(isAdm ? t('perm_admin_all') : t('perm_help').replace('{role}', t(`role_${role}`)))}</div>
-      <h4 class="perm-h">${esc(t('perm_pages'))}</h4>
-      <div class="notice">${esc(t('perm_matrix_help'))}</div>
-      <div class="table-wrap"><table class="perm-matrix"><thead><tr><th>${esc(t('perm_section'))}</th>
-        <th>👁 ${esc(t('perm_col_view'))}</th><th>✏️ ${esc(t('perm_col_entry'))}</th><th>⚙️ ${esc(t('perm_col_control'))}</th></tr></thead>
-        <tbody>${PERM_MATRIX.map(([pg, ...ks]) => `<tr><td class="perm-sec">${esc(t(pg))}</td>${ks.map(cell).join('')}</tr>`).join('')}</tbody></table></div>
-      ${PERM_GROUPS.map((g) => `<h4 class="perm-h">${esc(t(g.title))}</h4><div class="perm-grid">
-        ${g.keys.map((k) => `<label class="perm-item ${isCustom(k) ? 'custom' : ''}" data-k="${k}">
-          <input type="checkbox" name="${k}" ${eff(k) || isAdm ? 'checked' : ''} ${isAdm ? 'disabled' : ''}>
-          <span>${esc(permLabel(k))}</span>
-          <small class="perm-src">${esc(isAdm ? '' : t(isCustom(k) ? 'perm_custom' : 'perm_default'))}</small></label>`).join('')}
-      </div>`).join('')}
-      ${isAdm ? '' : `<button type="button" class="btn sm" id="perm-reset" style="margin-top:12px">↺ ${esc(t('perm_reset'))}</button>`}
+      ${isAdm ? '' : `<div class="perm-quick"><b>⚡ ${esc(t('perm_quick'))}</b>
+        <button type="button" class="btn sm" data-preset="view">👁 ${esc(t('perm_preset_view'))}</button>
+        <button type="button" class="btn sm" data-preset="none">⛔ ${esc(t('perm_preset_none'))}</button>
+        <button type="button" class="btn sm" data-preset="role">↺ ${esc(t('perm_reset'))}</button></div>`}
+      <h4 class="perm-h">📂 ${esc(t('perm_pages'))}</h4>
+      <div class="perm-part-help">${esc(t('perm_matrix_help'))}</div>
+      <div class="perm-rows">${PERM_MATRIX.map(row).join('')}</div>
+      <section class="perm-part view"><h4 class="perm-h">👁 ${esc(t('perm_part_view'))}</h4><div class="perm-part-help">${esc(t('perm_part_view_help'))}</div>
+        ${PERM_VIEW_GROUPS.map(group).join('')}</section>
+      <section class="perm-part entry"><h4 class="perm-h">✏️ ${esc(t('perm_part_entry'))}</h4><div class="perm-part-help">${esc(t('perm_part_entry_help'))}</div>
+        ${PERM_ENTRY_GROUPS.map(group).join('')}</section>
       ${isAdm ? '' : `<h4 class="perm-h">🏢 ${esc(t('perm_scope'))}</h4><div class="notice">${esc(t('perm_scope_help'))}</div>
         <div class="perm-grid">${state.refs.buildings.map((b) => `<label class="perm-item ${bset.has(b.id) ? 'custom' : ''}" data-b="${b.id}">
           <input type="checkbox" name="bld_${b.id}" ${bset.has(b.id) ? 'checked' : ''}>
           <span>${esc(b.code)} — ${esc(nm(b))}</span></label>`).join('')}</div>`}`,
     onOpen: (form) => {
-      const mark = (lab) => {
-        const k = lab.dataset.k;
-        const custom = form.elements[k].checked !== permDefault(role, k);
-        lab.classList.toggle('custom', custom);
-        $('.perm-src', lab).textContent = t(custom ? 'perm_custom' : 'perm_default');
+      if (isAdm) return;
+      const on = (k) => form.elements[k].checked;
+      const setSrc = (el, custom) => { el.classList.toggle('custom', custom); $('.perm-src', el).textContent = t(custom ? 'perm_custom' : 'perm_default'); };
+      const paintRow = (r) => {
+        const ks = r.dataset.row.split(',');
+        const lv = permLevel(ks, on);
+        $$('[data-lv]', r).forEach((b) => b.classList.toggle('on', +b.dataset.lv === lv));
+        setSrc(r, ks.filter(Boolean).some((k) => on(k) !== permDefault(role, k)));
       };
+      const mark = (lab) => setSrc(lab, on(lab.dataset.k) !== permDefault(role, lab.dataset.k));
+      const paintAll = () => { $$('.perm-row', form).forEach(paintRow); $$('.perm-item[data-k]', form).forEach(mark); };
+      $$('.perm-row', form).forEach((r) => {
+        const ks = r.dataset.row.split(',');
+        $$('[data-lv]', r).forEach((b) => b.addEventListener('click', () => {
+          ks.forEach((k, i) => { if (k) form.elements[k].checked = +b.dataset.lv > i; });
+          paintRow(r);
+        }));
+      });
       $$('.perm-item[data-k]', form).forEach((lab) => { $('input', lab).onchange = () => mark(lab); });
       $$('.perm-item[data-b]', form).forEach((lab) => { $('input', lab).onchange = (e) => lab.classList.toggle('custom', e.target.checked); });
-      $('#perm-reset', form)?.addEventListener('click', () => {
-        $$('.perm-item[data-k]', form).forEach((lab) => { form.elements[lab.dataset.k].checked = permDefault(role, lab.dataset.k); mark(lab); });
-      });
+      // «تحديد الكل»: يعلّم كل المجموعة، أو يلغيها إذا كانت كلها معلَّمة
+      $$('.perm-group', form).forEach((g) => $('[data-all]', g)?.addEventListener('click', () => {
+        const ks = g.dataset.group.split(',');
+        const v = !ks.every(on);
+        ks.forEach((k) => { form.elements[k].checked = v; });
+        paintAll();
+      }));
+      // تطبيق سريع: مشاهدة فقط / بدون صلاحيات / حسب الدور
+      $$('[data-preset]', form).forEach((b) => b.addEventListener('click', () => {
+        const p = b.dataset.preset;
+        PERM_KEYS.forEach((k) => { form.elements[k].checked = p === 'role' ? permDefault(role, k) : p === 'view' && isViewKey(k); });
+        paintAll();
+      }));
     },
     onSubmit: async (form) => {
       if (isAdm) { if (save) await save({ perms: {}, building_ids: [] }); return true; }
