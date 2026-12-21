@@ -27,6 +27,10 @@ const money = (v) => `${new Intl.NumberFormat(locale(), { minimumFractionDigits:
 // dates and times always shown on Kuwait time, whatever the device's own time zone
 const dt = (v, withTime = false) => (v ? new Date(v).toLocaleString(locale(), withTime
   ? { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Kuwait' } : { dateStyle: 'medium', timeZone: 'Asia/Kuwait' }) : '');
+// أمر الشراء: تاريخ الأمر مع وقت إنشائه (إذا كان الإنشاء في نفس اليوم)، وتاريخ الاستلام مع وقته إن وُجد
+const kwDay = (v) => (v ? new Date(v).toLocaleDateString('en-CA', { timeZone: 'Asia/Kuwait' }) : '');
+const poOrderDt = (o) => (o.created_at && kwDay(o.created_at) === o.order_date ? dt(o.created_at, true) : dt(o.order_date));
+const poRecvDt = (o) => (o.received_at ? dt(o.received_at, true) : o.received_date ? dt(o.received_date) : '');
 const nm = (row, base = 'name') => (row ? (state.lang === 'ar' ? row[`${base}_ar`] : row[`${base}_en`] || row[`${base}_ar`]) : '');
 const today = () => new Date().toISOString().slice(0, 10);
 // item codes in number order (1, 2, … 10, 11) instead of text order (1, 10, 11, … 2)
@@ -4319,8 +4323,8 @@ async function pageOrders(el, id) {
     const stOk = (r) => (!st || (st === 'paid:yes' ? !!r.paid : st === 'paid:no' ? !r.paid : r.status === st));
     list = rows.filter((r) => stOk(r) && (!term || `${r.number} ${r.suppliers?.name}`.toLowerCase().includes(term)));
     $('#tbody', el).innerHTML = list.length ? list.map((r) => `<tr style="cursor:pointer" data-id="${r.id}">
-      <td><strong>${esc(r.number)}</strong></td><td>${rtBadge(r.request_type) || '—'}</td><td><span class="rm-date">${esc(dt(r.order_date))}</span></td><td>${rmUser(r.suppliers?.name)}</td>
-      <td>${r.warehouses ? `<span class="rm-place">${esc(nm(r.warehouses))}</span>` : ''}${r.unit_id ? `<br><small class="muted">${esc(t('bunit'))}: ${esc(unitLabel(unitById(r.unit_id)))}</small>` : ''}</td><td>${r.received_date ? `<span class="rm-date">${esc(dt(r.received_date))}</span>` : '—'}</td><td class="num"><span class="rm-num">${num(poNet(r))}</span></td>
+      <td><strong>${esc(r.number)}</strong></td><td>${rtBadge(r.request_type) || '—'}</td><td><span class="rm-date">${esc(poOrderDt(r))}</span></td><td>${rmUser(r.suppliers?.name)}</td>
+      <td>${r.warehouses ? `<span class="rm-place">${esc(nm(r.warehouses))}</span>` : ''}${r.unit_id ? `<br><small class="muted">${esc(t('bunit'))}: ${esc(unitLabel(unitById(r.unit_id)))}</small>` : ''}</td><td>${r.received_date ? `<span class="rm-date">${esc(poRecvDt(r))}</span>` : '—'}</td><td class="num"><span class="rm-num">${num(poNet(r))}</span></td>
       <td>${badge(r.status)}</td><td>${r.payment_method ? `<small>${esc(t(`pm_${r.payment_method}`))}</small> ` : ''}${paidBadge(r)}</td></tr>`).join('') : `<tr><td colspan="99" class="empty">${esc(t('no_data'))}</td></tr>`;
   };
   draw();
@@ -4328,7 +4332,7 @@ async function pageOrders(el, id) {
   $('#tbody', el).onclick = (e) => { const tr = e.target.closest('tr[data-id]'); if (tr) location.hash = `#/orders/${tr.dataset.id}`; };
   $('#csv', el).onclick = () => downloadExcel('purchase_orders',
     [t('number'), t('req_type'), t('order_date'), t('supplier'), t('warehouse'), t('received_date'), t('total'), t('status'), t('pay_method'), t('cheque_no'), t('pay_status')],
-    list.map((r) => [r.number, r.request_type ? t(`rt_${r.request_type}`) : '', r.order_date, r.suppliers?.name, nm(r.warehouses), r.received_date ?? '', poNet(r), t(`st_${r.status}`),
+    list.map((r) => [r.number, r.request_type ? t(`rt_${r.request_type}`) : '', poOrderDt(r), r.suppliers?.name, nm(r.warehouses), poRecvDt(r), poNet(r), t(`st_${r.status}`),
       r.payment_method ? t(`pm_${r.payment_method}`) : '', r.cheque_no ?? '', t(r.paid ? 'paid_yes' : 'paid_no')]), t('orders'));
   $('#add', el)?.addEventListener('click', async () => {
     const newId = await orderForm();
@@ -4649,9 +4653,9 @@ async function buildPoPdf(po) {
     number: po.number, title: t('po_doc'), status: t(`st_${po.status}`),
     meta: [
       [t('supplier'), `${po.suppliers?.name ?? ''}${po.suppliers?.phone ? `  ${po.suppliers.phone}` : ''}`],
-      [t('order_date'), dt(po.order_date)],
+      [t('order_date'), poOrderDt(po)],
       ...deliveryMeta(po).slice(0, 1),
-      [t('received_date'), po.received_date ? dt(po.received_date) : '—'],
+      [t('received_date'), poRecvDt(po) || '—'],
       ...deliveryMeta(po).slice(1),
       ...(po.request_type ? [[t('req_type'), t(`rt_${po.request_type}`)]] : []),
       ...(po.purchase_requests?.number ? [[t('request_doc'), po.purchase_requests.number]] : []),
@@ -4845,8 +4849,8 @@ async function pageOrderDetail(el, id) {
       ${po.unit_id ? `<div><small>${esc(t('bunit'))}</small>${esc(unitLabel(unitById(po.unit_id)))}</div>` : ''}
       ${po.warehouses?.kind === 'site' ? `<div><small>${esc(t('pr_dest'))}</small>${esc(destText(po))}</div>` : ''}
       <div><small>${esc(t('req_type'))}</small>${rtBadge(po.request_type) || '—'}</div>
-      <div><small>${esc(t('order_date'))}</small>${esc(dt(po.order_date))}</div>
-      <div><small>${esc(t('received_date'))}</small>${po.received_date ? esc(dt(po.received_date)) : '—'}</div>
+      <div><small>${esc(t('order_date'))}</small>${esc(poOrderDt(po))}</div>
+      <div><small>${esc(t('received_date'))}</small>${esc(poRecvDt(po) || '—')}</div>
       ${invoiceMeta(po)}
       ${paymentMeta(po)}
       ${po.purchase_requests ? `<div><small>${esc(t('request_doc'))}</small><a href="${prPath(po.request_type, po.request_id)}">${esc(po.purchase_requests.number)}</a></div>` : ''}
