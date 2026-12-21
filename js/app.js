@@ -110,7 +110,7 @@ const prPath = (rt, id) => `#/${prPage(rt)}${id ? `/${id}` : ''}`;
 const prSteps = (rt) => (isMaint(rt) ? [1, 2, 3, 4, 5, 6].map((n) => [t(`mstep${n}`), t(`mstep${n}_who`)])
   : [1, 2, 3, 4, 5].map((n) => [t(`step${n}`), t(`step${n}_who`)]));
 // Each report tab has its own permission (view_rep_<tab>); the reports page shows only when one of them is allowed
-const REPORT_TABS = ['valuation', 'low', 'consumption', 'units', 'movements', 'purchases', 'payments', 'returns', 'suppliers', 'transport'];
+const REPORT_TABS = ['valuation', 'low', 'item', 'consumption', 'units', 'movements', 'purchases', 'payments', 'returns', 'suppliers', 'transport'];
 // supplier statement also needs the supplier-balance permission (it reads the prepayment ledger)
 const canSupStatement = () => can('suppliers') || can('po') || can('finance');
 const reportTabs = () => REPORT_TABS.filter((k) => can(`view_rep_${k}`) && (k !== 'suppliers' || canSupStatement()));
@@ -494,7 +494,7 @@ function searchableSelect(sel) {
   const inp = document.createElement('input');
   inp.className = 'ss-input';
   inp.autocomplete = 'off';
-  const isItem = sel.name === 'litem';
+  const isItem = sel.name === 'litem' || sel.dataset.kind === 'item';
   const addSup = sel.querySelector(`option[value="${ADD_SUP}"]`) ? true : false;   // supplier list with "➕ add new supplier"
   inp.placeholder = `🔍 ${t(isItem ? 'search_item' : 'search_supplier')}`;
   inp.disabled = sel.disabled;
@@ -5094,7 +5094,7 @@ async function pageReports(el, tab = 'valuation') {
   const tabs = reportTabs();
   if (!tabs.length) { location.hash = '#/dashboard'; return; }
   if (!tabs.includes(tab)) tab = tabs[0];
-  const labels = { valuation: 'rep_valuation', low: 'rep_low', consumption: 'rep_consumption', units: 'rep_units', movements: 'rep_movements', purchases: 'rep_purchases', payments: 'rep_payments', returns: 'rep_returns', suppliers: 'rep_suppliers', transport: 'rep_transport' };
+  const labels = { valuation: 'rep_valuation', low: 'rep_low', item: 'rep_item', consumption: 'rep_consumption', units: 'rep_units', movements: 'rep_movements', purchases: 'rep_purchases', payments: 'rep_payments', returns: 'rep_returns', suppliers: 'rep_suppliers', transport: 'rep_transport' };
   el.innerHTML = `
     <div class="page-head"><h1>${esc(t('reports'))}</h1>
       <button class="btn" id="csv">${'⤓ ' + esc(t('export_excel'))}</button><button class="btn" id="pdf">${'⤓ ' + esc(t('export_pdf'))}</button><button class="btn" onclick="window.print()">${esc(t('print'))}</button></div>
@@ -5170,14 +5170,15 @@ async function pageReports(el, tab = 'valuation') {
   }
 
   const first = new Date(); first.setDate(1);
-  const preset = tab === 'units' || tab === 'suppliers' ? (state.repPreset || {}) : {};
+  const preset = ['units', 'suppliers', 'item'].includes(tab) ? (state.repPreset || {}) : {};
   state.repPreset = null;
   $('#rep-filters', el).innerHTML = `<div class="toolbar">
+    ${tab === 'item' ? `<select id="ritem" data-kind="item">${options(state.refs.items, { label: itemLabel, selected: preset.i, empty: `${t('item')}: ${t('all')}` })}</select>` : ''}
     ${tab === 'units' ? `<select id="ubld">${options(state.refs.buildings, { label: (b) => `${b.code} — ${nm(b)}`, selected: preset.b, empty: `— ${t('choose_plot')} —` })}</select>
       <select id="unit"></select>` : ''}
     <label>${esc(t('period'))}</label><select id="per">${periodOptions()}</select>
     <select id="pyear">${periodYears().map((y) => `<option value="${y}" ${y === new Date().getFullYear() ? 'selected' : ''}>${y}</option>`).join('')}</select>
-    <label>${esc(t('date_from'))}</label><input type="date" id="from" value="${['units', 'suppliers'].includes(tab) ? '' : first.toISOString().slice(0, 10)}">
+    <label>${esc(t('date_from'))}</label><input type="date" id="from" value="${['units', 'suppliers', 'item'].includes(tab) ? '' : first.toISOString().slice(0, 10)}">
     <label>${esc(t('date_to'))}</label><input type="date" id="to" value="${today()}">
     ${tab === 'movements' ? `<select id="wh">${whOptions({ all: true, empty: `${t('warehouse')}: ${t('all')}` })}</select>` : ''}
     ${tab === 'suppliers' ? `<select id="ssup">${options(state.refs.suppliers, { label: (x) => x.name, selected: preset.s, empty: `${t('supplier')}: ${t('all')}` })}</select>` : ''}
@@ -5199,6 +5200,7 @@ async function pageReports(el, tab = 'valuation') {
     ${tab === 'transport' ? `<select id="tbld">${options(state.refs.buildings, { label: (b) => `${b.code} — ${nm(b)}`, empty: `${t('building')}: ${t('all')}` })}</select>` : ''}
     ${tab === 'consumption' ? `<select id="bld">${options(state.refs.buildings, { label: (b) => `${b.code} — ${nm(b)}`, empty: `${t('building')}: ${t('all')}` })}</select>` : ''}
     <button class="btn primary" id="run">${esc(t('run'))}</button></div>`;
+  if (tab === 'item') searchableSelect($('#ritem', el));
   if (tab === 'purchases') bindSuppliersPicker($('#rep-filters', el), `${t('supplier')}: ${t('all')}`);
   const run = async () => {
     csvTitle = ''; pdfTabs = [];
@@ -5208,6 +5210,7 @@ async function pageReports(el, tab = 'valuation') {
     if (tab === 'payments') return runPayments(from, to);
     if (tab === 'suppliers') return runSuppliers(from, to);
     if (tab === 'transport') return runTransport(from, to);
+    if (tab === 'item') return runItem(from, to);
     if (tab === 'returns') {
       let qry = sb.from('purchase_returns').select('id, number, return_date, invoice_no, order_id, supplier_id, purchase_orders(number), suppliers(name), purchase_return_lines(id, quantity, unit_price, unit, items(sku,name_ar,name_en,unit))')
         .gte('return_date', from).lte('return_date', to).order('return_date').order('id');
@@ -5494,6 +5497,122 @@ async function pageReports(el, tab = 'valuation') {
         list.map((a) => [a.b.code, nm(a.b), a.b.area ?? '', N(a.qty, 3), N(a.pos.size, 0), N(a.val)]), [3, 4, 5],
         [t('total'), '', '', num(list.reduce((s2, a) => s2 + a.qty, 0), 3), num(list.reduce((s2, a) => s2 + a.pos.size, 0), 0), money(total)]);
     $$('#rep tbody tr', el).forEach((tr, i) => { if (!list[i]) return; tr.style.cursor = 'pointer'; tr.onclick = () => { $('#tbld', el).value = String(list[i].b.id); run(); }; });
+  }
+  // ---- Item report (تقرير الصنف): purchases, suppliers, prices, receipts and stock of one item; or a summary of all items ----
+  async function runItem(from, to) {
+    const iid = $('#ritem', el).value ? Number($('#ritem', el).value) : null;
+    const it = iid ? itemById(iid) : null;
+    const period = from || to ? ` · ${esc(from ? dt(from) : '…')} – ${esc(to ? dt(to) : '…')}` : '';
+    const place = (o) => {
+      const b = state.refs.buildings.find((y) => y.warehouse_id === o.warehouse_id);
+      const u = o.unit_id ? unitById(o.unit_id) : null;
+      const w = state.refs.warehouses.find((y) => y.id === o.warehouse_id);
+      return [b ? `${t('place_plot')} ${nm(b)}` : (w ? nm(w) : ''), u ? `${t('place_unit')} ${u.unit_no}` : ''].filter(Boolean).join(' — ');
+    };
+    const whName = (id) => { const w = state.refs.warehouses.find((y) => y.id === id); return w ? `${w.code} — ${nm(w)}` : ''; };
+    let qry = sb.from('purchase_orders').select('id, number, order_date, status, warehouse_id, unit_id, supplier_id, suppliers(name), purchase_order_lines!inner(id, item_id, quantity, unit_price, received_qty, unit)')
+      .not('status', 'in', '(draft,cancelled)').order('order_date').order('id');
+    if (iid) qry = qry.eq('purchase_order_lines.item_id', iid);
+    if (from) qry = qry.gte('order_date', from);
+    if (to) qry = qry.lte('order_date', to);
+    const pos = await q(qry);
+    const lines = pos.flatMap((o) => o.purchase_order_lines.filter((l) => !iid || l.item_id === iid).sort((a, b) => a.id - b.id)
+      .map((l) => ({ o, l, v: Number(l.quantity) * Number(l.unit_price) })));
+    const sumBy = (list, f) => list.reduce((s2, x) => s2 + f(x), 0);
+    const kpi = (label, value) => `<div class="card kpi"><div class="label">${esc(label)}</div><div class="value">${esc(value)}</div></div>`;
+
+    if (!it) {
+      // all items: one line per item bought in the period; a click opens that item
+      const totals = await q(sb.from('v_item_totals').select('item_id, total_qty'));
+      const agg = new Map();
+      lines.forEach(({ o, l, v }) => {
+        const a = agg.get(l.item_id) ?? { it: itemById(l.item_id), qty: 0, rec: 0, val: 0, pos: new Set(), sups: new Set() };
+        a.qty += Number(l.quantity); a.rec += Number(l.received_qty || 0); a.val += v; a.pos.add(o.id); if (o.supplier_id) a.sups.add(o.supplier_id);
+        agg.set(l.item_id, a);
+      });
+      const bal = (id) => Number(totals.find((x) => x.item_id === id)?.total_qty ?? 0);
+      const list = [...agg.entries()].filter(([, a]) => a.it).sort((x, y) => y[1].val - x[1].val);
+      const total = sumBy(list, ([, a]) => a.val);
+      csvTitle = t('rep_item');
+      $('#rep', el).innerHTML = `<div class="rep-sub">${esc(t('ri_count'))}: <strong>${num(list.length, 0)}</strong> · ${esc(t('ri_value'))}: <strong>${esc(money(total))}</strong>${period}</div>`
+        + table([t('sku'), t('item'), t('unit'), t('ri_qty_bought'), t('received'), t('avg_price'), t('po_count'), t('ri_sup_count'), t('ri_balance'), t('value')],
+          list.map(([id, a]) => [a.it.sku, nm(a.it), a.it.unit ?? '', N(a.qty, 3), N(a.rec, 3), N(a.qty ? a.val / a.qty : 0), N(a.pos.size, 0), N(a.sups.size, 0), N(bal(id), 3), N(a.val)]),
+          [3, 4, 5, 6, 7, 8, 9], [t('total'), '', '', '', '', '', '', '', '', money(total)]);
+      $$('#rep tbody tr', el).forEach((tr, i) => {
+        if (!list[i]) return; tr.style.cursor = 'pointer';
+        tr.onclick = () => { $('#ritem', el).value = String(list[i][0]); $('#ritem', el).dispatchEvent(new Event('change', { bubbles: true })); run(); };
+      });
+      return;
+    }
+
+    // one item
+    let mq = sb.from('stock_movements').select('created_at, movement_type, quantity, unit_cost, warehouse_id, note, profiles(full_name)').eq('item_id', iid).order('created_at').order('id');
+    if (from) mq = mq.gte('created_at', from);
+    if (to) mq = mq.lt('created_at', new Date(new Date(to).getTime() + 864e5).toISOString());
+    const [moves, stock] = await Promise.all([q(mq), q(sb.from('stock').select('warehouse_id, quantity').eq('item_id', iid))]);
+    const unit = it.unit ?? '';
+    const qty = sumBy(lines, (x) => Number(x.l.quantity));
+    const rec = sumBy(lines, (x) => Number(x.l.received_qty || 0));
+    const val = sumBy(lines, (x) => x.v);
+    const prices = lines.map((x) => Number(x.l.unit_price)).filter((p) => p > 0);
+    const balance = sumBy(stock, (x) => Number(x.quantity));
+    const last = lines.length ? lines[lines.length - 1] : null;
+
+    // by supplier
+    const bySup = new Map();
+    lines.forEach(({ o, l, v }) => {
+      const k = o.supplier_id ?? 0;
+      const a = bySup.get(k) ?? { name: o.suppliers?.name ?? '-', qty: 0, val: 0, pos: new Set(), min: Infinity, max: 0, last: null };
+      const p = Number(l.unit_price);
+      a.qty += Number(l.quantity); a.val += v; a.pos.add(o.id);
+      if (p > 0) { a.min = Math.min(a.min, p); a.max = Math.max(a.max, p); }
+      a.last = { p, d: o.order_date };
+      bySup.set(k, a);
+    });
+    const sups = [...bySup.values()].sort((x, y) => y.val - x.val);
+    const H1 = [t('supplier'), t('quantity'), t('po_count'), t('min_price'), t('max_price'), t('avg_price'), t('last_price'), t('ri_last_date'), t('value')];
+    const R1 = sups.map((a) => [a.name, N(a.qty, 3), N(a.pos.size, 0), N(a.min === Infinity ? 0 : a.min), N(a.max), N(a.qty ? a.val / a.qty : 0), N(a.last?.p ?? 0),
+      { v: xlDate(a.last?.d), d: a.last?.d ? dt(a.last.d) : '' }, N(a.val)]);
+    const H2 = [t('po_doc'), t('date'), t('supplier'), t('delivery_place'), t('quantity'), t('received'), t('unit'), t('unit_price'), t('value')];
+    const R2 = lines.map(({ o, l, v }) => [o.number, { v: xlDate(o.order_date), d: dt(o.order_date) }, o.suppliers?.name ?? '', place(o),
+      N(l.quantity, 3), N(l.received_qty || 0, 3), l.unit || unit, N(l.unit_price), N(v)]);
+    const H3 = [t('warehouse'), t('quantity')];
+    const st = stock.filter((x) => Math.abs(Number(x.quantity)) > 0.0005).sort((a, b) => Number(b.quantity) - Number(a.quantity));
+    const R3 = st.map((x) => [whName(x.warehouse_id), N(x.quantity, 3)]);
+    const H4 = [t('date'), t('type'), t('warehouse'), t('quantity'), t('note'), t('user')];
+    const R4 = moves.map((m) => [{ v: xlDate(m.created_at), d: dt(m.created_at, true) }, t(`mv_${m.movement_type}`), whName(m.warehouse_id), N(m.quantity, 3), m.note ?? '', m.profiles?.full_name ?? '']);
+    const sec = (title, html) => `<h3 class="rep-h">${esc(title)}</h3>${html}`;
+    const t1 = table(H1, R1, [1, 2, 3, 4, 5, 6, 8], [t('total'), num(qty, 3), num(new Set(lines.map((x) => x.o.id)).size, 0), '', '', '', '', '', money(val)]);
+    const t2 = table(H2, R2, [4, 5, 7, 8], [t('total'), '', '', '', num(qty, 3), num(rec, 3), '', '', money(val)]);
+    const t3 = table(H3, R3, [1], [t('total'), num(balance, 3)]);
+    const t4 = table(H4, R4, [3]);
+    const titles = [t('ri_by_supplier'), t('orders'), t('ri_stock'), t('movements')];
+    titles.forEach((x, i) => { if (pdfTabs[i]) pdfTabs[i].title = x; });
+    csvTitle = `${t('rep_item')} — ${it.sku} ${nm(it)}`;
+    $('#rep', el).innerHTML = `<div class="rep-sub"><strong>${esc(it.sku)} — ${esc(nm(it))}</strong>${unit ? ` · ${esc(t('unit'))}: ${esc(unit)}` : ''}${period}</div>
+      <div class="grid kpis rep-kpis">
+        ${kpi(t('ri_balance'), `${num(balance, 3)} ${unit}`)}
+        ${kpi(t('ri_qty_bought'), `${num(qty, 3)} ${unit}`)}
+        ${kpi(t('received'), `${num(rec, 3)} ${unit}`)}
+        ${kpi(t('ri_value'), money(val))}
+        ${kpi(t('last_price'), last ? `${money(last.l.unit_price)}` : '—')}
+        ${kpi(t('min_price'), prices.length ? money(Math.min(...prices)) : '—')}
+        ${kpi(t('max_price'), prices.length ? money(Math.max(...prices)) : '—')}
+        ${kpi(t('avg_price'), qty ? money(val / qty) : '—')}
+      </div>
+      ${sec(titles[0], t1)}${sec(titles[1], t2)}${sec(titles[2], t3)}${sec(titles[3], t4)}`;
+    const h3s = $$('#rep h3.rep-h', el);
+    h3s.forEach((h, i) => { const w = h.nextElementSibling; if (w?.classList.contains('table-wrap')) w.dataset.sec = String(i); });
+    if (R2.length) $$('#rep .table-wrap[data-sec="1"] tbody tr', el).forEach((tr, i) => { tr.style.cursor = 'pointer'; tr.onclick = () => { location.hash = `#/orders/${lines[i].o.id}`; }; });
+    // Excel: the four sections in one sheet
+    const flat = (r) => r.map((c) => (typeof c === 'object' && c ? c.v : c));
+    const blank = [''];
+    csv = { headers: H1, rows: [
+      ...R1.map(flat), [t('total'), qty, '', '', '', '', '', '', val], blank,
+      [titles[1]], H2, ...R2.map(flat), [t('total'), '', '', '', qty, rec, '', '', val], blank,
+      [titles[2]], H3, ...R3.map(flat), [t('total'), balance], blank,
+      [titles[3]], H4, ...R4.map(flat),
+    ] };
   }
   // ---- Units report (تقرير الوحدات): per plot, then per unit ----
   async function runUnits(from, to) {
