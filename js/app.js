@@ -605,7 +605,8 @@ function searchableSelect(sel) {
 // ---- Add a new item from inside the lines (إضافة صنف جديد) ----
 const canQuickAddItem = () => can('items');   // إضافة صنف جديد لمن عنده «إدخال» في قسم الأصناف فقط
 const canQuickAddUnit = () => ['pr', 'items', 'rfq', 'price', 'po'].some((k) => can(k));   // إضافة وحدة قياس (كما كانت)
-const nextSku = () => String(state.refs.items.reduce((m, i) => (/^\d+$/.test(i.sku) ? Math.max(m, Number(i.sku)) : m), 0) + 1);
+// أول رقم فارغ في التسلسل (إذا حُذف صنف يُعاد استخدام رقمه)، وإلا الرقم التالي بعد آخر رقم
+const nextSku = () => { const used = new Set(state.refs.items.filter((i) => /^\d+$/.test(i.sku)).map((i) => Number(i.sku))); let n = 1; while (used.has(n)) n += 1; return String(n); };
 async function quickAddItem(name = '') {
   return openModal({
     title: t('qa_add_item'), stack: true, submitLabel: t('save'),
