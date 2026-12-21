@@ -1240,7 +1240,7 @@ function renderLayout() {
   const p = state.profile;
   $('#app').innerHTML = `
     <div class="layout">
-      <aside class="sidebar">
+      <aside class="sidebar"><i class="sb-edge" aria-hidden="true"></i>
         <div class="brand"><img class="brand-logo" src="${LOGO.light}" alt="${esc(COMPANY_NAME[state.lang])}">
           <div class="brand-sub">${esc(SYSTEM_NAME[state.lang])}</div></div>
         ${SADU}
@@ -1249,7 +1249,7 @@ function renderLayout() {
             ? `<div class="nav-section">${esc(t(n.sec))}</div>`
             : `<a href="#/${n.k}" data-nav="${n.k}"><span class="ico">${navIco(n.k, n.ico)}</span><span class="lbl">${esc(t(n.k))}</span></a>`).join('')}
         </nav>
-        <div class="side-foot"><div class="side-towers">${TOWERS_SVG}</div><span>${esc(t('tagline'))}</span></div>
+        <div class="side-foot"><div class="side-avatar">${esc([...(p.full_name || p.email || '?').trim()][0] || '?')}</div><div class="side-user"><strong>${esc(p.full_name || p.email)}</strong><small>${esc(t(`role_${p.role}`))}</small></div><div class="side-towers" title="${esc(t('tagline'))}">${TOWERS_SVG}</div></div>
       </aside>
       <div class="main">
         ${FLAG}
