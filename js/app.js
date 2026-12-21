@@ -598,7 +598,8 @@ function searchableSelect(sel) {
   gone.observe(document.body, { childList: true, subtree: true });
 }
 // ---- Add a new item from inside the lines (إضافة صنف جديد) ----
-const canQuickAddItem = () => ['pr', 'items', 'rfq', 'price', 'po'].some((k) => can(k));
+const canQuickAddItem = () => can('items');   // إضافة صنف جديد لمن عنده «إدخال» في قسم الأصناف فقط
+const canQuickAddUnit = () => ['pr', 'items', 'rfq', 'price', 'po'].some((k) => can(k));   // إضافة وحدة قياس (كما كانت)
 const nextSku = () => String(state.refs.items.reduce((m, i) => (/^\d+$/.test(i.sku) ? Math.max(m, Number(i.sku)) : m), 0) + 1);
 async function quickAddItem(name = '') {
   return openModal({
@@ -645,7 +646,7 @@ function unitOptions(current) {
 }
 // unit list in the lines, with "➕ add new unit" at the end
 const ADD_UNIT = '__add_unit__';
-const lineUnitOptions = (current) => unitOptions(current) + (canQuickAddItem() ? `<option value="${ADD_UNIT}">➕ ${esc(t('qa_add_unit'))}</option>` : '');
+const lineUnitOptions = (current) => unitOptions(current) + (canQuickAddUnit() ? `<option value="${ADD_UNIT}">➕ ${esc(t('qa_add_unit'))}</option>` : '');
 async function quickAddUnit() {
   return openModal({
     title: t('qa_add_unit'), stack: true,
