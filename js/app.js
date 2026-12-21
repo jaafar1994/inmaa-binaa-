@@ -991,6 +991,28 @@ const NAV = [
   { k: 'settings', ico: '⚙' },
 ];
 
+// Line icons for the side menu (24x24, stroke = currentColor)
+const NAV_ICO = {
+  dashboard: '<rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/>',
+  stock: '<path d="M21 8 12 3 3 8v8l9 5 9-5V8Z"/><path d="m3 8 9 5 9-5"/><path d="M12 13v8"/>',
+  movements: '<path d="M7 4 3 8l4 4"/><path d="M3 8h14"/><path d="m17 12 4 4-4 4"/><path d="M21 16H7"/>',
+  buildings: '<path d="M4 21V5a1 1 0 0 1 1-1h8a1 1 0 0 1 1 1v16"/><path d="M14 10h5a1 1 0 0 1 1 1v10"/><path d="M2 21h20"/><path d="M8 8h2M8 12h2M8 16h2M17 14h0M17 17h0"/>',
+  items: '<path d="M20.6 13.4 13.4 20.6a2 2 0 0 1-2.8 0L3 13V3h10l7.6 7.6a2 2 0 0 1 0 2.8Z"/><circle cx="7.5" cy="7.5" r="1.3"/>',
+  categories: '<path d="M8 6h13M8 12h13M8 18h13"/><circle cx="4" cy="6" r="1"/><circle cx="4" cy="12" r="1"/><circle cx="4" cy="18" r="1"/>',
+  warehouses: '<path d="M3 21V9l9-5 9 5v12"/><path d="M7 21v-8h10v8"/><path d="M7 17h10"/>',
+  requests: '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8Z"/><path d="M14 3v5h5"/><path d="M9 13h6M9 17h4"/>',
+  mrequests: '<path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 0 0 5.4-5.4l-2.5 2.5-2.4-.6-.6-2.4Z"/>',
+  orders: '<path d="M3 4h2l2.4 11.2a1.5 1.5 0 0 0 1.5 1.3h8.7a1.5 1.5 0 0 0 1.5-1.2L21 8H6"/><circle cx="9.5" cy="20" r="1.3"/><circle cx="17.5" cy="20" r="1.3"/>',
+  suppliers: '<path d="M1 6h13v10H1z"/><path d="M14 10h4l3 3v3h-7"/><circle cx="5.5" cy="18" r="2"/><circle cx="17.5" cy="18" r="2"/>',
+  reports: '<path d="M3 3v18h18"/><path d="M7 16v-4M12 16V8M17 16v-7"/>',
+  users: '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0"/><path d="M16 4.5a3.5 3.5 0 0 1 0 7M18.5 20a6.5 6.5 0 0 0-3-5.5"/>',
+  audit: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+  settings: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1Z"/>',
+};
+const navIco = (k, fallback) => NAV_ICO[k]
+  ? `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${NAV_ICO[k]}</svg>`
+  : fallback;
+
 // First page in the menu that the account can open (settings is always allowed)
 const homePage = () => NAV.find((n) => n.k && ROUTES[n.k] && canOpen(n.k))?.k || 'settings';
 
@@ -1218,16 +1240,16 @@ function renderLayout() {
   const p = state.profile;
   $('#app').innerHTML = `
     <div class="layout">
-      <aside class="sidebar">
+      <aside class="sidebar"><i class="sb-edge" aria-hidden="true"></i>
         <div class="brand"><img class="brand-logo" src="${LOGO.light}" alt="${esc(COMPANY_NAME[state.lang])}">
           <div class="brand-sub">${esc(SYSTEM_NAME[state.lang])}</div></div>
         ${SADU}
         <nav class="nav">
           ${NAV.filter((n) => n.sec || canOpen(n.k)).filter((n, i, a) => !n.sec || (a[i + 1] && !a[i + 1].sec)).map((n) => n.sec
             ? `<div class="nav-section">${esc(t(n.sec))}</div>`
-            : `<a href="#/${n.k}" data-nav="${n.k}"><span class="ico">${n.ico}</span>${esc(t(n.k))}</a>`).join('')}
+            : `<a href="#/${n.k}" data-nav="${n.k}"><span class="ico">${navIco(n.k, n.ico)}</span><span class="lbl">${esc(t(n.k))}</span></a>`).join('')}
         </nav>
-        <div class="side-foot"><div class="side-towers">${TOWERS_SVG}</div><span>${esc(t('tagline'))}</span></div>
+        <div class="side-foot"><div class="side-avatar">${esc([...(p.full_name || p.email || '?').trim()][0] || '?')}</div><div class="side-user"><strong>${esc(p.full_name || p.email)}</strong><small>${esc(t(`role_${p.role}`))}</small></div><div class="side-towers" title="${esc(t('tagline'))}">${TOWERS_SVG}</div></div>
       </aside>
       <div class="main">
         ${FLAG}
