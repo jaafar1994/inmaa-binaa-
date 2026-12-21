@@ -24,8 +24,9 @@ const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 const locale = () => (state.lang === 'ar' ? 'ar-KW-u-nu-latn' : 'en-US');
 const num = (v, d = 3) => (v == null || v === '' ? '' : new Intl.NumberFormat(locale(), { maximumFractionDigits: d }).format(Number(v)));
 const money = (v) => `${new Intl.NumberFormat(locale(), { minimumFractionDigits: 3, maximumFractionDigits: 3 }).format(Number(v || 0))} ${CURRENCY[state.lang]}`;
+// dates and times always shown on Kuwait time, whatever the device's own time zone
 const dt = (v, withTime = false) => (v ? new Date(v).toLocaleString(locale(), withTime
-  ? { dateStyle: 'medium', timeStyle: 'short' } : { dateStyle: 'medium' }) : '');
+  ? { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Kuwait' } : { dateStyle: 'medium', timeZone: 'Asia/Kuwait' }) : '');
 const nm = (row, base = 'name') => (row ? (state.lang === 'ar' ? row[`${base}_ar`] : row[`${base}_en`] || row[`${base}_ar`]) : '');
 const today = () => new Date().toISOString().slice(0, 10);
 // item codes in number order (1, 2, … 10, 11) instead of text order (1, 10, 11, … 2)
@@ -1183,7 +1184,7 @@ async function pageSettings(el) {
       const v = data?.value;
       const box = $('#bk-last', el);
       if (!box || !v?.at) return;
-      const when = new Date(v.at).toLocaleString(state.lang === 'en' ? 'en-GB' : 'ar-KW-u-nu-latn', { dateStyle: 'medium', timeStyle: 'short' });
+      const when = new Date(v.at).toLocaleString(state.lang === 'en' ? 'en-GB' : 'ar-KW-u-nu-latn', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Kuwait' });
       box.textContent = `${t('bk_last')}: ${when} — ${v.ok ? t('bk_ok') : `${t('bk_fail')} (${v.error || ''})`}`;
       box.style.color = v.ok ? '' : 'var(--danger, #c0392b)';
     };
@@ -3791,7 +3792,7 @@ async function pageRequests(el, id, kind = 'contracting') {
     $('thead', el).innerHTML = prHead;
     const list = rows.filter((r) => tab === 'all' || (tab === 'open' ? PR_OPEN.includes(r.status) : tab === 'drafts' ? r.status === 'draft' : inbox.includes(r.status)));
     $('#tbody', el).innerHTML = list.length ? list.map((r) => `<tr style="cursor:pointer" data-id="${r.id}" class="${inbox.includes(r.status) ? 'row-attn' : ''}">
-      <td><strong>${esc(r.number)}</strong></td><td>${rtBadge(r.request_type) || '—'}</td><td><span class="rm-date">${esc(dt(r.created_at))}</span></td><td>${rmUser(r.requester?.full_name)}</td>
+      <td><strong>${esc(r.number)}</strong></td><td>${rtBadge(r.request_type) || '—'}</td><td><span class="rm-date">${esc(dt(r.created_at, true))}</span></td><td>${rmUser(r.requester?.full_name)}</td>
       <td>${r.warehouses ? `<span class="rm-place">${esc(whLabel(r.warehouses))}</span>` : ''}${r.unit_id ? `<br><small class="muted">${esc(t('bunit'))}: ${esc(unitLabel(unitById(r.unit_id)))}</small>` : ''}</td><td>${esc(r.suppliers?.name ?? '—')}</td>
       <td class="num">${r.purchase_request_lines.length}</td>
       <td class="num">${prTotal(r.purchase_request_lines) ? `<span class="rm-num">${num(prTotal(r.purchase_request_lines))}</span>` : '—'}</td>
@@ -3888,13 +3889,19 @@ function prStepper(r) {
   const cur = isMaint(r.request_type)
     ? { draft: 1, submitted: 2, returned: 2, priced: 3, prop_approved: 4, gm_approved: 5, fin_approved: 6, ordered: 7, rejected: r.fin_at ? 5 : r.gm_at ? 4 : 3, cancelled: 1 }[r.status]
     : { draft: 1, submitted: 2, returned: 2, priced: 3, gm_approved: 4, fin_approved: 5, ordered: 6, rejected: r.fin_at ? 4 : 3, cancelled: 1 }[r.status];
+  // تاريخ ووقت إنجاز كل مرحلة (آخر حدث للمرحلة، بتوقيت الكويت)
+  const acts = isMaint(r.request_type) ? ['submit', 'price', 'prop_approve', 'gm_approve', 'fin_approve', 'final_approve']
+    : ['submit', 'price', 'gm_approve', 'fin_approve', 'final_approve'];
+  const evs = r.purchase_request_events ?? [];
+  const at = (a) => [...evs].reverse().find((e) => e.action === a)?.created_at;
   return `<div class="stepper">${prSteps(r.request_type).map(([title, who], i) => {
     const n = i + 1;
     let cls = n < cur ? 'done' : n === cur ? 'current' : '';
     if (n === cur && (r.status === 'rejected' || r.status === 'cancelled')) cls = 'stopped';
     if (r.status === 'cancelled' && n === 1) cls = 'stopped';
+    const when = cls === 'done' ? at(acts[i]) : null;
     return `<div class="step ${cls}"><div class="dot">${cls === 'done' ? '✓' : cls === 'stopped' ? '✕' : n}</div>
-      <div class="lbl">${esc(title)}<small>${esc(who)}</small></div></div>`;
+      <div class="lbl">${esc(title)}<small>${esc(who)}</small>${when ? `<time class="step-at">🕒 ${esc(dt(when, true))}</time>` : ''}</div></div>`;
   }).join('<div class="bar-line"></div>')}</div>`;
 }
 
@@ -3967,7 +3974,7 @@ async function pageRequestDetail(el, id) {
     <div class="card card-pad" style="margin-bottom:16px"><div class="meta">
       <div><small>${esc(t('requested_by'))}</small>${esc(r.requester?.full_name)}</div>
       <div><small>${esc(t('req_type'))}</small>${rtBadge(r.request_type) || '—'}</div>
-      <div><small>${esc(t('date'))}</small>${esc(dt(r.created_at))}</div>
+      <div><small>${esc(t('date'))}</small>${esc(dt(r.created_at, true))}</div>
       <div><small>${esc(t('deliver_to'))}</small>${esc(r.warehouses ? whLabel(r.warehouses) : '—')}</div>
       ${r.unit_id ? `<div><small>${esc(t('bunit'))}</small>${esc(unitLabel(unitById(r.unit_id)))}</div>` : ''}
       ${r.warehouses?.kind === 'site' ? `<div><small>${esc(t('pr_dest'))}</small>${esc(destText(r))}</div>` : ''}
@@ -5745,7 +5752,7 @@ async function pageReports(el, tab = 'valuation') {
     const R1 = mat.map((a) => [a.it?.sku, nm(a.it), a.it?.unit, N(a.qty, 3), N(a.val)]);
     const rtTxt = (v) => (v ? t(`rt_${v}`) : '—');
     const H2 = [t('number'), t('req_type'), t('date'), t('status'), t('total')];
-    const R2 = prs.map((r) => [r.number, rtTxt(r.request_type), { v: xlDate(r.created_at), d: dt(r.created_at) }, t(`pst_${r.status}`), N(prTotal(r.purchase_request_lines))]);
+    const R2 = prs.map((r) => [r.number, rtTxt(r.request_type), { v: xlDate(r.created_at), d: dt(r.created_at, true) }, t(`pst_${r.status}`), N(prTotal(r.purchase_request_lines))]);
     const H3 = [t('number'), t('req_type'), t('order_date'), t('supplier'), t('status'), t('total')];
     const R3 = pos.map((o) => [o.number, rtTxt(o.request_type), o.order_date, o.suppliers?.name ?? '', t(`st_${o.status}`), N(poNet(o))]);
     const kpi = (label, value) => `<div class="card kpi"><div class="label">${esc(label)}</div><div class="value">${esc(value)}</div></div>`;

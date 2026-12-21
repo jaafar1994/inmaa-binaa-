@@ -332,6 +332,7 @@ tr.row-attn td:first-child { box-shadow: inset -4px 0 0 var(--kw-red); }
 .stepper .dot { width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; font-weight: 800; background: #efe6d4; color: var(--muted); border: 2px solid #e1d3b5; }
 .stepper .lbl { font-size: calc(13px * var(--fs, 1)); font-weight: 700; }
 .stepper .lbl small { display: block; font-weight: 400; color: var(--muted); }
+.stepper .step-at { display: block; margin-top: 4px; font-weight: 600; font-size: calc(11.5px * var(--fs, 1)); color: var(--primary); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .stepper .done .dot { background: var(--primary); color: #fff; border-color: var(--primary); }
 .stepper .current .dot { background: #fff; color: var(--primary); border-color: var(--primary); box-shadow: 0 0 0 5px rgba(var(--primary-rgb), .14); }
 .stepper .stopped .dot { background: var(--kw-red); color: #fff; border-color: var(--kw-red); }
@@ -412,6 +413,7 @@ body { padding-bottom: env(safe-area-inset-bottom); }
   .stepper .step { min-width: 74px; }
   .stepper .lbl { font-size: calc(11.5px * var(--fs, 1)); }
   .stepper .lbl small { display: none; }
+  .stepper .step-at { font-size: calc(10px * var(--fs, 1)); white-space: normal; }
   .stepper .bar-line { min-width: 10px; }
   .sig-grid { grid-template-columns: 1fr 1fr; gap: 8px; }
 
