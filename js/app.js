@@ -2968,6 +2968,39 @@ function dashTips(el) {
   window.addEventListener('hashchange', hide, { once: true });
 }
 
+// Light 3D touch: cards lean toward the mouse with a moving glare, and the hero's towers and logo shift
+// with depth. Mouse only (phones and tablets keep a press effect from CSS), and off when the device asks
+// for reduced motion. One animation frame per move, transforms only, so the page stays light.
+function dashTilt(el) {
+  if (!matchMedia('(hover: hover) and (pointer: fine)').matches || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  let cur = null, ev = null, raf = 0;
+  const VARS = ['--rx', '--ry', '--gx', '--gy', '--px', '--py'];
+  const leave = (c) => { c.classList.remove('tilting'); VARS.forEach((v) => c.style.removeProperty(v)); };
+  const paint = () => {
+    raf = 0;
+    if (!cur || !ev) return;
+    const r = cur.getBoundingClientRect();
+    const x = Math.min(1, Math.max(0, (ev.clientX - r.left) / r.width)), y = Math.min(1, Math.max(0, (ev.clientY - r.top) / r.height));
+    // small cards lean more than wide chart cards, so the wide ones don't swing far at their edges
+    const max = cur.classList.contains('kpi') ? 8 : cur.classList.contains('hero') ? 1.6 : Math.max(1.2, Math.min(3.5, 1400 / r.width));
+    const s = cur.style;
+    s.setProperty('--rx', `${((0.5 - y) * max).toFixed(2)}deg`);
+    s.setProperty('--ry', `${((x - 0.5) * max).toFixed(2)}deg`);
+    s.setProperty('--gx', `${(x * 100).toFixed(1)}%`);
+    s.setProperty('--gy', `${(y * 100).toFixed(1)}%`);
+    s.setProperty('--px', (x - 0.5).toFixed(3));
+    s.setProperty('--py', (y - 0.5).toFixed(3));
+  };
+  el.addEventListener('pointermove', (e) => {
+    if (e.pointerType !== 'mouse') return;
+    const c = e.target.closest?.('.tilt, .hero-3d');
+    if (c !== cur) { if (cur) leave(cur); cur = c && el.contains(c) ? c : null; cur?.classList.add('tilting'); }
+    ev = e;
+    if (cur && !raf) raf = requestAnimationFrame(paint);
+  });
+  el.addEventListener('pointerleave', () => { if (cur) leave(cur); cur = null; });
+}
+
 async function pageDashboard(el) {
   const safe = (p, fb) => p.catch(() => fb);
   const [totals, stockRows, openPO, pendingPR, recent, poRows, supEnts, prRows] = await Promise.all([
@@ -3041,11 +3074,11 @@ async function pageDashboard(el) {
   const bldCount = topCount(blds.filter((b) => b.warehouse_id).map((b) => ({ label: `${b.code} — ${nm(b)}`, v: prByWh.get(b.warehouse_id) || 0, href: canView('buildings') ? `#/buildings/${b.id}` : '' })), 'dash_requests_n');
   const bldStock = topN(blds.filter((b) => b.warehouse_id).map((b) => ({ label: `${b.code} — ${nm(b)}`, v: valOf([b.warehouse_id]), href: canView('buildings') ? `#/buildings/${b.id}` : '' })), 8);
 
-  const kpi = (k, label, value, href, extra = '') => `<${href ? `a href="${href}"` : 'div'} class="card kpi kpi-${k} ${extra}">${dashIco(k)}
+  const kpi = (k, label, value, href, extra = '') => `<${href ? `a href="${href}"` : 'div'} class="card kpi kpi-${k} tilt ${extra}">${dashIco(k)}
       <div class="kpi-body"><div class="label">${esc(label)}</div><div class="value">${value}</div></div></${href ? 'a' : 'div'}>`;
 
   el.innerHTML = `<div class="dash">
-    <section class="hero">
+    <section class="hero hero-3d">
       <div class="hero-text">
         <div class="hero-date"><span id="hero-day">${esc(heroDay())}</span><span class="hero-sep">•</span><span class="hero-clock" id="hero-clock">${esc(heroTime())}</span></div>
         <h1><span id="hero-greet">${esc(greeting())}</span>${state.lang === 'ar' ? '،' : ','} ${esc(state.profile.full_name || '')}</h1>
@@ -3061,21 +3094,22 @@ async function pageDashboard(el) {
       ${kpi('pr', t('kpi_pending_pr'), num(pendingPR[0] + pendingPR[1], 0), !pendingPR[0] && pendingPR[1] ? '#/mrequests' : '#/requests')}
     </div>
     ${showBal ? `<div class="grid dash-row dash-row-a">
-      <div class="card card-pad dash-card">
+      <div class="card card-pad dash-card tilt">
         <div class="dash-head"><div><h3>${esc(t('dash_sup_title'))}</h3><small class="dash-sub">${esc(t('dash_sup_bal_sub')).replace(esc(t('ss_our_col')), `<em class="bal-w our">${esc(t('ss_our_col'))}</em>`).replace(esc(t('ss_due_col')), `<em class="bal-w due">${esc(t('ss_due_col'))}</em>`)}</small></div></div>
         <div id="sup-chart">${dashBalDonut(balRows, money)}</div>
       </div>
     </div>` : ''}
     ${showSpend || canView('requests') ? `<div class="grid dash-row dash-row-c">
-      ${showSpend ? `<div class="card card-pad dash-card"><div class="dash-head"><div><h3>${esc(t('dash_top_sup'))}</h3><small class="dash-sub">${esc(t('dash_top_val_sub'))}</small></div></div>
+      ${showSpend ? `<div class="card card-pad dash-card tilt"><div class="dash-head"><div><h3>${esc(t('dash_top_sup'))}</h3><small class="dash-sub">${esc(t('dash_top_val_sub'))}</small></div></div>
         ${dashValCols(supVal)}</div>` : ''}
-      ${showSpend ? `<div class="card card-pad dash-card"><div class="dash-head"><div><h3>${esc(t('dash_top_bld'))}</h3><small class="dash-sub">${esc(t('dash_top_val_sub'))}</small></div></div>
-        ${dashValCols(bldVal)}</div>` : canView('requests') ? `<div class="card card-pad dash-card"><div class="dash-head"><div><h3>${esc(t('dash_top_bld'))}</h3><small class="dash-sub">${esc(t('dash_top_bld_sub'))}</small></div></div>
+      ${showSpend ? `<div class="card card-pad dash-card tilt"><div class="dash-head"><div><h3>${esc(t('dash_top_bld'))}</h3><small class="dash-sub">${esc(t('dash_top_val_sub'))}</small></div></div>
+        ${dashValCols(bldVal)}</div>` : canView('requests') ? `<div class="card card-pad dash-card tilt"><div class="dash-head"><div><h3>${esc(t('dash_top_bld'))}</h3><small class="dash-sub">${esc(t('dash_top_bld_sub'))}</small></div></div>
         ${dashBars(bldCount, { fmt: (v) => num(v, 0) })}</div>` : ''}
     </div>` : ''}
   </div>`;
 
   dashTips(el);
+  dashTilt(el);
   startHeroClock();
 }
 
