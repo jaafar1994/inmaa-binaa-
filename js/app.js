@@ -612,7 +612,7 @@ async function quickAddItem(name = '') {
     body: `<div class="form-grid">
       <label class="field req full"><span>${esc(t('name_ar'))}</span><input name="qa_name" required value="${esc(name)}"></label>
       <label class="field req"><span>${esc(t('unit'))}</span><select name="qa_unit">${unitOptions('حبة')}</select></label>
-      <label class="field"><span>${esc(t('sku'))}</span><input name="qa_sku" placeholder="${esc(nextSku())}" dir="ltr"></label>
+      <label class="field"><span>${esc(t('sku'))}</span><input name="qa_sku" value="${esc(nextSku())}" placeholder="${esc(nextSku())}" dir="ltr"></label>
       <div class="hint full">${esc(t('qa_sku_hint'))}</div>
       <div class="qa-warn full" hidden></div></div>`,
     onOpen: (form) => {
@@ -814,7 +814,7 @@ const confirmBox = (msg) => openModal({ title: msg, body: '', submitLabel: t('ye
 
 function fieldHtml(f, val) {
   const cls = `field ${f.req ? 'req' : ''} ${f.full ? 'full' : ''}`;
-  const v = val ?? f.default ?? '';
+  const v = val ?? (typeof f.default === 'function' ? f.default() : f.default) ?? '';
   const req = f.req ? 'required' : '';
   if (f.type === 'checkbox') {
     return `<label class="check ${f.full ? 'full' : ''}"><input type="checkbox" name="${f.k}" ${val ?? f.default ?? true ? 'checked' : ''}> ${esc(t(f.label || f.k))}</label>`;
@@ -1795,7 +1795,7 @@ async function pageItems(el) {
       { k: 'min_price', num: true, render: (r) => (pstat(r.id) ? num(pstat(r.id).min_price) : '—'), text: (r) => pstat(r.id)?.min_price ?? '' },
       { k: 'avg_price', num: true, render: (r) => (pstat(r.id) ? num(pstat(r.id).avg_price) : '—'), text: (r) => pstat(r.id)?.avg_price ?? '' },
       { k: 'active', render: (r) => yesNo(r.active), text: (r) => (r.active ? t('yes') : t('no')) }],
-    fields: [{ k: 'sku', req: true }, { k: 'unit', req: true, type: 'select', numeric: false, options: unitOptions },
+    fields: [{ k: 'sku', req: true, default: nextSku }, { k: 'unit', req: true, type: 'select', numeric: false, options: unitOptions },
       { k: 'name_ar', req: true }, { k: 'name_en' },
       { k: 'category_id', label: 'category', type: 'select', options: (v) => options(state.refs.categories, { label: nm, selected: v, empty: '—' }) },
       { k: 'reorder_level', type: 'number', step: 'any', default: QTY_LIMIT },
