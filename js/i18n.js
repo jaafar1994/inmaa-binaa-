@@ -57,7 +57,7 @@ export const dict = {
     dash_bld_stock: 'قيمة المخزون في القسائم', dash_others: 'أخرى', dash_orders_n: 'أوامر شراء', dash_view_all: 'عرض الكل',
     dash_top_sup: 'أكثر الموردين طلباً', dash_top_sup_sub: 'حسب عدد أوامر الشراء', dash_top_bld: 'أكثر القسائم طلباً', dash_top_bld_sub: 'حسب عدد طلبات الشراء', dash_top_val_sub: 'حسب قيمة أوامر الشراء', dash_requests_n: 'طلبات',
     // reports
-    rep_valuation: 'تقييم المخزون', rep_low: 'الأصناف تحت حد الطلب', rep_movements: 'سجل الحركات',
+    rep_valuation: 'تقييم المخزون', rep_item: 'تقرير الصنف', ri_count: 'عدد الأصناف', ri_value: 'قيمة المشتريات', ri_qty_bought: 'الكمية المشتراة', ri_sup_count: 'عدد الموردين', ri_balance: 'الرصيد الحالي', ri_last_date: 'تاريخ آخر شراء', ri_by_supplier: 'الأسعار حسب المورد', ri_stock: 'الرصيد في المخازن', rep_low: 'الأصناف تحت حد الطلب', rep_movements: 'سجل الحركات',
     rep_purchases: 'المشتريات حسب المورد', rep_returns: 'المرتجعات', rep_transport: 'تكلفة النقل حسب القسيمة', rep_payments: 'الفواتير المدفوعة وغير المدفوعة', paid_date: 'تاريخ الدفع',
     rep_suppliers: 'كشف حساب الموردين', ss_due: 'علينا', ss_our: 'لنا', ss_due_col: 'علينا', ss_our_col: 'لنا', ss_balance: 'الرصيد',
     ss_desc: 'البيان', ss_doc: 'المستند', ss_purchase: 'فاتورة شراء', ss_paid_bal: 'مدفوعة من الرصيد', ss_payment: 'دفع فاتورة',
@@ -318,7 +318,7 @@ export const dict = {
     dash_sup_bal_sub: 'Each supplier balance: in our favour or we owe', dash_bld_title: 'Plots by status', dash_bld_total: 'plots',
     dash_bld_stock: 'Stock value in plots', dash_others: 'Others', dash_orders_n: 'POs', dash_view_all: 'View all',
     dash_top_sup: 'Most ordered suppliers', dash_top_sup_sub: 'By number of purchase orders', dash_top_bld: 'Most requested plots', dash_top_bld_sub: 'By number of purchase requests', dash_top_val_sub: 'By purchase order value', dash_requests_n: 'requests',
-    rep_valuation: 'Stock valuation', rep_low: 'Below reorder level', rep_movements: 'Movement log',
+    rep_valuation: 'Stock valuation', rep_item: 'Item report', ri_count: 'Items', ri_value: 'Purchases value', ri_qty_bought: 'Qty purchased', ri_sup_count: 'Suppliers', ri_balance: 'Current balance', ri_last_date: 'Last purchase date', ri_by_supplier: 'Prices by supplier', ri_stock: 'Balance by warehouse', rep_low: 'Below reorder level', rep_movements: 'Movement log',
     rep_purchases: 'Purchases by supplier', rep_returns: 'Returns', rep_transport: 'Transport cost by plot', rep_payments: 'Paid & unpaid invoices', paid_date: 'Payment date',
     rep_suppliers: 'Supplier statement', ss_due: 'we owe', ss_our: 'in our favour', ss_due_col: 'We owe', ss_our_col: 'In our favour', ss_balance: 'Balance',
     ss_desc: 'Description', ss_doc: 'Document', ss_purchase: 'Purchase invoice', ss_paid_bal: 'paid from balance', ss_payment: 'Invoice payment',
