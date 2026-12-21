@@ -910,7 +910,7 @@ html .dash .hero {
 .dash .kpi-low { --k: var(--kw-red); }
 .dash .kpi-pr { --k: var(--info); }
 .dash .kpi-sites { --k: var(--kw-green); }
-.dash a.kpi:hover { transform: translateY(-3px); box-shadow: 0 16px 30px -18px rgba(var(--primary-rgb), .55); border-color: color-mix(in srgb, var(--k) 40%, var(--border)); }
+.dash a.kpi:hover { box-shadow: 0 16px 30px -18px rgba(var(--primary-rgb), .55); border-color: color-mix(in srgb, var(--k) 40%, var(--border)); }
 
 .dash-row { margin-bottom: 16px; }
 .dash-row-a { grid-template-columns: minmax(0, 1fr); }
@@ -1082,7 +1082,7 @@ html[data-theme="dark"] table.rep-modern tfoot td { background: #1a2431; }
 html[data-theme="dark"] .dv-row.our .dv-val { color: #7fd4a1; }
 html[data-theme="dark"] .dv-row.due .dv-val { color: #f29aa4; }
 /* Dashboard supplier balances donut */
-.bal-donut .bal-side { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 12px; }
+.bal-donut .bal-side { flex: 1 1 280px; min-width: 0; display: flex; flex-direction: column; gap: 12px; }
 .bal-donut .dv-legend li b { white-space: nowrap; font-variant-numeric: tabular-nums; }
 .bal-w { font-style: normal; font-weight: 800; }
 .bal-w.our, .bal-our { color: var(--kw-green); }
@@ -1163,3 +1163,95 @@ tfoot tr.sup-sum td { font-weight: 500; color: var(--muted); }
 .sidebar { scrollbar-width: thin; scrollbar-color: rgba(255,255,255,.15) transparent; }
 .sidebar::-webkit-scrollbar { width: 6px; }
 .sidebar::-webkit-scrollbar-thumb { background: rgba(255,255,255,.15); border-radius: 6px; }
+
+/* =====================================================================
+   لوحة المؤشرات — لمسة مجسّمة (3D)
+   البطاقات بارزة بعمق وإضاءة، وتميل مع الماوس (بالكمبيوتر فقط)، والأعمدة مجسّمة
+   ===================================================================== */
+.dash { --d3-hi: rgba(255,255,255,.75); --d3-glare: rgba(255,255,255,.42); --d3-sh: 15,23,42; }
+html[data-theme="dark"] .dash { --d3-hi: rgba(255,255,255,.07); --d3-glare: rgba(255,255,255,.09); --d3-sh: 0,0,0; }
+
+/* بطاقات بارزة: حافة علوية مضيئة + ظل بطبقات */
+.dash .card {
+  background-image: linear-gradient(180deg, var(--surface), color-mix(in srgb, var(--surface) 94%, var(--muted)));
+  box-shadow: inset 0 1px 0 var(--d3-hi), 0 1px 1px rgba(var(--d3-sh), .05), 0 4px 8px -4px rgba(var(--d3-sh), .10), 0 18px 34px -22px rgba(var(--d3-sh), .38);
+}
+.dash .tilt {
+  position: relative; transform: perspective(1100px) rotateX(var(--rx, 0deg)) rotateY(var(--ry, 0deg));
+  transition: transform .6s cubic-bezier(.2,.8,.2,1), box-shadow .35s ease; will-change: transform;
+}
+.dash .tilt::after {
+  content: ''; position: absolute; inset: 0; border-radius: inherit; pointer-events: none; opacity: 0; transition: opacity .35s ease;
+  background: radial-gradient(420px circle at var(--gx, 50%) var(--gy, 0%), var(--d3-glare), transparent 55%);
+}
+.dash .tilt.tilting { transition: transform .12s ease-out, box-shadow .35s ease;
+  transform: perspective(1100px) rotateX(var(--rx, 0deg)) rotateY(var(--ry, 0deg)) translateY(-4px);
+  box-shadow: inset 0 1px 0 var(--d3-hi), 0 2px 4px rgba(var(--d3-sh), .06),
+    calc(var(--px, 0) * -28px) calc(26px + var(--py, 0) * -14px) 40px -20px rgba(var(--d3-sh), .45); }
+.dash .tilt.tilting::after { opacity: 1; }
+.dash .kpi.tilt.tilting { transform: perspective(600px) rotateX(var(--rx, 0deg)) rotateY(var(--ry, 0deg)) translateY(-4px); }
+
+/* أيقونات المؤشرات: زر بارز بإضاءة من الأعلى، يتحرك قليلاً مع الميلان */
+.dash .kpi-ico {
+  background: linear-gradient(150deg, color-mix(in srgb, var(--k) 26%, var(--surface)), color-mix(in srgb, var(--k) 9%, var(--surface)));
+  box-shadow: inset 0 1px 0 var(--d3-hi), inset 0 -3px 6px color-mix(in srgb, var(--k) 16%, transparent),
+    0 1px 0 color-mix(in srgb, var(--k) 25%, transparent), 0 8px 14px -8px color-mix(in srgb, var(--k) 70%, transparent);
+  transition: transform .5s cubic-bezier(.2,.8,.2,1);
+}
+.dash .kpi-ico svg { filter: drop-shadow(0 1px 0 rgba(255,255,255,.35)); }
+html[data-theme="dark"] .dash .kpi-ico svg { filter: none; }
+.dash .tilting .kpi-ico { transition-duration: .12s; transform: translate(calc(var(--px, 0) * 6px), calc(var(--py, 0) * 6px)) scale(1.06); }
+.dash .kpi .value { text-shadow: 0 1px 0 var(--d3-hi), 0 3px 8px rgba(var(--d3-sh), .10); }
+
+/* الواجهة العلوية: الأبراج والشعار على طبقات بعمق مختلف */
+.dash .hero-3d .hero-art, .dash .hero-3d .hero-logo, .dash .hero-3d .hero-text { transition: transform .6s cubic-bezier(.2,.8,.2,1); }
+.dash .hero-3d.tilting .hero-art, .dash .hero-3d.tilting .hero-logo, .dash .hero-3d.tilting .hero-text { transition-duration: .15s; }
+.dash .hero-3d.tilting .hero-art { transform: translate(calc(var(--px, 0) * -22px), calc(var(--py, 0) * -10px)); }
+.dash .hero-3d.tilting .hero-logo { transform: translate(calc(var(--px, 0) * -12px), calc(var(--py, 0) * -6px)); }
+.dash .hero-3d.tilting .hero-text { transform: translate(calc(var(--px, 0) * 6px), calc(var(--py, 0) * 3px)); }
+.dash .hero-3d .hero-art svg { filter: drop-shadow(0 10px 12px rgba(0,0,0,.35)); }
+
+/* أعمدة مجسّمة: وجه أمامي بإضاءة، وسطح علوي، وجانب أغمق، وظل على الأرض */
+.val-cols .vc-plot { padding-top: 18px; }
+.val-cols .vc-pct { margin-bottom: 14px; }
+.val-cols .vc-bar {
+  --dz: 10px; position: relative; width: 62%; border-radius: 2px 2px 0 0;
+  background-image: linear-gradient(90deg, rgba(255,255,255,.22), rgba(255,255,255,.05) 45%, rgba(0,0,0,.10));
+  box-shadow: 14px 6px 14px -8px rgba(var(--d3-sh, 15,23,42), .35);
+  transform-origin: bottom; animation: vc-rise .8s cubic-bezier(.2,.8,.2,1) both;
+}
+.val-cols .vc-col:nth-child(2) .vc-bar { animation-delay: .06s; } .val-cols .vc-col:nth-child(3) .vc-bar { animation-delay: .12s; }
+.val-cols .vc-col:nth-child(4) .vc-bar { animation-delay: .18s; } .val-cols .vc-col:nth-child(5) .vc-bar { animation-delay: .24s; }
+.val-cols .vc-col:nth-child(6) .vc-bar { animation-delay: .30s; } .val-cols .vc-col:nth-child(n+7) .vc-bar { animation-delay: .36s; }
+.val-cols .vc-bar::before, .val-cols .vc-bar::after { content: ''; position: absolute; background: inherit; pointer-events: none; }
+/* السطح العلوي */
+.val-cols .vc-bar::before { left: 0; bottom: 100%; width: 100%; height: var(--dz); transform-origin: bottom; transform: skewX(-45deg) translateX(calc(var(--dz) / 2)); filter: brightness(1.28); border-radius: 2px 2px 0 0; }
+/* الجانب */
+.val-cols .vc-bar::after { left: 100%; top: 0; width: var(--dz); height: 100%; transform-origin: left; transform: skewY(-45deg); filter: brightness(.68); }
+.val-cols .vc-col:hover .vc-bar { opacity: 1; filter: brightness(1.08); }
+@keyframes vc-rise { from { transform: scaleY(0); } }
+
+/* الأشرطة الأفقية: أنبوب مجسّم داخل مجرى غائر */
+.dv-track { box-shadow: inset 0 1px 2px rgba(var(--d3-sh, 15,23,42), .18); }
+.dash .dv-track i { background-image: linear-gradient(180deg, rgba(255,255,255,.35), rgba(255,255,255,0) 50%, rgba(0,0,0,.14)); box-shadow: 0 2px 4px -1px rgba(var(--d3-sh), .3); }
+
+/* الدائرة: حلقة بارزة بظل، ووسط بارز كالزر */
+.dash .dv-ring svg { filter: drop-shadow(0 8px 10px rgba(var(--d3-sh), .22)) drop-shadow(0 1px 0 var(--d3-hi)); overflow: visible; }
+.dash .dv-ring::before { content: ''; position: absolute; inset: 24%; border-radius: 50%; pointer-events: none;
+  background: radial-gradient(circle at 35% 30%, color-mix(in srgb, var(--surface) 70%, #fff), var(--surface) 70%);
+  box-shadow: inset 0 1px 0 var(--d3-hi), 0 6px 14px -6px rgba(var(--d3-sh), .35); }
+html[data-theme="dark"] .dash .dv-ring::before { background: radial-gradient(circle at 35% 30%, color-mix(in srgb, var(--surface) 80%, #fff), var(--surface) 70%); }
+.dash .dv-legend li { box-shadow: inset 0 1px 0 var(--d3-hi), 0 1px 2px rgba(var(--d3-sh), .06); }
+.dash .bal-tot { box-shadow: inset 0 1px 0 var(--d3-hi), 0 6px 12px -8px rgba(var(--d3-sh), .35); }
+
+/* الجوال واللمس: بدون ميلان، وضغطة خفيفة عند اللمس */
+@media (hover: none) {
+  .dash .tilt { will-change: auto; transition: transform .2s ease; }
+  .dash a.kpi.tilt:active, .dash .dv-legend li:active { transform: scale(.97); }
+}
+@media screen and (max-width: 520px) { .val-cols .vc-bar { --dz: 7px; } }
+@media (prefers-reduced-motion: reduce) { .val-cols .vc-bar { animation: none; } .dash .tilt, .dash .kpi-ico { transition: none; } }
+@media print {
+  .dash .tilt { transform: none !important; } .dash .tilt::after, .dash .dv-ring::before { display: none; }
+  .val-cols .vc-bar { box-shadow: none; animation: none; }
+}
