@@ -358,6 +358,13 @@ const invoiceMeta = (rec) => {
 const PAY_METHODS = ['cash', 'knet', 'cheque', 'transfer', 'link', 'balance'];
 const payMethodsFor = () => PAY_METHODS;
 const paidBadge = (rec) => `<span class="badge ${rec.paid ? 'ok' : 'danger'}">${esc(t(rec.paid ? 'paid_yes' : 'paid_no'))}</span>`;
+// Due date (موعد السداد): unpaid invoices show how close it is
+const dueDays = (rec) => (rec.due_date ? Math.round((new Date(rec.due_date) - new Date(kwDay(new Date()))) / 86400000) : null);
+function dueBadge(rec) {
+  const d = dueDays(rec);
+  if (d == null || rec.paid || d > 3) return '';
+  return ` <span class="badge ${d <= 0 ? 'danger' : 'warn'}">${esc(t(d < 0 ? 'due_late' : d === 0 ? 'due_today' : 'due_soon'))}</span>`;
+}
 function paymentFieldsHtml(rec = {}, opts = {}) {
   return `<div class="form-grid pay-grid">
     <label class="field"><span>${esc(t('pay_method'))}</span><select name="payment_method"><option value="">—</option>
@@ -366,6 +373,8 @@ function paymentFieldsHtml(rec = {}, opts = {}) {
     <label class="field"><span>${esc(t('pay_status'))}</span><select name="paid">
       <option value="0" ${rec.paid ? '' : 'selected'}>${esc(t('paid_no'))}</option>
       <option value="1" ${rec.paid ? 'selected' : ''}>${esc(t('paid_yes'))}</option></select></label>
+    <label class="field"><span>${esc(t('due_date'))}</span><input type="date" name="due_date" value="${esc(rec.due_date ?? '')}">
+      <small class="muted">${esc(t('due_hint'))}</small></label>
     <div class="field"><span>${esc(t('pay_proof'))}</span>
       ${proofFieldHtml(rec)}
       <small class="muted">${esc(t('invoice_hint'))}</small>
@@ -392,6 +401,8 @@ async function savePayment(form, kind, id, rec = {}) {
   const added = await uploadDocs(form.proof_file, `proof/${kind}/${id}`);
   for (const path of proofRemoved(form)) await q(sb.rpc('edit_payment_proof', { p_kind: kind, p_id: id, p_add: null, p_name: null, p_remove: path }));
   for (const f of added) await q(sb.rpc('edit_payment_proof', { p_kind: kind, p_id: id, p_add: f.path, p_name: f.name, p_remove: null }));
+  const due = form.due_date.value || null;
+  if (due !== (rec.due_date ?? null)) await q(sb.rpc('set_due_date', { p_kind: kind, p_id: id, p_date: due }));
   const v = { m: form.payment_method.value, c: form.cheque_no.value.trim(), p: form.paid.value === '1' };
   if (v.m === (rec.payment_method ?? '') && (v.m !== 'cheque' || v.c === (rec.cheque_no ?? '')) && v.p === !!rec.paid) return;
   await q(sb.rpc('set_payment', { p_kind: kind, p_id: id, p_method: v.m, p_cheque: v.c, p_paid: v.p }));
@@ -399,7 +410,8 @@ async function savePayment(form, kind, id, rec = {}) {
 const paymentMeta = (rec) => `<div><small>${esc(t('payment'))}</small>
   ${rec.payment_method ? esc(t(`pm_${rec.payment_method}`)) : '—'}${rec.payment_method === 'cheque' && rec.cheque_no ? ` — ${esc(t('cheque_no'))}: <strong>${esc(rec.cheque_no)}</strong>` : ''}
   ${paidBadge(rec)}${rec.paid && rec.paid_at ? ` <small class="muted">${esc(dt(rec.paid_at))}</small>` : ''}
-  ${proofButtons(rec, { cls: 'no-print' })}</div>`;
+  ${proofButtons(rec, { cls: 'no-print' })}</div>
+  ${rec.due_date ? `<div class="no-print"><small>${esc(t('due_date'))}</small>${esc(dt(rec.due_date))}${dueBadge(rec)}</div>` : ''}`;
 
 // ---- WhatsApp (روابط wa.me): opens WhatsApp with a ready message ----
 const waNumber = (v) => {
@@ -3991,7 +4003,7 @@ async function pageRequestDetail(el, id) {
       <div><small>${esc(t('needed_by'))}</small>${esc(dt(r.needed_by) || '—')}</div>
       <div><small>${esc(t('supplier'))}</small>${multiSup ? esc(supIds.map((x) => supNameOf(x) || '—').join('، ')) : esc(r.suppliers?.name ?? '—')}</div>
       ${invoiceMeta(r)}
-      ${r.payment_method || r.paid || proofFiles(r).length ? paymentMeta(r) : ''}
+      ${r.payment_method || r.paid || r.due_date || proofFiles(r).length ? paymentMeta(r) : ''}
       ${r.notes ? `<div><small>${esc(t('notes'))}</small>${esc(r.notes)}</div>` : ''}
     </div></div>
 
@@ -4331,15 +4343,15 @@ async function pageOrders(el, id) {
     $('#tbody', el).innerHTML = list.length ? list.map((r) => `<tr style="cursor:pointer" data-id="${r.id}">
       <td><strong>${esc(r.number)}</strong></td><td>${rtBadge(r.request_type) || '—'}</td><td><span class="rm-date">${esc(poOrderDt(r))}</span></td><td>${rmUser(r.suppliers?.name)}</td>
       <td>${r.warehouses ? `<span class="rm-place">${esc(nm(r.warehouses))}</span>` : ''}${r.unit_id ? `<br><small class="muted">${esc(t('bunit'))}: ${esc(unitLabel(unitById(r.unit_id)))}</small>` : ''}</td><td>${r.received_date ? `<span class="rm-date">${esc(poRecvDt(r))}</span>` : '—'}</td><td class="num"><span class="rm-num">${num(poNet(r))}</span></td>
-      <td>${badge(r.status)}</td><td>${r.payment_method ? `<small>${esc(t(`pm_${r.payment_method}`))}</small> ` : ''}${paidBadge(r)}</td></tr>`).join('') : `<tr><td colspan="99" class="empty">${esc(t('no_data'))}</td></tr>`;
+      <td>${badge(r.status)}</td><td>${r.payment_method ? `<small>${esc(t(`pm_${r.payment_method}`))}</small> ` : ''}${paidBadge(r)}${r.due_date && !r.paid ? `<br><small class="muted">${esc(t('due_date'))}: ${esc(dt(r.due_date))}</small>${dueBadge(r)}` : ''}</td></tr>`).join('') : `<tr><td colspan="99" class="empty">${esc(t('no_data'))}</td></tr>`;
   };
   draw();
   $('#f-st', el).onchange = draw; $('#search', el).oninput = draw;
   $('#tbody', el).onclick = (e) => { const tr = e.target.closest('tr[data-id]'); if (tr) location.hash = `#/orders/${tr.dataset.id}`; };
   $('#csv', el).onclick = () => downloadExcel('purchase_orders',
-    [t('number'), t('req_type'), t('order_date'), t('supplier'), t('warehouse'), t('received_date'), t('total'), t('status'), t('pay_method'), t('cheque_no'), t('pay_status')],
+    [t('number'), t('req_type'), t('order_date'), t('supplier'), t('warehouse'), t('received_date'), t('total'), t('status'), t('pay_method'), t('cheque_no'), t('pay_status'), t('due_date')],
     list.map((r) => [r.number, r.request_type ? t(`rt_${r.request_type}`) : '', poOrderDt(r), r.suppliers?.name, nm(r.warehouses), poRecvDt(r), poNet(r), t(`st_${r.status}`),
-      r.payment_method ? t(`pm_${r.payment_method}`) : '', r.cheque_no ?? '', t(r.paid ? 'paid_yes' : 'paid_no')]), t('orders'));
+      r.payment_method ? t(`pm_${r.payment_method}`) : '', r.cheque_no ?? '', t(r.paid ? 'paid_yes' : 'paid_no'), r.due_date ? dt(r.due_date) : '']), t('orders'));
   $('#add', el)?.addEventListener('click', async () => {
     const newId = await orderForm();
     if (newId) { toast(t('saved')); await offerBalancePay(newId); location.hash = `#/orders/${newId}`; }
@@ -5506,7 +5518,7 @@ async function pageReports(el, tab = 'valuation') {
   }
   // ---- Paid / unpaid invoices (الفواتير المدفوعة وغير المدفوعة): purchase orders filtered by payment status, plot, unit and supplier ----
   async function runPayments(from, to) {
-    let qry = sb.from('purchase_orders').select('id, number, order_date, status, warehouse_id, unit_id, supplier_id, invoice_no, payment_method, cheque_no, paid, paid_at, suppliers(name), warehouses(code,name_ar,name_en), discount, purchase_order_lines(quantity,unit_price)')
+    let qry = sb.from('purchase_orders').select('id, number, order_date, status, warehouse_id, unit_id, supplier_id, invoice_no, payment_method, cheque_no, paid, paid_at, due_date, suppliers(name), warehouses(code,name_ar,name_en), discount, purchase_order_lines(quantity,unit_price)')
       .not('status', 'in', '(draft,cancelled)').order('order_date').order('id');
     if (from) qry = qry.gte('order_date', from);
     if (to) qry = qry.lte('order_date', to);
@@ -5530,15 +5542,16 @@ async function pageReports(el, tab = 'valuation') {
     $('#rep', el).innerHTML = `<div class="rep-sub">${esc(t('po_count'))}: <strong>${num(rows.length, 0)}</strong>
         · ${esc(t('paid_yes'))}: <strong>${esc(money(paidSum))}</strong>
         · ${esc(t('paid_no'))}: <strong>${esc(money(unpaidSum))}</strong></div>`
-      + table([t('po_doc'), t('order_date'), t('supplier'), t('building'), t('bunit'), t('invoice_no'), t('pay_method'), t('cheque_no'), t('pay_status'), t('paid_date'), t('value')],
+      + table([t('po_doc'), t('order_date'), t('supplier'), t('building'), t('bunit'), t('invoice_no'), t('pay_method'), t('cheque_no'), t('pay_status'), t('due_date'), t('paid_date'), t('value')],
         rows.map((o) => [o.number, { v: xlDate(o.order_date), d: dt(o.order_date) }, o.suppliers?.name ?? '', place(o), o.unit_id ? (unitById(o.unit_id)?.unit_no ?? '') : '',
           o.invoice_no ?? '', o.payment_method ? t(`pm_${o.payment_method}`) : '', o.cheque_no ?? '', t(o.paid ? 'paid_yes' : 'paid_no'),
-          o.paid_at ? { v: xlDate(o.paid_at), d: dt(o.paid_at) } : '', N(val(o))]),
-        [10], [t('total'), '', '', '', '', '', '', '', '', '', money(paidSum + unpaidSum)]);
+          o.due_date ? { v: xlDate(o.due_date), d: dt(o.due_date) } : '', o.paid_at ? { v: xlDate(o.paid_at), d: dt(o.paid_at) } : '', N(val(o))]),
+        [11], [t('total'), '', '', '', '', '', '', '', '', '', '', money(paidSum + unpaidSum)]);
     // payment status as a coloured badge on screen; each row opens its purchase order
     $$('#rep tbody tr', el).forEach((tr, i) => {
       const o = rows[i]; if (!o) return;
       tr.children[8].innerHTML = paidBadge(o);
+      const due = dueBadge(o); if (due) tr.children[9].insertAdjacentHTML('beforeend', `<br>${due}`);   // under the date, keeps the table narrow
       tr.style.cursor = 'pointer'; tr.onclick = () => { location.hash = `#/orders/${o.id}`; };
     });
   }
@@ -6483,7 +6496,7 @@ function signatureDialog(profile) {
 //  Notifications (الإشعارات): bell, live updates, device alerts
 // =====================================================================
 const notif = { list: [], unread: 0, channel: null, timer: null, open: false };
-const NOTIF_ICON = { pr_submitted: '📝', pr_priced: '⏳', pr_approved: '✅', pr_returned: '↩️', pr_rejected: '⛔', po_issued: '🧾', po_received: '📦', po_shortage: '⚠️', low_stock: '⚠️', pr_remind: '⏰' };
+const NOTIF_ICON = { pr_submitted: '📝', pr_priced: '⏳', pr_approved: '✅', pr_returned: '↩️', pr_rejected: '⛔', po_issued: '🧾', po_received: '📦', po_shortage: '⚠️', low_stock: '⚠️', pr_remind: '⏰', invoice_due: '💳' };
 const nTitle = (n) => (state.lang === 'ar' ? n.title_ar : n.title_en || n.title_ar);
 function timeAgo(v) {
   const sec = Math.round((Date.now() - new Date(v).getTime()) / 1000);
