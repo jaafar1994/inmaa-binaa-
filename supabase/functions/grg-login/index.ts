@@ -8,7 +8,7 @@
 import { createClient } from 'npm:@supabase/supabase-js@2';
 
 const GRG_AUTH = 'https://vmobwzfbjloznctecmbr.supabase.co/auth/v1/token?grant_type=password';
-const GRG_ANON = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InZtb2J3emZiamxvem5jdGVjbWJyIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTcxNDgxNzEsImV4cCI6MjExMjcyNDE3MX0.Aad4RFpsP68Vq-acQfM2T8OMYr0gan83cF_NxtQcMFM';
+const GRG_ANON = 'sb_publishable_Z3_ZHM7ACPwkAno1rqyoXw_QW3ytC4m';
 
 const CORS = {
   'Access-Control-Allow-Origin': '*',
