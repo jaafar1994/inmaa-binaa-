@@ -3157,7 +3157,7 @@ async function startCity(host, { plots, total, night, heroHtml }) {
   try {
     const { mountCity } = await import('./city.js');
     city = await mountCity(host, {
-      plots: plots.map((p) => ({ ...p, name: nm(p.b), status: p.b.status, amount: money(p.v) })),
+      plots: plots.map((p) => ({ ...p, id: p.b.id, name: nm(p.b), status: p.b.status, amount: money(p.v) })),
       night, rtl: state.lang === 'ar', label: t('city_key'), onPick,
     });
   } catch (e) {

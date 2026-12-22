@@ -135,8 +135,11 @@ function truck(night) {
 }
 
 const FLOOR = 0.86, W = 4.7, D = 4.5;
-const CLAD = ['#f7f2e6', '#e8dcc3', '#f4efe4', '#efe6d3', '#f1e8d8', '#eadfca'];
-const ACCENT = [0x0b5fc0, 0x1f6fbf, 0x3f9be0, 0xb8903f, 0x007a3d, 0x8b5cc4, 0xce1126];
+// لون خاص لكل قسيمة، ثابت حسب ترتيب إضافتها (لا يتغير مع تغيّر المشتريات)
+const plotColor = (k) => {
+  const h = Math.round((k * 137.508 + 212) % 360), [sat, l] = [[62, 62], [52, 74], [58, 50]][k % 3];
+  return { clad: `hsl(${h},${sat}%,${l}%)`, accent: `hsl(${h},72%,${l > 55 ? 34 : 28}%)` };
+};
 
 function facade(w, floors, clad, night) {
   const S = 64, bays = Math.round(w / 0.72), c = document.createElement('canvas'), e = night ? document.createElement('canvas') : null;
@@ -162,8 +165,8 @@ function facade(w, floors, clad, night) {
 }
 
 // بناية مكتملة
-function building(h, i, night) {
-  const g = new T.Group(), clad = CLAD[i % CLAD.length], accent = ACCENT[i % ACCENT.length], base = 0.75;
+function building(h, { clad, accent }, night) {
+  const g = new T.Group(), base = 0.75;
   const n = Math.max(2, Math.round((h - base) / FLOOR)), H = h - base, fh = H / n, Y0 = base + 0.1, rail = mat(0x9cc7de, { transparent: true, opacity: 0.55, roughness: 0.2 });
   box(g, W + 0.5, 0.14, D + 0.5, 0, 0, 0, 0xd9ccb0);
   box(g, W - 0.25, base, D - 0.25, 0, 0.1, 0, mat(0x27435f, { roughness: 0.3, emissive: night ? 0xffc980 : 0, emissiveIntensity: night ? 0.7 : 0 }));
@@ -184,11 +187,11 @@ function building(h, i, night) {
   return g;
 }
 // قسيمة تحت البناء: هيكل خرساني، ومع الرافعة إذا كان العمل جارياً
-function site(h, crane) {
+function site(h, crane, { clad, accent }) {
   const g = new T.Group(), n = Math.max(2, Math.round(h / FLOOR)), fh = h / n;
-  for (let i = 0; i <= n; i++) box(g, W, 0.12, D, 0, i * fh, 0, 0xc3bdb1);
+  for (let i = 0; i <= n; i++) box(g, W, 0.16, D, 0, i * fh, 0, clad);
   for (let i = 0; i < n; i++) for (const a of [-0.44, 0, 0.44]) for (const b of [-0.42, 0.42]) box(g, 0.18, fh, 0.18, a * W, i * fh, b * D, 0xb3ac9f);
-  for (let i = 0; i < n - 1; i++) { box(g, W * 0.42, fh - 0.12, 0.08, -W * 0.22, i * fh + 0.12, D * 0.42, 0xc47a50); for (const s of [-1, 1]) box(g, 0.08, fh - 0.12, D * 0.4, s * W * 0.44, i * fh + 0.12, -D * 0.2, 0xc47a50); }
+  for (let i = 0; i < n - 1; i++) { box(g, W * 0.42, fh - 0.12, 0.08, -W * 0.22, i * fh + 0.12, D * 0.42, accent); for (const s of [-1, 1]) box(g, 0.08, fh - 0.12, D * 0.4, s * W * 0.44, i * fh + 0.12, -D * 0.2, accent); }
   for (const a of [-0.44, 0, 0.44]) for (const b of [-0.42, 0.42]) for (let q = 0; q < 3; q++) cyl(g, 0.014, 0.014, 0.6, a * W + (q - 1) * 0.05, n * fh + 0.1, b * D, 0x7a4a35, 4);
   if (crane) {
     const x = -W / 2 - 0.45, ch = h + 3.4, Y = 0xe7a823, z = -0.4;
@@ -296,14 +299,16 @@ export async function mountCity(host, { plots, night = false, rtl = true, label 
 
   // البنايات: الجذر التربيعي يبقي الفروق واضحة حتى لو كانت قسيمة أكبر بكثير من غيرها
   const max = Math.max(...list.map((p) => p.v), 0), hOf = (v) => 2.5 + (max > 0 && v > 0 ? 1 + 10.5 * Math.sqrt(v / max) : 0);
+  const order = [...plots].sort((a, b) => a.id - b.id).map((p) => p.id);
   const hits = [], items = list.map((p, i) => {
-    const h = hOf(p.v), building3d = done(p) ? building(h, i, night) : site(h, p.status === 'active');
+    const color = plotColor(order.indexOf(p.id));
+    const h = hOf(p.v), building3d = done(p) ? building(h, color, night) : site(h, p.status === 'active', color);
     const g = merged(building3d), x = X(p.slot.x), z = Z(p.slot.z) - 0.3;
     g.position.set(x, 0.1, z); s.add(g);
     const hit = new T.Mesh(new T.BoxGeometry(W + 0.6, h + 0.6, D + 0.6), new T.MeshBasicMaterial());
     hit.position.set(x, h / 2 + 0.3, z); hit.updateMatrixWorld(); hit.userData.i = i; hits.push(hit);
     if (night) glow(glows, x, 0.7, z + D * 0.62, 3, 0xffc882, 0.4);
-    return { ...p, g, x, z, h, top: h + (done(p) ? 1 : 0.8) };
+    return { ...p, color, g, x, z, h, top: h + (done(p) ? 1 : 0.8) };
   });
 
   const sun = new T.DirectionalLight(night ? 0x8fb4ff : 0xffe9c4, night ? 0.9 : 3), R = Math.hypot(width, depth) / 2 + 3;
@@ -367,7 +372,7 @@ export async function mountCity(host, { plots, night = false, rtl = true, label 
     b.type = 'button'; b.className = 'city-pin' + (p.v > 0 ? '' : ' zero');
     const nmEl = document.createElement('span'), am = document.createElement('b');
     nmEl.textContent = p.name; am.textContent = p.amount;
-    b.append(nmEl, am); b.onclick = (e) => { e.stopPropagation(); pick(i); };
+    b.style.setProperty('--plot', p.color.clad); b.append(nmEl, am); b.onclick = (e) => { e.stopPropagation(); pick(i); };
     pinBox.append(b); p.pin = b;
   });
   const placePins = () => {
@@ -386,7 +391,7 @@ export async function mountCity(host, { plots, night = false, rtl = true, label 
         const at = ([dx, dy]) => [x - pw / 2 + dx * pw, y - ph + dy * ph, x + pw / 2 + dx * pw, y + dy * ph];
         const free = (c) => c[0] >= 4 && c[2] <= w - 4 && c[1] >= 4 && !used.some((u) => c[0] < u[2] && c[2] > u[0] && c[1] < u[3] && c[3] > u[1]);
         // إذا تداخلت البطاقة مع غيرها تُزاح قليلاً، وإن لم تجد مكاناً تُخفى
-        const spots = [[0, 0], [0.3, 0], [-0.3, 0], [0.55, 0], [-0.55, 0], [0, -0.6], [0, -1.05]].map(at);
+        const spots = [[0, 0], [0.3, 0], [-0.3, 0], [0.55, 0], [-0.55, 0], [0, 0.4], [0.3, 0.4], [-0.3, 0.4], [0, -0.6], [0, -1.05]].map(at);
         const q = strong ? spots[0] : spots.find(free);
         show = !!q;
         if (show) { used.push(q); p.pin.style.transform = `translate(${q[0].toFixed(1)}px, ${q[1].toFixed(1)}px)`; }

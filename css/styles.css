@@ -1277,9 +1277,10 @@ html[data-theme="dark"] .dash .dv-ring::before { background: radial-gradient(cir
 .city.ready .city-pins { opacity: 1; }
 .city-pin { position: absolute; top: 0; left: 0; visibility: hidden; pointer-events: none; cursor: pointer; padding: 4px 11px 5px; border-radius: 12px; border: 1px solid var(--c-pin-line);
   background: var(--c-pin); color: var(--c-pin-ink); box-shadow: 0 8px 18px -8px rgba(0, 20, 60, .55); font-size: calc(12px * var(--fs, 1)); line-height: 1.35; text-align: center; white-space: nowrap; }
+.city-pin { border-bottom: 4px solid var(--plot, var(--c-pin-line)); }
 .city-pin.show { visibility: visible; pointer-events: auto; }
 .city-pin b { display: block; font-size: calc(13.5px * var(--fs, 1)); font-variant-numeric: tabular-nums; }
-.city-pin.on { background: linear-gradient(120deg, #0b3a75, #1a7fd6); color: #fff; border-color: transparent; }
+.city-pin.on { background: linear-gradient(120deg, #0b3a75, #1a7fd6); color: #fff; border-color: transparent transparent var(--plot, transparent); }
 .city-pin:focus-visible { outline: 3px solid #1a8cff; outline-offset: 2px; }
 .city-hello { position: absolute; top: 20px; inset-inline-start: 26px; z-index: 2; color: var(--c-ink); pointer-events: none; }
 .city-hello h1 { margin: 8px 0 2px; font-size: calc(26px * var(--fs, 1)); }
@@ -1302,7 +1303,7 @@ body:has(.city) .bg-mark { z-index: 0; }
   .city-hello { top: 14px; inset-inline-start: 16px; }
   .city-hello h1 { font-size: calc(20px * var(--fs, 1)); margin-top: 6px; }
   .city-hello p { font-size: calc(13px * var(--fs, 1)); }
-  .city-pin { padding: 2px 8px 3px; font-size: calc(10.5px * var(--fs, 1)); }
+  .city-pin { padding: 1px 8px 1px; border-bottom-width: 3px; font-size: calc(10.5px * var(--fs, 1)); }
   .city-pin b { font-size: calc(11.5px * var(--fs, 1)); }
   .city-det { inset-inline: 10px; bottom: 10px; width: auto; }
 }
