@@ -1435,8 +1435,9 @@ async function onSession(session) {
       await loadRefs();
       startNotifications();
       startPresence();
+      if (navigator.serviceWorker) navigator.serviceWorker.ready.then(() => syncPush());
     } catch (e) { toast(errMsg(e), true); }
-  }
+  } else stopPush();
   render();
 }
 
@@ -6697,11 +6698,14 @@ function renderNotifPanel() {
   const panel = $('#notif-panel');
   if (!panel) return;
   const perm = 'Notification' in window ? Notification.permission : 'unsupported';
+  // iPhone/iPad: device alerts only work after the site is added to the Home Screen
+  const iosTab = perm === 'unsupported' && /iPhone|iPad|Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1;
   panel.innerHTML = `
     <div class="np-head"><strong>${esc(t('notifications'))}</strong>
       ${notif.unread ? `<button class="btn sm" id="np-all">${esc(t('mark_all_read'))}</button>` : ''}</div>
     ${perm === 'default' ? `<button class="np-enable" id="np-enable">🔔 ${esc(t('enable_device_notif'))}<small>${esc(t('enable_device_notif_hint'))}</small></button>` : ''}
     ${perm === 'denied' ? `<div class="np-denied">${esc(t('device_notif_denied'))}</div>` : ''}
+    ${iosTab ? `<div class="np-denied">${esc(t('device_notif_ios'))}</div>` : ''}
     <div class="np-list">${notif.list.some(notifVisible) ? notif.list.filter(notifVisible).map((n) => `
       <a class="np-item ${n.read_at ? '' : 'unread'}" href="${esc(n.link || '#/dashboard')}" data-id="${n.id}">
         <span class="np-ico">${NOTIF_ICON[n.kind] || '🔔'}</span>
@@ -6716,7 +6720,8 @@ function renderNotifPanel() {
   $('#np-enable', panel)?.addEventListener('click', async (e) => {
     e.stopPropagation();
     const res = await Notification.requestPermission();
-    if (res === 'granted') showDeviceNotification({ title_ar: t('device_notif_on'), title_en: t('device_notif_on'), body: COMPANY_NAME[state.lang], link: '#/dashboard', id: 'welcome' });
+    // the confirmation comes from the server, so it proves the whole path works
+    if (res === 'granted' && !(await syncPush(true))) showDeviceNotification({ title_ar: t('device_notif_on'), title_en: t('device_notif_on'), body: COMPANY_NAME[state.lang], link: '#/dashboard', id: 'welcome' });
     renderNotifPanel();
   });
   $$('.np-item', panel).forEach((a) => { a.addEventListener('click', () => markRead(Number(a.dataset.id))); });
@@ -6751,6 +6756,36 @@ function setupNotifications() {
   updateBell();
 }
 document.addEventListener('click', () => { if (notif.open) closeNotifPanel(); });
+
+// ---- Web Push: alerts reach this device even when the site is closed ----
+// The database sends every new notification to the registered devices (supabase/push_notifications.sql).
+const pushSupported = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+const b64url = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+async function syncPush(test = false) {
+  if (!pushSupported() || Notification.permission !== 'granted' || !state.session) return false;
+  try {
+    const uid = state.session.user.id;
+    if (!(await navigator.serviceWorker.getRegistration())) return false;
+    const reg = await navigator.serviceWorker.ready;
+    const key = await q(sb.rpc('push_public_key'));
+    if (!key) return false;
+    let sub = await reg.pushManager.getSubscription();
+    if (sub?.options.applicationServerKey && b64url(sub.options.applicationServerKey) !== key) { await sub.unsubscribe(); sub = null; }
+    sub = sub || await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key });
+    if (state.session?.user.id !== uid) return false;  // signed out meanwhile
+    await q(sb.rpc('push_subscribe', { p_endpoint: sub.endpoint, p_p256dh: b64url(sub.getKey('p256dh')), p_auth: b64url(sub.getKey('auth')),
+      p_lang: state.lang, p_test: test }));
+    return true;
+  } catch (e) { console.warn('push', e); return false; }
+}
+// Signed out: this device must stop getting the previous user's alerts
+async function stopPush() {
+  if (!pushSupported()) return;
+  try {
+    const reg = await navigator.serviceWorker.getRegistration();
+    await (await reg?.pushManager.getSubscription())?.unsubscribe();
+  } catch { /* ignore */ }
+}
 
 async function showDeviceNotification(n) {
   if (!('Notification' in window) || Notification.permission !== 'granted') return;
