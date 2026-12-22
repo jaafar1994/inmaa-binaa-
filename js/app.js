@@ -115,7 +115,7 @@ const prPath = (rt, id) => `#/${prPage(rt)}${id ? `/${id}` : ''}`;
 const prSteps = (rt) => (isMaint(rt) ? [1, 2, 3, 4, 5, 6].map((n) => [t(`mstep${n}`), t(`mstep${n}_who`)])
   : [1, 2, 3, 4, 5].map((n) => [t(`step${n}`), t(`step${n}_who`)]));
 // Each report tab has its own permission (view_rep_<tab>); the reports page shows only when one of them is allowed
-const REPORT_TABS = ['valuation', 'low', 'item', 'consumption', 'units', 'movements', 'purchases', 'payments', 'returns', 'suppliers', 'transport'];
+const REPORT_TABS = ['valuation', 'low', 'item', 'consumption', 'units', 'movements', 'purchases', 'payments', 'returns', 'suppliers', 'transport', 'monthly'];
 // supplier statement also needs the supplier-balance permission (it reads the prepayment ledger)
 const canSupStatement = () => can('suppliers') || can('po') || can('finance');
 const reportTabs = () => REPORT_TABS.filter((k) => can(`view_rep_${k}`) && (k !== 'suppliers' || canSupStatement()));
@@ -5138,6 +5138,7 @@ function periodRange(per, year) {
   const lastDay = new Date(year, m[1], 0).getDate();
   return [`${year}-${pad(m[0])}-01`, `${year}-${pad(m[1])}-${pad(lastDay)}`];
 }
+const monthName = (y, m, withYear = true) => new Date(y, m - 1, 1).toLocaleDateString(locale(), withYear ? { month: 'long', year: 'numeric' } : { month: 'long' });
 const periodYears = () => { const y = new Date().getFullYear(); return Array.from({ length: 8 }, (_, i) => y - i); };
 const periodOptions = () => `<option value="">${esc(t('per_custom'))}</option>
   <optgroup label="${esc(t('per_g_quarter'))}">${['q1', 'q2', 'q3', 'q4'].map((k) => `<option value="${k}">${esc(t(`per_${k}`))}</option>`).join('')}</optgroup>
@@ -5181,7 +5182,7 @@ async function pageReports(el, tab = 'valuation') {
   const tabs = reportTabs();
   if (!tabs.length) { location.hash = '#/dashboard'; return; }
   if (!tabs.includes(tab)) tab = tabs[0];
-  const labels = { valuation: 'rep_valuation', low: 'rep_low', item: 'rep_item', consumption: 'rep_consumption', units: 'rep_units', movements: 'rep_movements', purchases: 'rep_purchases', payments: 'rep_payments', returns: 'rep_returns', suppliers: 'rep_suppliers', transport: 'rep_transport' };
+  const labels = { valuation: 'rep_valuation', low: 'rep_low', item: 'rep_item', consumption: 'rep_consumption', units: 'rep_units', movements: 'rep_movements', purchases: 'rep_purchases', payments: 'rep_payments', returns: 'rep_returns', suppliers: 'rep_suppliers', transport: 'rep_transport', monthly: 'rep_monthly' };
   el.innerHTML = `
     <div class="page-head"><h1>${esc(t('reports'))}</h1>
       <button class="btn" id="csv">${'⤓ ' + esc(t('export_excel'))}</button><button class="btn" id="pdf">${'⤓ ' + esc(t('export_pdf'))}</button><button class="btn" onclick="window.print()">${esc(t('print'))}</button></div>
@@ -5253,6 +5254,21 @@ async function pageReports(el, tab = 'valuation') {
         [t('total'), '', '', '', '', money(total)])
       : table([t('sku'), t('item'), t('unit'), t('quantity'), t('reorder_level')],
         rows.map((r) => [r.sku, nm(r), r.unit, N(r.total_qty, 3), N(r.reorder_level, 3)]), [3, 4]);
+    return;
+  }
+
+  if (tab === 'monthly') {
+    // month + year instead of the from / to dates; opens on the current month (Kuwait time)
+    const [cy, cm] = kwDay(new Date()).split('-').map(Number);
+    $('#rep-filters', el).innerHTML = `<div class="toolbar">
+      <label>${esc(t('rm_month'))}</label><select id="mmonth">${Array.from({ length: 12 }, (_, i) => `<option value="${i + 1}" ${i + 1 === cm ? 'selected' : ''}>${esc(monthName(cy, i + 1, false))}</option>`).join('')}</select>
+      <select id="myear">${periodYears().map((y) => `<option value="${y}" ${y === cy ? 'selected' : ''}>${y}</option>`).join('')}</select>
+      <select id="mbld">${options(state.refs.buildings, { label: (b) => `${b.code} — ${nm(b)}`, empty: `${t('building')}: ${t('all')}` })}</select>
+      <button class="btn primary" id="run">${esc(t('run'))}</button></div>`;
+    const go = () => runMonthly().catch((e) => toast(errMsg(e), true));
+    $('#run', el).onclick = go;
+    ['#mmonth', '#myear', '#mbld'].forEach((id) => { $(id, el).onchange = go; });
+    await runMonthly();
     return;
   }
 
@@ -5584,6 +5600,94 @@ async function pageReports(el, tab = 'valuation') {
         list.map((a) => [a.b.code, nm(a.b), a.b.area ?? '', N(a.qty, 3), N(a.pos.size, 0), N(a.val)]), [3, 4, 5],
         [t('total'), '', '', num(list.reduce((s2, a) => s2 + a.qty, 0), 3), num(list.reduce((s2, a) => s2 + a.pos.size, 0), 0), money(total)]);
     $$('#rep tbody tr', el).forEach((tr, i) => { if (!list[i]) return; tr.style.cursor = 'pointer'; tr.onclick = () => { $('#tbld', el).value = String(list[i].b.id); run(); }; });
+  }
+  // ---- Monthly spending (الملخص الشهري للمصروف): per plot and per material category, compared with the previous month ----
+  // Spending = purchase orders of the month after their discount − returns made in the month. It is read from the orders
+  // themselves, so orders delivered straight to a plot (no stock movement, no unit) are counted.
+  async function runMonthly() {
+    csvTitle = ''; pdfTabs = [];
+    const y = Number($('#myear', el).value); const m = Number($('#mmonth', el).value);
+    const [py, pm] = m === 1 ? [y - 1, 12] : [y, m - 1];
+    const ym = (yy, mm) => `${yy}-${String(mm).padStart(2, '0')}`;
+    const cur = ym(y, m); const prev = ym(py, pm);
+    const from = `${prev}-01`; const to = `${cur}-${String(new Date(y, m, 0).getDate()).padStart(2, '0')}`;
+    const one = state.refs.buildings.find((x) => String(x.id) === $('#mbld', el).value);
+    let oq = sb.from('purchase_orders').select('id, order_date, warehouse_id, discount, purchase_order_lines(item_id,quantity,unit_price)')
+      .not('status', 'in', '(draft,cancelled)').gte('order_date', from).lte('order_date', to);
+    let rq = sb.from('purchase_returns').select('id, return_date, warehouse_id, purchase_return_lines(item_id,quantity,unit_price)')
+      .gte('return_date', from).lte('return_date', to);
+    if (one) { oq = oq.eq('warehouse_id', one.warehouse_id); rq = rq.eq('warehouse_id', one.warehouse_id); }
+    const [pos, rets] = await Promise.all([q(oq), q(rq)]);
+
+    const plots = new Map(); const cats = new Map();
+    const tot = { cur: 0, prev: 0, ret: 0, pos: new Set() };
+    const row = (map, key) => { if (!map.has(key)) map.set(key, { key, cur: 0, prev: 0, pos: new Set(), items: new Set() }); return map.get(key); };
+    const add = (date, wh, itemId, v, poId) => {
+      const k = String(date).slice(0, 7) === cur ? 'cur' : 'prev';
+      [row(plots, wh ?? 0), row(cats, itemById(itemId)?.category_id ?? 0)].forEach((a) => {
+        a[k] += v;
+        if (k === 'cur' && poId) { a.pos.add(poId); a.items.add(itemId); }
+      });
+      tot[k] += v;
+      if (k === 'cur' && poId) tot.pos.add(poId);
+      if (k === 'cur' && !poId) tot.ret -= v;
+    };
+    pos.forEach((o) => {
+      // the order's discount is spread over its lines by value, so both tables add up to the same net total
+      const gross = poTotal(o.purchase_order_lines);
+      const f = gross ? poNet(o) / gross : 0;
+      o.purchase_order_lines.forEach((l) => add(o.order_date, o.warehouse_id, l.item_id, Number(l.quantity) * Number(l.unit_price) * f, o.id));
+    });
+    rets.forEach((r) => r.purchase_return_lines.forEach((l) => add(r.return_date, r.warehouse_id, l.item_id, -Number(l.quantity) * Number(l.unit_price), null)));
+
+    const diffCell = (a) => { const v = Number((a.cur - a.prev).toFixed(3)) || 0; return { v, d: `${v > 0 ? '\u200e+' : ''}${num(v)}` }; };
+    const pct = (v) => (v == null ? { v: '', d: '—' } : { v: Number(v.toFixed(1)), d: `${num(v, 1)}%` });
+    const share = (a) => pct(tot.cur > 0 ? (a.cur / tot.cur) * 100 : null);
+    const change = (a) => pct(a.prev > 0 ? ((a.cur - a.prev) / a.prev) * 100 : null);
+    const plotOf = (wh) => state.refs.buildings.find((x) => x.warehouse_id === wh);
+    const plotName = (wh) => { const b = plotOf(wh); return b ? `${b.code} — ${nm(b)}` : nm(state.refs.warehouses.find((x) => x.id === wh)) || t('rm_no_plot'); };
+    const catName = (id) => (id ? nm(state.refs.categories.find((x) => x.id === id)) || t('rm_no_cat') : t('rm_no_cat'));
+    const byVal = (a, b) => b.cur - a.cur || b.prev - a.prev;
+    const pl = [...plots.values()].sort(byVal);
+    const cl = [...cats.values()].sort((a, b) => !a.key - !b.key || byVal(a, b));   // uncategorised items: their own line, always last
+    const mCur = monthName(y, m); const mPrev = monthName(py, pm);
+    const head = (label, count) => [label, count, mCur, t('rm_share'), mPrev, t('rm_diff'), t('rm_change')];
+    const body = (list, name, count) => list.map((a) => [name(a.key), N(count(a), 0), N(a.cur), share(a), N(a.prev), diffCell(a), change(a)]);
+    const foot = (n) => [t('total'), n, money(tot.cur), '', money(tot.prev), diffCell(tot).d, change(tot).d];
+    const nums = [1, 2, 3, 4, 5, 6];
+    const secs = [];
+    if (!one) secs.push({ title: t('rm_by_plot'), h: head(t('building'), t('po_count')), r: body(pl, plotName, (a) => a.pos.size), f: foot(num(tot.pos.size, 0)), list: pl });
+    secs.push({ title: t('rm_by_cat'), h: head(t('category'), t('ri_count')), r: body(cl, catName, (a) => a.items.size), f: foot(num(cl.reduce((s2, a) => s2 + a.items.size, 0), 0)), list: cl });
+
+    const html = secs.map((x) => `<h3 class="rep-h">${esc(x.title)}</h3><div data-msec>${table(x.h, x.r, nums, x.f)}</div>`).join('');
+    secs.forEach((x, i) => { pdfTabs[i].title = x.title; });
+    csvTitle = [t('rep_monthly'), mCur, one ? `${one.code} ${nm(one)}` : ''].filter(Boolean).join(' — ');
+    const kpi = (label, value, cls = '') => `<div class="card kpi"><div class="label">${esc(label)}</div><div class="value ${cls}">${esc(value)}</div></div>`;
+    const d = diffCell(tot);
+    $('#rep', el).innerHTML = `<div class="rep-sub"><strong>${esc(mCur)}</strong>${one ? ` · <strong>${esc(one.code)} — ${esc(nm(one))}</strong>` : ''} · ${esc(t('rm_vs'))} ${esc(mPrev)}${cur === kwDay(new Date()).slice(0, 7) ? ` · ${esc(t('rm_open_month'))}` : ''}</div>
+      <div class="grid kpis rep-kpis">
+        ${kpi(`${t('rm_spent')} — ${mCur}`, money(tot.cur))}
+        ${kpi(`${t('rm_spent')} — ${mPrev}`, money(tot.prev))}
+        ${kpi(t('rm_diff'), `${d.v > 0 ? '\u200e+' : ''}${money(d.v)}${tot.prev > 0 ? ` (${change(tot).d})` : ''}`, d.v < 0 ? 'pos' : '')}
+        ${kpi(t('po_count'), num(tot.pos.size, 0))}
+        ${tot.ret > 0.0005 ? kpi(t('rm_returns'), money(tot.ret)) : ''}
+      </div>${html}`;
+    // difference: more spending in red, less in green; a plot line opens that plot's own summary
+    $$('#rep [data-msec]', el).forEach((w, i) => $$('tbody tr', w).forEach((tr, j) => {
+      const a = secs[i].list[j]; if (!a) return;
+      const v = diffCell(a);
+      if (tot.prev > 0) tr.children[5].innerHTML = Math.abs(v.v) < 0.0005 ? '<span class="rm-zero">0</span>' : `<span class="rm-pill ${v.v > 0 ? 'due' : 'our'}"><span class="rm-num" dir="ltr">${esc(v.d)}</span></span>`;
+      const b = !one && i === 0 ? plotOf(a.key) : null;
+      if (b) { tr.style.cursor = 'pointer'; tr.onclick = () => { $('#mbld', el).value = String(b.id); $('#mbld', el).onchange(); }; }
+    }));
+    // Excel: the sections in one sheet
+    const flat = (r) => r.map((c) => (typeof c === 'object' && c ? c.v : c));
+    const rows = [];
+    secs.forEach((x, i) => {
+      if (i) rows.push([''], [x.title], x.h);
+      rows.push(...x.r.map(flat), [t('total'), '', Number(tot.cur.toFixed(3)), '', Number(tot.prev.toFixed(3)), d.v, change(tot).v]);
+    });
+    csv = { headers: secs[0].h, rows };
   }
   // ---- Item report (تقرير الصنف): purchases, suppliers, prices, receipts and stock of one item; or a summary of all items ----
   async function runItem(from, to) {
