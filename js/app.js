@@ -14,7 +14,7 @@ const state = {
   lang: localStorage.getItem('lang') || 'ar',
   session: null,
   profile: null,
-  refs: { warehouses: [], categories: [], items: [], suppliers: [], buildings: [], priceStats: {}, bunits: [], warranties: [], unitItems: [], supplierItems: [] },
+  refs: { warehouses: [], categories: [], items: [], suppliers: [], buildings: [], priceStats: {}, bunits: [], warranties: [], unitItems: [], supplierItems: [], budgets: [] },
 };
 
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -844,7 +844,7 @@ function readFields(form, fields) {
 //  Reference data (cached lookups)
 // =====================================================================
 async function loadRefs() {
-  const [warehouses, categories, items, suppliers, buildings, priceRows, bunits, warranties, supplierItems, munits, unitItems, utypes] = await Promise.all([
+  const [warehouses, categories, items, suppliers, buildings, priceRows, bunits, warranties, supplierItems, munits, unitItems, utypes, budgets] = await Promise.all([
     q(sb.from('warehouses').select('*').order('code')),
     q(sb.from('categories').select('*').order('name_ar')),
     q(sb.from('items').select('*').order('sku')).then(sortSku),
@@ -857,9 +857,10 @@ async function loadRefs() {
     q(sb.from('measure_units').select('id, name_ar').order('id')).catch(() => []),
     q(sb.from('unit_items').select('*').order('id')).catch(() => []),
     q(sb.from('unit_types').select('id, name_ar').order('id')).catch(() => []),
+    q(sb.from('building_budgets').select('building_id, amount')).catch(() => []),
   ]);
   const priceStats = Object.fromEntries(priceRows.map((r) => [r.item_id, r]));
-  Object.assign(state.refs, { warehouses, categories, items, suppliers, buildings, priceStats, bunits, warranties, supplierItems, munits, unitItems, utypes });
+  Object.assign(state.refs, { warehouses, categories, items, suppliers, buildings, priceStats, bunits, warranties, supplierItems, munits, unitItems, utypes, budgets });
 }
 // items a supplier is known to sell
 const supplierItemIds = (sid) => new Set(state.refs.supplierItems.filter((x) => x.supplier_id === Number(sid)).map((x) => x.item_id));
@@ -2056,6 +2057,44 @@ function unitItemForm(u, r = null) {
   });
 }
 
+// ---- ميزانية القسيمة (اختيارية، يحددها مدير النظام) ----
+const budgetOf = (bid) => Number(state.refs.budgets.find((x) => x.building_id === bid)?.amount) || 0;
+// المصروف مقابل الميزانية: near من 80٪، وover عند التجاوز (نفس الحدود في supabase/building_budget.sql)
+function budgetState(b, spent) {
+  const amount = budgetOf(b.id);
+  if (!amount) return null;
+  const lvl = spent - amount > 0.0005 ? 'over' : spent >= amount * 0.8 ? 'near' : 'ok';
+  return { amount, left: amount - spent, pct: Math.floor((spent / amount) * 100 + 1e-9), lvl };
+}
+const budgetBadge = (s) => `<span class="badge ${{ over: 'danger', near: 'warn', ok: 'ok' }[s.lvl]}">${num(s.pct, 0)}%</span>`;
+const budgetLeftText = (s) => `${t(s.left < 0 ? 'budget_over_by' : 'budget_left')}: ${money(Math.abs(s.left))}`;
+// تنبيه قبل الشراء: هل سيتجاوز هذا المبلغ ميزانية القسيمة؟ (تنبيه فقط، لا يمنع)
+async function budgetNoticeHtml(whId, value) {
+  const b = state.refs.buildings.find((x) => x.warehouse_id === whId);
+  if (!b || !budgetOf(b.id) || !(value > 0)) return '';
+  const pos = await q(sb.from('purchase_orders').select('discount, purchase_order_lines(quantity,unit_price)').eq('warehouse_id', whId).not('status', 'in', '(draft,cancelled)'));
+  const spent = pos.reduce((s2, o) => s2 + poNet(o), 0);
+  const after = budgetState(b, spent + value);
+  if (after.lvl === 'ok') return '';
+  return `<div class="notice ${after.lvl === 'over' ? 'danger' : ''}"><strong>${after.lvl === 'over' ? '⚠️' : '💰'} ${esc(t(after.lvl === 'over' ? 'budget_will_over' : 'budget_will_near'))}</strong><br>
+    ${esc(`${t('budget')}: ${money(after.amount)} — ${t('plot_spent')}: ${money(spent)} — ${t('budget_after')}: ${money(spent + value)} (${num(after.pct, 0)}%) — ${budgetLeftText(after)}`)}</div>`;
+}
+async function budgetForm(b) {
+  const cur = budgetOf(b.id);
+  const done = await openModal({
+    title: `${t('budget')} — ${nm(b)}`,
+    body: `<label class="field"><span>${esc(t('budget_amount'))} (${esc(CURRENCY[state.lang])})</span>
+        <input name="amount" type="number" step="0.001" min="0.001" value="${cur || ''}"></label>
+      <div class="hint">${esc(t('budget_hint'))}</div>`,
+    onSubmit: async (form) => {
+      await q(sb.rpc('set_building_budget', { p_building: b.id, p_amount: form.amount.value === '' ? null : Number(form.amount.value) }));
+      return true;
+    },
+  });
+  if (done) toast(t('saved'));
+  return done;
+}
+
 async function buildingForm(b = null) {
   const done = await openModal({
     title: `${t(b ? 'edit' : 'add')} — ${t('building')}`, wide: true,
@@ -2075,6 +2114,11 @@ async function pageBuildings(el, id) {
   if (id) return pageBuildingDetail(el, Number(id));
   const canWrite = can('buildings');
   const pos = await q(sb.from('purchase_orders').select('warehouse_id, unit_id, status, discount, purchase_order_lines(quantity,unit_price)').not('status', 'in', '(draft,cancelled)'));
+  const hasBudgets = state.refs.budgets.length > 0; // عمودا الميزانية في ملف Excel بعد تحديد أول ميزانية
+  const budgetCell = (b) => {
+    const s = budgetState(b, sumOf(b).spent);
+    return s ? `<div class="bld-budget" title="${esc(`${money(s.amount)} — ${budgetLeftText(s)}`)}"><small class="muted">${esc(t('budget'))}</small> ${budgetBadge(s)}</div>` : '';
+  };
   const sumOf = (b) => {
     const mine = pos.filter((o) => o.warehouse_id === b.warehouse_id);
     return { spent: mine.reduce((s2, o) => s2 + poNet(o), 0), units: state.refs.bunits.filter((u) => u.building_id === b.id).length };
@@ -2103,7 +2147,7 @@ async function pageBuildings(el, id) {
     const nz = (v, d) => (Number(v) ? `<span class="rm-num">${esc(num(v, d))}</span>` : `<span class="rm-zero">${esc(num(0, d))}</span>`);
     $('#tbody', el).innerHTML = list.length ? list.map((b) => `<tr style="cursor:pointer" data-id="${b.id}">
       <td><span class="bld-code">${esc(b.code)}</span></td>
-      <td><strong class="bld-name">${esc(nm(b))}</strong></td>
+      <td><strong class="bld-name">${esc(nm(b))}</strong>${budgetCell(b)}</td>
       <td>${bAddress(b) ? `<span class="rm-place">${esc(bAddress(b))}</span>` : dash}</td>
       <td>${b.client_name ? esc(b.client_name) : dash}</td>
       <td>${b.engineer ? `<span class="bld-guard">${esc(b.engineer)}</span>` : dash}</td>
@@ -2129,8 +2173,8 @@ async function pageBuildings(el, id) {
     const tr = e.target.closest('tr[data-id]'); if (tr) location.hash = `#/buildings/${tr.dataset.id}`;
   };
   if ($('#csv', el)) $('#csv', el).onclick = () => downloadExcel('buildings',
-    [t('plot_code'), t('building'), t('area'), t('block'), t('plot_no'), t('client_name'), t('engineer'), t('guard_phone'), t('status'), t('plot_spent'), t('plot_location')],
-    list.map((b) => [b.code, nm(b), b.area, b.block, b.plot_no, b.client_name, b.engineer, b.guard_phone, t(`bst_${b.status}`), sumOf(b).spent, plotMapUrl(b)]), t('buildings'));
+    [t('plot_code'), t('building'), t('area'), t('block'), t('plot_no'), t('client_name'), t('engineer'), t('guard_phone'), t('status'), t('plot_spent'), ...(hasBudgets ? [t('budget'), t('budget_left')] : []), t('plot_location')],
+    list.map((b) => [b.code, nm(b), b.area, b.block, b.plot_no, b.client_name, b.engineer, b.guard_phone, t(`bst_${b.status}`), sumOf(b).spent, ...(hasBudgets ? [budgetOf(b.id) || '', budgetOf(b.id) ? budgetOf(b.id) - sumOf(b).spent : ''] : []), plotMapUrl(b)]), t('buildings'));
   $('#add', el)?.addEventListener('click', async () => { const nid = await buildingForm(); if (nid) location.hash = `#/buildings/${nid}`; });
   $('#xl-import', el)?.addEventListener('click', async () => { if (await importBuildings()) route(); });
 }
@@ -2148,6 +2192,7 @@ async function pageBuildingDetail(el, id) {
   // المصروف = قيمة أوامر الشراء (بدون المسودة والملغاة)
   const spentPos = orders.filter(poCounts);
   const spent = spentPos.reduce((s2, o) => s2 + poNet(o), 0);
+  const bud = budgetState(b, spent);
   const unitSpent = (uid) => spentPos.filter((o) => o.unit_id === uid).reduce((s2, o) => s2 + poNet(o), 0);
   const unitsSpent = spentPos.filter((o) => o.unit_id).reduce((s2, o) => s2 + poNet(o), 0);
 
@@ -2170,8 +2215,13 @@ async function pageBuildingDetail(el, id) {
       <div><small>${esc(t('plot_location'))}</small>${plotMapUrl(b) ? `<span class="btn-row">${plotLocButtons(b)}</span>` : '—'}</div>
       ${b.notes ? `<div><small>${esc(t('notes'))}</small>${esc(b.notes)}</div>` : ''}
     </div></div>
+    ${bud && bud.lvl !== 'ok' ? `<div class="notice ${bud.lvl === 'over' ? 'danger' : ''}">${bud.lvl === 'over' ? '⚠️' : '💰'} <strong>${esc(t(bud.lvl === 'over' ? 'budget_is_over' : 'budget_is_near'))}</strong> — ${esc(budgetLeftText(bud))}</div>` : ''}
     <div class="grid kpis">
       <div class="card kpi"><div class="label">${esc(t('plot_spent'))}</div><div class="value">${esc(money(spent))}</div></div>
+      ${bud || isAdmin() ? `<div class="card kpi"><div class="label">${esc(t('budget'))} ${bud ? budgetBadge(bud) : ''}</div>
+        ${bud ? `<div class="value">${esc(money(bud.amount))}</div>
+        <div class="bar budget-bar ${bud.lvl}"><i style="width:${Math.min(100, bud.pct)}%"></i></div><small class="muted">${esc(budgetLeftText(bud))}</small>` : ''}
+        ${isAdmin() ? `<div class="no-print" style="margin-top:8px"><button class="btn sm" data-act="budget">💰 ${esc(t(bud ? 'budget_edit' : 'budget_set'))}</button></div>` : ''}</div>` : ''}
       <div class="card kpi"><div class="label">${esc(t('units_spent'))}</div><div class="value">${esc(money(unitsSpent))}</div></div>
       <div class="card kpi"><div class="label">${esc(t('orders'))}</div><div class="value">${num(spentPos.length, 0)}</div></div>
       <div class="card kpi"><div class="label">${esc(t('bunits'))}</div><div class="value">${num(units.length, 0)}</div></div>
@@ -2250,6 +2300,7 @@ async function pageBuildingDetail(el, id) {
       if (act === 'unit' && await unitForm(b)) refresh('units');
       if (act === 'units-tpl') { const tp = unitsTemplate(b); downloadExcel(tp.name, tp.headers, tp.rows, `${t('bunits')} — ${nm(b)}`, tp.lists); return; }
       if (act === 'units-imp' && await importUnits(b)) refresh('units');
+      if (act === 'budget' && await budgetForm(b)) refresh();
       if (act === 'edit' && await buildingForm(b)) refresh();
       if (act === 'delete' && await confirmBox(t('confirm_delete'))) {
         await q(sb.from('buildings').delete().eq('id', b.id));
@@ -3949,6 +4000,9 @@ async function pageRequestDetail(el, id) {
   const destUnits = canPrice && isSite && isAdmin() ? unitsOfWh(r.warehouse_id) : [];
   const destNow = r.direct_unit ? (r.unit_id ? String(r.unit_id) : 'plot') : 'store';
 
+  // ميزانية القسيمة: تنبيه لمن يوافق على الطلب قبل إصدار أمر الشراء
+  const budgetHtml = PR_OPEN.includes(s) && hasPrices ? await budgetNoticeHtml(r.warehouse_id, prTotal(lines) - Number(r.discount || 0)).catch(() => '') : '';
+
   const readOnlyLines = `<div class="table-wrap"><table><thead><tr>
       <th class="ln-col">${esc(t('line_no'))}</th><th>${esc(t('item'))}</th><th class="num">${esc(t('quantity'))}</th><th>${esc(t('unit'))}</th>
       ${multiSup ? `<th>${esc(t('line_supplier'))}</th>` : ''}
@@ -3978,6 +4032,7 @@ async function pageRequestDetail(el, id) {
       </div></div>
     ${prStepper(r)}
     ${s === 'draft' ? `<div class="notice">📝 ${esc(t('draft_hint'))}</div>` : ''}
+    ${budgetHtml}
     ${PR_OPEN.includes(s) && r.unit_id ? warrantyNoticeHtml(warrantyHits(r.unit_id, lines.map((l) => l.item_id)), r.unit_id) : ''}
     ${PR_OPEN.includes(s) && r.unit_id ? '<div class="w-box" id="pr-repeat"></div>' : ''}
     ${r.last_comment && ['returned', 'rejected'].includes(s) ? `<div class="notice ${s === 'rejected' ? 'danger' : ''}"><strong>${esc(t('gm_comment'))}:</strong> ${esc(r.last_comment)}</div>` : ''}
@@ -4842,6 +4897,8 @@ async function pageOrderDetail(el, id) {
     && po.purchase_order_lines.some((l) => Number(l.received_qty) - returnedOf(l.id) > 0);
   const receivable = ['approved', 'sent', 'partially_received'].includes(po.status) && can('receive');
   const s = po.status;
+  // أمر شراء مباشر لم يُعتمد بعد: تنبيه إن كان سيتجاوز ميزانية القسيمة
+  const budgetHtml = s === 'draft' ? await budgetNoticeHtml(po.warehouse_id, poNet(po)).catch(() => '') : '';
   el.innerHTML = `
     <div class="page-head"><a class="btn no-print" href="#/orders">${state.lang === 'ar' ? '→' : '←'} ${esc(t('back'))}</a>
       <h1>${esc(t('po_doc'))} — ${esc(po.number)} ${badge(s)}</h1>
@@ -4862,6 +4919,7 @@ async function pageOrderDetail(el, id) {
         <button class="btn" data-act="excel">⤓ ${esc(t('export_excel'))}</button>
         <button class="btn" onclick="window.print()">${esc(t('print'))}</button>
       </div></div>
+    ${budgetHtml}
     <div class="card card-pad" style="margin-bottom:16px"><div class="meta">
       <div><small>${esc(t('supplier'))}</small><strong>${esc(po.suppliers?.name)}</strong><br>${esc(po.suppliers?.phone ?? '')} ${esc(po.suppliers?.email ?? '')}</div>
       <div><small>${esc(t('warehouse'))}</small>${esc(nm(po.warehouses))}</div>
@@ -6228,7 +6286,7 @@ async function grgSyncUsers(el, rows, force = false) {
 //  Rows are written by the database trigger public.audit_row() (supabase/audit_log.sql)
 // =====================================================================
 const AUDIT_TABLES = ['purchase_requests', 'purchase_request_lines', 'purchase_orders', 'purchase_order_lines', 'purchase_returns', 'purchase_return_lines', 'rfqs', 'rfq_lines', 'rfq_suppliers', 'rfq_quotes',
-  'stock_movements', 'items', 'categories', 'warehouses', 'buildings', 'building_units', 'unit_warranties', 'unit_items', 'suppliers', 'supplier_items', 'supplier_ledger', 'profiles', 'allowed_domains'];
+  'stock_movements', 'items', 'categories', 'warehouses', 'buildings', 'building_budgets', 'building_units', 'unit_warranties', 'unit_items', 'suppliers', 'supplier_items', 'supplier_ledger', 'profiles', 'allowed_domains'];
 const auditTable = (k) => t(`au_t_${k}`);
 const auditBadge = (a) => `<span class="badge ${{ insert: 'ok', update: 'info', delete: 'danger' }[a] ?? ''}">${esc(t(`au_${a}`))}</span>`;
 const auditField = (k) => t(k);
@@ -6483,7 +6541,7 @@ function signatureDialog(profile) {
 //  Notifications (الإشعارات): bell, live updates, device alerts
 // =====================================================================
 const notif = { list: [], unread: 0, channel: null, timer: null, open: false };
-const NOTIF_ICON = { pr_submitted: '📝', pr_priced: '⏳', pr_approved: '✅', pr_returned: '↩️', pr_rejected: '⛔', po_issued: '🧾', po_received: '📦', po_shortage: '⚠️', low_stock: '⚠️', pr_remind: '⏰' };
+const NOTIF_ICON = { pr_submitted: '📝', pr_priced: '⏳', pr_approved: '✅', pr_returned: '↩️', pr_rejected: '⛔', po_issued: '🧾', po_received: '📦', po_shortage: '⚠️', low_stock: '⚠️', pr_remind: '⏰', budget_near: '💰', budget_over: '⚠️', budget_pr: '⚠️' };
 const nTitle = (n) => (state.lang === 'ar' ? n.title_ar : n.title_en || n.title_ar);
 function timeAgo(v) {
   const sec = Math.round((Date.now() - new Date(v).getTime()) / 1000);
