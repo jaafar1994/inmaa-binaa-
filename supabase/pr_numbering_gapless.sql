@@ -1,12 +1,14 @@
 -- ترقيم طلبات الشراء بدون فجوات
 -- 1) رقم الطلب الجديد = أكبر رقم موجود في نفس السنة + 1
+--    (security definer: يرى كل الطلبات مهما كانت صلاحية المستخدم، وإلا يحسب الرقم
+--     من الطلبات الظاهرة له فقط فيعطي رقماً مكرراً)
 --    (حذف آخر طلب لا يحرق رقمه، والطلب التالي يأخذ نفس الرقم)
 -- 2) إعادة ترقيم الطلبات الحالية بالترتيب 1، 2، 3 ... حسب تاريخ الإنشاء
 --    (تسد الفجوات الناتجة عن الطلبات المحذوفة) وتحديث نص الإشعارات.
 -- لا يحذف أي بيانات. يمكن تشغيله أكثر من مرة.
 
 create or replace function public.set_doc_number()
-returns trigger language plpgsql set search_path = public as $$
+returns trigger language plpgsql security definer set search_path = public as $$
 declare n bigint; yr text := to_char(now(), 'YYYY');
 begin
   if new.number is null then
@@ -24,7 +26,7 @@ begin
   end if;
   return new;
 end $$;
-revoke execute on function public.set_doc_number() from authenticated;
+revoke execute on function public.set_doc_number() from public, anon, authenticated;
 
 do $$
 declare r record; i int := 0; yr text := ''; old_no text; new_no text;
