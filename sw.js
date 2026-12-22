@@ -37,6 +37,21 @@ self.addEventListener('fetch', (e) => {
   }
 });
 
+// Web Push: an alert sent by the server while the site is closed (supabase/functions/push-send)
+self.addEventListener('push', (e) => {
+  let n = {};
+  try { n = e.data.json(); } catch { /* empty message */ }
+  e.waitUntil((async () => {
+    // Site open in front: the page already shows the alert itself. Safari must always show one.
+    if (!n.always && /Chrome\/|Firefox\//.test(self.navigator.userAgent)) {
+      const wins = await self.clients.matchAll({ type: 'window' });
+      if (wins.some((w) => w.visibilityState === 'visible')) return;
+    }
+    await self.registration.showNotification(n.title || 'الإنماء والبناء', { body: n.body || '', icon: 'assets/icon-192.png',
+      badge: 'assets/icon-192.png', tag: n.tag, data: { link: n.link || '#/dashboard' }, dir: n.lang === 'en' ? 'ltr' : 'rtl', lang: n.lang || 'ar' });
+  })());
+});
+
 // Tapping a device notification opens the related page in the app
 self.addEventListener('notificationclick', (e) => {
   e.notification.close();
