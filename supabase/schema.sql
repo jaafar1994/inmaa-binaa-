@@ -6157,6 +6157,7 @@ revoke execute on function public.quick_add_item(text, text, text) from anon, pu
 grant execute on function public.quick_add_item(text, text, text) to authenticated;
 
 -- =====================================================================
+<<<<<<< HEAD
 --  تنبيه يصل والموقع مغلق (Web Push) + تذكير تلقائي بالطلب المتأخر
 --
 --  ١) التنبيه: كل صف يُضاف إلى notifications (بأي طريقة: notify_users / notify_roles / notify_perm)
@@ -6456,3 +6457,187 @@ revoke all on function public.pr_remind_auto(timestamptz) from public, anon, aut
 
 select cron.unschedule('pr-remind-auto') where exists (select 1 from cron.job where jobname = 'pr-remind-auto');
 select cron.schedule('pr-remind-auto', '*/15 * * * *', 'select public.pr_remind_auto()');
+=======
+--  موعد سداد الفاتورة — Invoice due date + reminder before it
+--  موعد السداد يُسجَّل في خانات الدفع (طلب الشراء وأمر الشراء)، وينتقل من الطلب إلى أمره.
+--  كل يوم الساعة 8 صباحاً بتوقيت الكويت يصل إشعار في الجرس عن كل فاتورة غير مدفوعة:
+--    مرة قبل الموعد بثلاثة أيام، ومرة يوم الموعد.
+--  يصل إلى المالية ومدير المشتريات ومدير النظام. تغيير الموعد يعيد التنبيه للموعد الجديد.
+--  لا يحذف أي بيانات، ويمكن تشغيله أكثر من مرة.
+-- =====================================================================
+alter table public.purchase_requests add column if not exists due_date date;
+alter table public.purchase_orders   add column if not exists due_date date;
+
+-- التنبيهات المرسلة: يمنع تكرار نفس التنبيه لنفس الموعد
+create table if not exists public.invoice_due_alerts (
+  order_id bigint not null references public.purchase_orders(id) on delete cascade,
+  due_date date   not null,
+  stage    text   not null check (stage in ('soon', 'due')),
+  sent_at  timestamptz not null default now(),
+  primary key (order_id, due_date, stage)
+);
+alter table public.invoice_due_alerts enable row level security;   -- internal: no policies
+revoke all on public.invoice_due_alerts from anon, authenticated;
+
+-- نفس صلاحية تسجيل الدفع؛ الطلب وأمر الشراء الصادر منه يبقيان متطابقين
+create or replace function public.set_due_date(p_kind text, p_id bigint, p_date date)
+returns void language plpgsql security definer set search_path = public as $$
+begin
+  if not (has_perm('price') or has_perm('mprice') or has_perm('po')) then raise exception 'NOT_ALLOWED'; end if;
+  if p_kind = 'pr' then
+    update purchase_requests set due_date = p_date where id = p_id;
+    update purchase_orders set due_date = p_date
+     where id = (select r.po_id from purchase_requests r where r.id = p_id);
+  elsif p_kind = 'po' then
+    update purchase_orders set due_date = p_date where id = p_id;
+    update purchase_requests set due_date = p_date where po_id = p_id;
+  else
+    raise exception 'NOT_ALLOWED';
+  end if;
+end $$;
+revoke execute on function public.set_due_date(text, bigint, date) from public, anon;
+grant execute on function public.set_due_date(text, bigint, date) to authenticated;
+
+-- أمر الشراء الصادر من طلب يأخذ موعد السداد (لنفس مورد الطلب فقط، مثل بيانات الدفع)
+create or replace function public.po_inherit_due_date()
+returns trigger language plpgsql security definer set search_path = public as $$
+begin
+  if new.request_id is not null and new.due_date is null then
+    select r.due_date into new.due_date from purchase_requests r
+     where r.id = new.request_id and (r.supplier_id is null or r.supplier_id = new.supplier_id);
+  end if;
+  return new;
+end $$;
+revoke execute on function public.po_inherit_due_date() from public, anon, authenticated;
+drop trigger if exists trg_po_inherit_due_date on public.purchase_orders;
+create trigger trg_po_inherit_due_date before insert on public.purchase_orders
+  for each row execute function public.po_inherit_due_date();
+
+-- إرسال تنبيهات اليوم؛ ترجع عدد الفواتير التي أُرسل عنها تنبيه
+create or replace function public.invoice_due_notify()
+returns int language plpgsql security definer set search_path = public as $$
+declare
+  o record; v_today date := (now() at time zone 'Asia/Kuwait')::date;
+  d int; v_stage text; ar text; en text; left_txt text; sent int := 0;
+begin
+  for o in
+    select p.id, p.number, p.invoice_no, p.due_date, coalesce(s.name, '') as supplier,
+           coalesce((select sum(l.quantity * coalesce(l.unit_price, 0)) from purchase_order_lines l where l.order_id = p.id), 0)
+             - coalesce(p.discount, 0)
+             - coalesce((select sum(rl.quantity * coalesce(rl.unit_price, 0)) from purchase_returns r
+                           join purchase_return_lines rl on rl.return_id = r.id where r.order_id = p.id), 0) as amount
+      from purchase_orders p left join suppliers s on s.id = p.supplier_id
+     where not p.paid and p.due_date <= v_today + 3 and p.status::text not in ('draft', 'cancelled')
+     order by p.due_date, p.id
+  loop
+    d := o.due_date - v_today;
+    v_stage := case when d > 0 then 'soon' else 'due' end;
+    insert into invoice_due_alerts (order_id, due_date, stage) values (o.id, o.due_date, v_stage)
+      on conflict do nothing;
+    if not found then continue; end if;
+    if d > 0 then
+      ar := 'اقترب موعد سداد فاتورة'; en := 'Invoice payment due soon';
+      left_txt := case d when 1 then 'غداً' when 2 then 'بعد يومين' else 'بعد ' || d || ' أيام' end;
+    elsif d = 0 then
+      ar := 'موعد سداد فاتورة اليوم'; en := 'Invoice payment due today'; left_txt := 'اليوم';
+    else
+      ar := 'فاتورة تجاوزت موعد السداد'; en := 'Invoice payment overdue'; left_txt := 'متأخرة';
+    end if;
+    perform notify_roles(array['admin', 'finance', 'purchasing'], null, 'invoice_due', ar, en,
+      o.supplier || coalesce(' — فاتورة ' || nullif(o.invoice_no, ''), '') || ' — ' || o.number
+        || ' — ' || to_char(o.amount, 'FM999,999,999,990.000') || ' د.ك'
+        || ' — ' || to_char(o.due_date, 'DD/MM/YYYY') || ' (' || left_txt || ')',
+      '#/orders/' || o.id);
+    sent := sent + 1;
+  end loop;
+  return sent;
+end $$;
+revoke execute on function public.invoice_due_notify() from public, anon, authenticated;
+
+-- يومياً الساعة 8 صباحاً بتوقيت الكويت (05:00 UTC)
+create extension if not exists pg_cron;
+select cron.schedule('invoice-due-notify', '0 5 * * *', 'select public.invoice_due_notify()');
+
+-- =====================================================================
+--  النسخة اليومية بالإيميل مع صور الفواتير: كل يوم 8 صباحاً بتوقيت الكويت (05:00 UTC)
+--  بدل النسخة الأسبوعية. كل يوم: ملف Excel بكل البيانات + الملفات الجديدة
+--  (الفواتير، إثباتات الدفع، الكفالات، ملفات PDF). يوم الأحد: كل الملفات من جديد.
+--  إذا كبر الحجم تُقسم الملفات على أكثر من رسالة.
+--  لا يحذف أي بيانات، ويمكن تشغيله أكثر من مرة.
+-- =====================================================================
+
+-- ما أُرسل من الملفات (etag يكشف تغيّر محتوى الملف). لا وصول لأي مستخدم.
+create table if not exists public.backup_files (
+  path    text primary key,
+  etag    text,
+  sent_at timestamptz not null default now()
+);
+alter table public.backup_files enable row level security;
+revoke all on public.backup_files from anon, authenticated;
+grant select, insert, update on public.backup_files to service_role;
+
+-- كل ملفات الحاوية الخاصة invoices باسم واضح ورقم المستند
+create or replace function public.backup_file_list()
+returns jsonb language sql stable security definer set search_path = public as $$
+  with o as (
+    select name path, metadata ->> 'eTag' etag, coalesce((metadata ->> 'size')::bigint, 0) size, created_at,
+           regexp_replace(name, '^.*/', '') base,
+           case when name like 'proof/%' then 'proof/' || split_part(name, '/', 2) else split_part(name, '/', 1) end k,
+           case when name like 'proof/%' then split_part(name, '/', 3) else split_part(name, '/', 2) end ref
+    from storage.objects where bucket_id = 'invoices' and metadata is not null
+  ), x as (
+    select o.*,
+      case k when 'pr' then 'فواتير طلبات الشراء' when 'po' then 'فواتير أوامر الشراء'
+             when 'proof/pr' then 'إثبات الدفع' when 'proof/po' then 'إثبات الدفع' when 'proof/sup' then 'إثبات رصيد الموردين'
+             when 'warranty' then 'الكفالات' when 'po_pdf' then 'ملفات أوامر الشراء' when 'rfq_pdf' then 'ملفات عروض السعر'
+             else 'أخرى' end kind,
+      coalesce(case
+        when k in ('pr', 'proof/pr') then (select p.number || coalesce(' (' || po.number || ')', '') from purchase_requests p left join purchase_orders po on po.id = p.po_id where p.id::text = ref)
+        when k in ('po', 'proof/po', 'po_pdf') then (select number from purchase_orders where id::text = ref)
+        when k = 'rfq_pdf' then (select number from rfqs where id::text = ref)
+        when k = 'proof/sup' then (select name from suppliers where id::text = ref)
+      end, ref) doc
+    from o
+  )
+  select coalesce(jsonb_agg(jsonb_build_object(
+      'path', x.path, 'etag', x.etag, 'size', x.size, 'kind', x.kind, 'doc', x.doc, 'date', bk_ts(x.created_at),
+      'file', x.kind || '/' || regexp_replace(x.doc, '[\\/:*?"<>|]', '-', 'g') || ' - ' || x.ref || '_' || x.base,
+      'sent_at', case when f.etag is not distinct from x.etag then f.sent_at end) order by x.created_at, x.path), '[]')
+  from x left join backup_files f on f.path = x.path;
+$$;
+revoke execute on function public.backup_file_list() from anon, authenticated, public;
+grant execute on function public.backup_file_list() to service_role;
+
+-- تسجيل ما وصل فعلاً لخدمة الإيميل
+create or replace function public.backup_mark_files(p_files jsonb)
+returns void language sql security definer set search_path = public as $$
+  insert into backup_files (path, etag, sent_at)
+  select f ->> 'path', f ->> 'etag', now() from jsonb_array_elements(p_files) f
+  on conflict (path) do update set etag = excluded.etag, sent_at = excluded.sent_at;
+$$;
+revoke execute on function public.backup_mark_files(jsonb) from anon, authenticated, public;
+grant execute on function public.backup_mark_files(jsonb) to service_role;
+
+-- استدعاء الدالة السحابية (p_body فارغ = بداية نسخة، وإلا فهو الجزء التالي من نفس النسخة)
+create or replace function public.run_daily_backup(p_body jsonb default '{}'::jsonb)
+returns bigint language plpgsql security definer set search_path = public as $$
+declare
+  s text;
+  rid bigint;
+begin
+  select decrypted_secret into s from vault.decrypted_secrets where name = 'backup_cron_secret';
+  select net.http_post(
+    url := 'https://kbmqlzoedtzqybbltery.supabase.co/functions/v1/weekly-backup',
+    headers := jsonb_build_object('Content-Type', 'application/json', 'x-backup-secret', s),
+    body := p_body,
+    timeout_milliseconds := 120000
+  ) into rid;
+  return rid;
+end $$;
+revoke execute on function public.run_daily_backup(jsonb) from anon, authenticated, public;
+grant execute on function public.run_daily_backup(jsonb) to service_role;
+
+-- الجدولة: يومياً بدل الأسبوعية
+select cron.unschedule(jobid) from cron.job where jobname = 'weekly-backup';
+select cron.schedule('daily-backup', '0 5 * * *', 'select public.run_daily_backup()');
+>>>>>>> origin/main

@@ -1,13 +1,17 @@
 // =====================================================================
-//  النسخة الأسبوعية: يصدّر كل جداول النظام في ملف Excel (ورقة لكل جدول)
-//  ويرسله بالإيميل (Resend) إلى كل مدير نظام فعّال.
-//  يُشغَّل: تلقائياً كل أحد 8 صباحاً بتوقيت الكويت (pg_cron)،
+//  النسخة اليومية: يصدّر كل جداول النظام في ملف Excel (ورقة لكل جدول)
+//  مع ملف مضغوط بصور الفواتير وإثباتات الدفع، ويرسلها بالإيميل (Resend)
+//  إلى كل مدير نظام فعّال. (بقي اسم الدالة weekly-backup حتى لا يتعطل زر الإعدادات)
+//  كل يوم: الملفات الجديدة فقط. الأحد أو "أرسل الآن": كل الملفات.
+//  الحجم الكبير يُقسم على عدة رسائل، وكل رسالة تُرسل في استدعاء مستقل.
+//  يُشغَّل: تلقائياً كل يوم 8 صباحاً بتوقيت الكويت (pg_cron)،
 //           أو يدوياً من زر "أرسل الآن" في الإعدادات (للمدير فقط).
 //  مفتاح Resend: من سر الدالة RESEND_API_KEY أو من Vault باسم resend_api_key
 //  (سر الجدولة محفوظ في Vault ويُتحقق منه عبر backup_secret_ok)
 //  اختياري: BACKUP_FROM (مثال: "النظام <backup@grc2000.com>" بعد توثيق النطاق في Resend)
 // =====================================================================
 import { createClient } from 'npm:@supabase/supabase-js@2';
+import { createHash } from 'node:crypto';
 
 const CORS = {
   'Access-Control-Allow-Origin': '*',
@@ -34,7 +38,8 @@ async function deflate(data: Uint8Array): Promise<Uint8Array> {
   return new Uint8Array(await out.arrayBuffer());
 }
 
-async function zip(files: { name: string; data: string }[]): Promise<Uint8Array> {
+// النصوص تُضغط، والصور تُحفظ كما هي (مضغوطة أصلاً)
+async function zip(files: { name: string; data: string | Uint8Array }[]): Promise<Uint8Array> {
   const parts: Uint8Array[] = [];
   const central: Uint8Array[] = [];
   let offset = 0;
@@ -42,13 +47,15 @@ async function zip(files: { name: string; data: string }[]): Promise<Uint8Array>
   const u32 = (v: number) => [v & 0xff, (v >>> 8) & 0xff, (v >>> 16) & 0xff, (v >>> 24) & 0xff];
   for (const f of files) {
     const name = enc.encode(f.name);
-    const raw = enc.encode(f.data);
-    const comp = await deflate(raw);
+    const stored = typeof f.data !== 'string';
+    const raw = typeof f.data === 'string' ? enc.encode(f.data) : f.data;
+    const comp = stored ? raw : await deflate(raw);
+    const method = stored ? 0 : 8;
     const crc = crc32(raw);
-    const local = new Uint8Array([...u32(0x04034b50), ...u16(20), ...u16(0x0800), ...u16(8), ...u16(0), ...u16(0x21),
+    const local = new Uint8Array([...u32(0x04034b50), ...u16(20), ...u16(0x0800), ...u16(method), ...u16(0), ...u16(0x21),
       ...u32(crc), ...u32(comp.length), ...u32(raw.length), ...u16(name.length), ...u16(0)]);
     parts.push(local, name, comp);
-    central.push(new Uint8Array([...u32(0x02014b50), ...u16(20), ...u16(20), ...u16(0x0800), ...u16(8), ...u16(0), ...u16(0x21),
+    central.push(new Uint8Array([...u32(0x02014b50), ...u16(20), ...u16(20), ...u16(0x0800), ...u16(method), ...u16(0), ...u16(0x21),
       ...u32(crc), ...u32(comp.length), ...u32(raw.length), ...u16(name.length), ...u16(0), ...u16(0),
       ...u16(0), ...u16(0), ...u32(0), ...u32(offset)]), name);
     offset += local.length + name.length + comp.length;
@@ -139,6 +146,31 @@ const b64 = (bytes: Uint8Array) => {
   return btoa(s);
 };
 
+// ---------- ملفات الفواتير ----------
+type DocFile = { path: string; etag: string | null; size: number; kind: string; doc: string; date: string; file: string; sent_at: string | null };
+// حالة النسخة بين الأجزاء (تُقبل من الجدولة الداخلية فقط)
+type Run = { started: string; full: boolean; trigger: string; part: number; sent: number; skipped: string[] };
+const PART_BYTES = 10 * 1024 * 1024; // حجم الصور في الرسالة الواحدة
+const MAX_PARTS = 40;
+
+function nextPart(pending: DocFile[]): DocFile[] {
+  const out: DocFile[] = [];
+  let bytes = 0;
+  for (const f of pending) {
+    if (out.length && bytes + f.size > PART_BYTES) break;
+    out.push(f);
+    bytes += f.size;
+  }
+  return out;
+}
+
+// eTag في التخزين هو md5 المحتوى، فنتأكد أن الملف نزل سليماً
+function intact(bytes: Uint8Array, f: DocFile): boolean {
+  const tag = (f.etag ?? '').replace(/"/g, '');
+  if (/^[0-9a-f]{32}$/.test(tag)) return createHash('md5').update(bytes).digest('hex') === tag;
+  return bytes.length === f.size;
+}
+
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: CORS });
   const url = Deno.env.get('SUPABASE_URL')!;
@@ -161,7 +193,10 @@ Deno.serve(async (req) => {
   const now = new Date();
   const kw = new Date(now.getTime() + 3 * 3600 * 1000); // توقيت الكويت
   const day = kw.toISOString().slice(0, 10);
-  const status: Record<string, unknown> = { at: now.toISOString(), trigger };
+  const cont = cronOk ? (await req.json().catch(() => ({})))?.run : null;
+  const run: Run = cont ?? { started: now.toISOString(), full: trigger === 'manual' || kw.getUTCDay() === 0, trigger, part: 1, sent: 0, skipped: [] };
+  const status: Record<string, unknown> = { at: now.toISOString(), trigger: run.trigger, full: run.full, part: run.part };
+  let next: Run | null = null;
   try {
     let apiKey = Deno.env.get('RESEND_API_KEY');
     if (!apiKey) apiKey = (await admin.rpc('backup_resend_key')).data ?? undefined;
@@ -172,40 +207,97 @@ Deno.serve(async (req) => {
     const to: string[] = (admins ?? []).filter(Boolean);
     if (!to.length) throw new Error('NO_ADMIN_EMAIL');
 
-    // كل الأوراق جاهزة بعناوين عربية وأسماء بدل الأرقام (backup_sheets في قاعدة البيانات)
-    const { data: raw, error: sErr } = await admin.rpc('backup_sheets');
-    if (sErr) throw new Error(sErr.message);
-    const sheets: Sheet[] = (raw as { name: string; headers: string[]; rows: unknown[][] }[])
-      .map((x) => ({ name: x.name, headers: x.headers, rows: x.rows.map((r) => r.map(toCell)) }));
-    const summary: Cell[][] = sheets.map((x) => [x.name, x.rows.length]);
-    sheets.unshift({ name: 'الملخص', headers: ['الورقة', 'عدد السجلات'], rows: [['تاريخ النسخة', day], ...summary] });
+    const { data: list, error: lErr } = await admin.rpc('backup_file_list');
+    if (lErr) throw new Error(lErr.message);
+    const all = list as DocFile[];
+    const started = Date.parse(run.started);
+    const pending = all.filter((f) => !run.skipped.includes(f.path)
+      && (!f.sent_at || (run.full && Date.parse(f.sent_at) < started)));
+    const part = nextPart(pending);
 
-    const file = await buildWorkbook(sheets);
-    const filename = `backup-${day}.xlsx`;
-    const total = summary.reduce((s, r) => s + (typeof r[1] === 'number' ? r[1] : 0), 0);
-    const html = `<div dir="rtl" style="font-family:Tahoma,Arial,sans-serif;font-size:14px;color:#03234A">
-<h2 style="color:#0B3A75;margin:0 0 8px">النسخة الأسبوعية من بيانات نظام المشتريات والمخازن</h2>
-<p>مرفق ملف Excel بجميع بيانات النظام بتاريخ <b>${day}</b> (${sheets.length - 1} جدولاً، ${total} سجلاً).</p>
-<table style="border-collapse:collapse;font-size:13px">${summary.map((r) => `<tr><td style="border:1px solid #D9CBB0;padding:4px 10px">${xml(r[0])}</td><td style="border:1px solid #D9CBB0;padding:4px 10px;text-align:center">${xml(r[1])}</td></tr>`).join('')}</table>
-<p style="color:#777;font-size:12px">رسالة تلقائية — الإنماء والبناء</p></div>`;
+    const packed: DocFile[] = [];
+    const entries: { name: string; data: Uint8Array }[] = [];
+    for (const f of part) {
+      const { data: blob } = await admin.storage.from('invoices').download(f.path);
+      const bytes = blob ? new Uint8Array(await blob.arrayBuffer()) : null;
+      if (!bytes || !intact(bytes, f)) { run.skipped.push(f.path); continue; }
+      entries.push({ name: f.file, data: bytes });
+      packed.push(f);
+    }
+    const left = pending.length - part.length;
+    const attachments: { filename: string; content: string }[] = [];
+    const suffix = run.part > 1 || left ? `-${run.part}` : '';
+    if (entries.length) attachments.push({ filename: `invoices-${day}${suffix}.zip`, content: b64(await zip(entries)) });
 
-    const res = await fetch('https://api.resend.com/emails', {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        from: Deno.env.get('BACKUP_FROM') || 'نظام المشتريات والمخازن <onboarding@resend.dev>',
-        to,
-        subject: `النسخة الأسبوعية من البيانات — ${day}`,
-        html,
-        attachments: [{ filename, content: b64(file) }],
-      }),
-    });
-    const body = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(`RESEND ${res.status}: ${body?.message ?? JSON.stringify(body)}`);
-    Object.assign(status, { ok: true, to, file: filename, bytes: file.length, records: total, id: body?.id });
+    // ملف البيانات مع الجزء الأول فقط
+    let dataHtml = '';
+    if (run.part === 1) {
+      // كل الأوراق جاهزة بعناوين عربية وأسماء بدل الأرقام (backup_sheets في قاعدة البيانات)
+      const { data: raw, error: sErr } = await admin.rpc('backup_sheets');
+      if (sErr) throw new Error(sErr.message);
+      const sheets: Sheet[] = (raw as { name: string; headers: string[]; rows: unknown[][] }[])
+        .map((x) => ({ name: x.name, headers: x.headers, rows: x.rows.map((r) => r.map(toCell)) }));
+      // فهرس الملفات: يربط كل صورة بالمستند وبمكانها الأصلي في النظام
+      sheets.push({ name: 'ملفات الفواتير', headers: ['النوع', 'المستند', 'التاريخ', 'اسم الملف في النسخة', 'المسار في النظام', 'الحجم (بايت)'],
+        rows: all.map((f) => [f.kind, f.doc, f.date, f.file, f.path, f.size]) });
+      const summary: Cell[][] = sheets.map((x) => [x.name, x.rows.length]);
+      sheets.unshift({ name: 'الملخص', headers: ['الورقة', 'عدد السجلات'], rows: [['تاريخ النسخة', day], ...summary] });
+      const file = await buildWorkbook(sheets);
+      const filename = `backup-${day}.xlsx`;
+      const total = summary.reduce((s, r) => s + (typeof r[1] === 'number' ? r[1] : 0), 0);
+      attachments.unshift({ filename, content: b64(file) });
+      Object.assign(status, { file: filename, bytes: file.length, records: total });
+      dataHtml = `<p>مرفق ملف Excel بجميع بيانات النظام بتاريخ <b>${day}</b> (${sheets.length - 1} جدولاً، ${total} سجلاً).</p>
+<table style="border-collapse:collapse;font-size:13px">${summary.map((r) => `<tr><td style="border:1px solid #D9CBB0;padding:4px 10px">${xml(r[0])}</td><td style="border:1px solid #D9CBB0;padding:4px 10px;text-align:center">${xml(r[1])}</td></tr>`).join('')}</table>`;
+    }
+
+    const filesHtml = `<p>${entries.length
+      ? `مرفق ملف مضغوط فيه <b>${entries.length}</b> من صور الفواتير وإثباتات الدفع والملفات (${run.full ? 'نسخة كاملة من كل الملفات' : 'الجديدة منذ آخر نسخة، والنسخة الكاملة تصل كل أحد'}).`
+      : 'لا توجد صور فواتير جديدة منذ آخر نسخة.'}${left ? ` بقي ${left} ملفاً تصل في رسالة تالية.` : ''}</p>${run.skipped.length
+      ? `<p style="color:#c0392b"><b>تعذّر نسخ ${run.skipped.length} ملفاً:</b><br><span dir="ltr">${run.skipped.map(xml).join('<br>')}</span></p>` : ''}`;
+
+    if (attachments.length) {
+      const res = await fetch('https://api.resend.com/emails', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          from: Deno.env.get('BACKUP_FROM') || 'نظام المشتريات والمخازن <onboarding@resend.dev>',
+          to,
+          subject: `النسخة اليومية من البيانات وصور الفواتير — ${day}${suffix ? ` (جزء ${run.part})` : ''}`,
+          html: `<div dir="rtl" style="font-family:Tahoma,Arial,sans-serif;font-size:14px;color:#03234A">
+<h2 style="color:#0B3A75;margin:0 0 8px">النسخة اليومية من نظام المشتريات والمخازن</h2>
+${filesHtml}${dataHtml}
+<p style="color:#777;font-size:12px">رسالة تلقائية — الإنماء والبناء</p></div>`,
+          attachments,
+        }),
+      });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(`RESEND ${res.status}: ${body?.message ?? JSON.stringify(body)}`);
+      status.id = body?.id;
+      if (packed.length) {
+        const { error: mErr } = await admin.rpc('backup_mark_files', { p_files: packed.map(({ path, etag }) => ({ path, etag })) });
+        if (mErr) throw new Error(mErr.message);
+      }
+    }
+    run.sent += packed.length;
+    Object.assign(status, { ok: true, to, files: run.sent, files_left: left });
+    if (left) {
+      if (run.part >= MAX_PARTS) throw new Error('TOO_MANY_PARTS');
+      next = { ...run, part: run.part + 1 };
+    } else if (run.skipped.length) {
+      throw new Error(`FILES_SKIPPED: ${run.skipped.length}`);
+    }
   } catch (e) {
     Object.assign(status, { ok: false, error: (e as Error).message });
   }
+  // الحالة تُحفظ قبل طلب الجزء التالي حتى لا تُكتب فوق حالته
   await admin.rpc('backup_save_status', { p_value: status });
+  if (next) {
+    const { error } = await admin.rpc('run_daily_backup', { p_body: { run: next } });
+    if (error) {
+      Object.assign(status, { ok: false, error: error.message });
+      await admin.rpc('backup_save_status', { p_value: status });
+    }
+  }
   return json(status, status.ok ? 200 : 500);
 });
