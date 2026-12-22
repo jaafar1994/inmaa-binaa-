@@ -6157,7 +6157,6 @@ revoke execute on function public.quick_add_item(text, text, text) from anon, pu
 grant execute on function public.quick_add_item(text, text, text) to authenticated;
 
 -- =====================================================================
-<<<<<<< HEAD
 --  تنبيه يصل والموقع مغلق (Web Push) + تذكير تلقائي بالطلب المتأخر
 --
 --  ١) التنبيه: كل صف يُضاف إلى notifications (بأي طريقة: notify_users / notify_roles / notify_perm)
@@ -6457,7 +6456,7 @@ revoke all on function public.pr_remind_auto(timestamptz) from public, anon, aut
 
 select cron.unschedule('pr-remind-auto') where exists (select 1 from cron.job where jobname = 'pr-remind-auto');
 select cron.schedule('pr-remind-auto', '*/15 * * * *', 'select public.pr_remind_auto()');
-=======
+
 --  موعد سداد الفاتورة — Invoice due date + reminder before it
 --  موعد السداد يُسجَّل في خانات الدفع (طلب الشراء وأمر الشراء)، وينتقل من الطلب إلى أمره.
 --  كل يوم الساعة 8 صباحاً بتوقيت الكويت يصل إشعار في الجرس عن كل فاتورة غير مدفوعة:
@@ -6640,4 +6639,3 @@ grant execute on function public.run_daily_backup(jsonb) to service_role;
 -- الجدولة: يومياً بدل الأسبوعية
 select cron.unschedule(jobid) from cron.job where jobname = 'weekly-backup';
 select cron.schedule('daily-backup', '0 5 * * *', 'select public.run_daily_backup()');
->>>>>>> origin/main
