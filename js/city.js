@@ -232,24 +232,40 @@ export async function mountCity(host, { plots, night = false, rtl = true, label 
 
   s.add(new T.HemisphereLight(night ? 0x3f66b0 : 0xdcecff, night ? 0x0a1730 : 0xe8d3a8, night ? 0.8 : 0.9));
 
-  // ترتيب القسائم: الأعلى مشترياتٍ في الصف الخلفي وسط المدينة، والحديقة في الزاوية الأمامية
-  const list = [...plots].sort((a, b) => b.v - a.v).slice(0, MAX_PLOTS);
-  const N = list.length + 1;
-  const aspect = host.clientWidth / Math.max(1, host.clientHeight);
-  const cols = Math.max(2, Math.min(N, Math.round(Math.sqrt(N * Math.min(1.7, Math.max(0.7, aspect * 1.1))))));
-  const rows = Math.ceil(N / cols), PX = 7, PZ = 6.6, RD = 2.7;
+  // طرفان بينهما شارع عريض: القسائم تحت الإنشاء في طرف، والمكتملة (ومعها الحديقة) في الطرف الآخر.
+  // داخل كل طرف: الأعلى مشترياتٍ في الصف الخلفي، والحديقة في الزاوية الأمامية
+  const top = [...plots].sort((a, b) => b.v - a.v).slice(0, MAX_PLOTS), done = (p) => p.status === 'completed';
+  const work = top.filter((p) => !done(p)), full = top.filter(done);
+  const aspect = host.clientWidth / Math.max(1, host.clientHeight), want = Math.min(1.7, Math.max(0.7, aspect * 1.1));
+  let rows = 1, cW = 0, cF = 1, best = Infinity;
+  for (let n = 1; n <= 9; n++) {
+    const w1 = Math.ceil(work.length / n), f1 = Math.ceil((full.length + 1) / n), c = w1 + f1;
+    const score = Math.abs(Math.log(c / n / want)) + ((c * n - top.length - 1) / (c * n)) * 0.8;   // شكل مناسب للشاشة وأقل أراضٍ فارغة
+    if (score < best) { best = score; rows = n; cW = w1; cF = f1; }
+  }
+  const cols = cW + cF, PX = 7, PZ = 6.6, RD = 2.7, WIDE = 5;
   const xs = [], zs = [], vRoads = [];
   let at = 0;
-  for (let i = 0; i < cols; i++) { xs.push(at + PX / 2); at += PX; if (i % 2 === 1 && i < cols - 1) { vRoads.push(at + RD / 2); at += RD; } }
+  for (let i = 0; i < cols; i++) {
+    xs.push(at + PX / 2); at += PX;
+    if (i === cols - 1) break;
+    const split = i === cW - 1, local = i < cW ? i : i - cW, rw = split ? WIDE : local % 2 === 1 ? RD : 0;
+    if (rw) { vRoads.push({ x: at + rw / 2, w: rw }); at += rw; }
+  }
   const width = at; at = 0;
   const hRoads = [];
   for (let i = 0; i < rows; i++) { zs.push(at + PZ / 2); at += PZ; hRoads.push(at + RD / 2); at += RD; }
   const depth = at, cx = width / 2, cz = depth / 2;
   const X = (i) => (xs[i] - cx) * sx, Z = (i) => zs[i] - cz;
-  const slots = [];
-  for (let z = 0; z < rows; z++) for (let x = 0; x < cols; x++) slots.push({ x, z });
-  const park = slots.pop();
-  slots.sort((a, b) => a.z - b.z || Math.abs(a.x - (cols - 1) / 2 + 0.4) - Math.abs(b.x - (cols - 1) / 2 + 0.4));
+  const side = (from, n) => {
+    const mid = from + (n - 1) / 2 - 0.4, out = [];
+    for (let z = 0; z < rows; z++) for (let x = from; x < from + n; x++) out.push({ x, z });
+    return { out, sort: () => out.sort((a, b) => a.z - b.z || Math.abs(a.x - mid) - Math.abs(b.x - mid)) };
+  };
+  const sW = side(0, cW), sF = side(cW, cF), park = sF.out.pop();
+  sW.sort(); sF.sort();
+  const list = [...work, ...full].map((p) => ({ ...p, slot: (done(p) ? sF : sW).out.shift() })).sort((a, b) => b.v - a.v);
+  const slots = [...list.map((p) => p.slot), ...sW.out, ...sF.out];
 
   // الأرض والشوارع
   const ground = new T.Group(), road = mat(night ? 0x26344c : 0x59616d, { roughness: 0.95 }), line = 0xf7efd8, lot = night ? 0x3a5478 : 0xdfd3b8;
@@ -257,13 +273,13 @@ export async function mountCity(host, { plots, night = false, rtl = true, label 
   box(ground, width + 2.2, 0.55, depth + 1.8, 0, -1.62, 0, night ? 0x0e2a52 : 0x0b3a75);
   hRoads.forEach((z) => {
     box(ground, width + 1.6, 0.03, RD, 0, -0.02, z - cz, road);
-    for (let x = -width / 2; x < width / 2 - 0.6; x += 1.4) if (!vRoads.some((v) => Math.abs(x + 0.35 - (v - cx) * sx) < RD / 2 + 0.7)) box(ground, 0.7, 0.012, 0.08, x + 0.35, 0.012, z - cz, line);
+    for (let x = -width / 2; x < width / 2 - 0.6; x += 1.4) if (!vRoads.some((v) => Math.abs(x + 0.35 - (v.x - cx) * sx) < v.w / 2 + 0.7)) box(ground, 0.7, 0.012, 0.08, x + 0.35, 0.012, z - cz, line);
   });
   vRoads.forEach((v) => {
-    const x = (v - cx) * sx;
-    box(ground, RD - 0.4, 0.032, depth + 1.2, x, -0.021, 0, road);
+    const x = (v.x - cx) * sx, bars = Math.floor((v.w - 0.7) / 0.6);
+    box(ground, v.w - 0.4, 0.032, depth + 1.2, x, -0.021, 0, road);
     for (let z = -depth / 2; z < depth / 2 - 0.6; z += 1.4) if (!hRoads.some((h) => Math.abs(z + 0.35 - (h - cz)) < RD / 2 + 0.7)) box(ground, 0.07, 0.012, 0.65, x, 0.013, z + 0.35, line);
-    hRoads.forEach((h) => { for (let i = -3; i <= 3; i++) for (const q of [-1, 1]) if (h - cz + q * 1.65 < depth / 2) box(ground, 0.17, 0.012, 0.5, x + i * 0.3, 0.015, h - cz + q * 1.65, 0xffffff); });
+    hRoads.forEach((h) => { for (let i = -bars; i <= bars; i++) for (const q of [-1, 1]) if (h - cz + q * 1.65 < depth / 2) box(ground, 0.17, 0.012, 0.5, x + i * 0.3, 0.015, h - cz + q * 1.65, 0xffffff); });
   });
   const glows = new T.Group(); s.add(glows);
   slots.forEach((p) => {
@@ -281,13 +297,13 @@ export async function mountCity(host, { plots, night = false, rtl = true, label 
   // البنايات: الجذر التربيعي يبقي الفروق واضحة حتى لو كانت قسيمة أكبر بكثير من غيرها
   const max = Math.max(...list.map((p) => p.v), 0), hOf = (v) => 2.5 + (max > 0 && v > 0 ? 1 + 10.5 * Math.sqrt(v / max) : 0);
   const hits = [], items = list.map((p, i) => {
-    const h = hOf(p.v), building3d = p.status === 'completed' ? building(h, i, night) : site(h, p.status === 'active');
-    const g = merged(building3d), x = X(slots[i].x), z = Z(slots[i].z) - 0.3;
+    const h = hOf(p.v), building3d = done(p) ? building(h, i, night) : site(h, p.status === 'active');
+    const g = merged(building3d), x = X(p.slot.x), z = Z(p.slot.z) - 0.3;
     g.position.set(x, 0.1, z); s.add(g);
     const hit = new T.Mesh(new T.BoxGeometry(W + 0.6, h + 0.6, D + 0.6), new T.MeshBasicMaterial());
     hit.position.set(x, h / 2 + 0.3, z); hit.updateMatrixWorld(); hit.userData.i = i; hits.push(hit);
     if (night) glow(glows, x, 0.7, z + D * 0.62, 3, 0xffc882, 0.4);
-    return { ...p, g, x, z, h, top: h + (p.status === 'completed' ? 1 : 0.8) };
+    return { ...p, g, x, z, h, top: h + (done(p) ? 1 : 0.8) };
   });
 
   const sun = new T.DirectionalLight(night ? 0x8fb4ff : 0xffe9c4, night ? 0.9 : 3), R = Math.hypot(width, depth) / 2 + 3;
@@ -367,8 +383,12 @@ export async function mountCity(host, { plots, night = false, rtl = true, label 
         v3.set(p.x, p.top, p.z).project(cam);
         const pw = p.pin.offsetWidth, ph = p.pin.offsetHeight;
         const x = Math.min(w - pw / 2 - 6, Math.max(pw / 2 + 6, ((v3.x + 1) / 2) * w)), y = Math.max(ph + 8, ((1 - v3.y) / 2) * h - 6);
-        const q = [x - pw / 2, y - ph, x + pw / 2, y];
-        show = strong || !used.some((u) => q[0] < u[2] && q[2] > u[0] && q[1] < u[3] && q[3] > u[1]);
+        const at = ([dx, dy]) => [x - pw / 2 + dx * pw, y - ph + dy * ph, x + pw / 2 + dx * pw, y + dy * ph];
+        const free = (c) => c[0] >= 4 && c[2] <= w - 4 && c[1] >= 4 && !used.some((u) => c[0] < u[2] && c[2] > u[0] && c[1] < u[3] && c[3] > u[1]);
+        // إذا تداخلت البطاقة مع غيرها تُزاح قليلاً، وإن لم تجد مكاناً تُخفى
+        const spots = [[0, 0], [0.3, 0], [-0.3, 0], [0.55, 0], [-0.55, 0], [0, -0.6], [0, -1.05]].map(at);
+        const q = strong ? spots[0] : spots.find(free);
+        show = !!q;
         if (show) { used.push(q); p.pin.style.transform = `translate(${q[0].toFixed(1)}px, ${q[1].toFixed(1)}px)`; }
       }
       p.pin.classList.toggle('show', show); p.pin.classList.toggle('on', i === picked); p.pin.tabIndex = show ? 0 : -1;
