@@ -6296,7 +6296,7 @@ create trigger trg_notifications_push after insert on public.notifications
 --  first_after_hours: أول تذكير بعد كم ساعة دوام. repeat_hours: ثم كل كم ساعة دوام.
 -- =====================================================================
 insert into public.app_settings (key, value) values ('approval_reminders',
-  '{"enabled": true, "start": "08:00", "end": "16:00", "weekend": [5], "holidays": [], "first_after_hours": 4, "repeat_hours": 8}')
+  '{"enabled": true, "start": "08:00", "end": "17:00", "weekend": [5], "holidays": [], "first_after_hours": 4, "repeat_hours": 9}')
 on conflict (key) do nothing;
 
 -- دقائق الدوام بين وقتين
@@ -6443,7 +6443,7 @@ begin
       perform notify_users(w.targets, 'pr_remind', w.title_ar, w.title_en,
         w.number || ' — ينتظر منذ ' || case when days < 1 then 'اليوم' when days = 1 then 'أمس' when days = 2 then 'يومين'
           when days <= 10 then days || ' أيام' else days || ' يوماً' end || ' — تذكير تلقائي', w.link);
-      insert into pr_auto_reminders (request_id, last_at) values (pr.id, p_now)
+      insert into pr_auto_reminders (request_id, last_at) values (pr.id, date_trunc('minute', p_now))
         on conflict (request_id) do update set last_at = excluded.last_at;
       sent := sent + 1;
     exception when others then
