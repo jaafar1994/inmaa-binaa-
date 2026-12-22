@@ -3023,7 +3023,7 @@ async function pageDashboard(el) {
       myInbox('maintenance').length ? q(sb.from('purchase_requests').select('id', { count: 'exact', head: true }).in('status', myInbox('maintenance')).eq('request_type', 'maintenance')) : 0,
     ]),
     q(sb.from('stock_movements').select('*, items(sku,name_ar,name_en,unit), warehouses(code,name_ar,name_en)').order('created_at', { ascending: false }).limit(8)),
-    canView('orders') ? safe(q(sb.from('purchase_orders').select('supplier_id, warehouse_id, discount, purchase_order_lines(quantity,unit_price)').not('status', 'in', '(draft,cancelled)')), []) : Promise.resolve([]),
+    canView('orders') ? safe(q(sb.from('purchase_orders').select('supplier_id, warehouse_id, order_date, discount, purchase_order_lines(quantity,unit_price)').not('status', 'in', '(draft,cancelled)')), []) : Promise.resolve([]),
     canBalance() ? safe(supplierEntries(), []) : Promise.resolve([]),
     canView('requests') ? safe(q(sb.from('purchase_requests').select('warehouse_id').not('status', 'in', '(cancelled,draft)')), []) : Promise.resolve([]),
   ]);
@@ -3067,8 +3067,9 @@ async function pageDashboard(el) {
   const poByWh = new Map();
   poRows.forEach((o) => {
     if (!o.warehouse_id) return;
-    const a = poByWh.get(o.warehouse_id) ?? { v: 0, n: 0 };
+    const a = poByWh.get(o.warehouse_id) ?? { v: 0, n: 0, last: '' };
     a.v += poNet(o); a.n += 1;
+    if ((o.order_date || '') > a.last) a.last = o.order_date;
     poByWh.set(o.warehouse_id, a);
   });
   const supVal = [...spendAgg].map(([id, a]) => ({ label: supName(id), v: a.v, n: a.n, href: supHref(id) }));
@@ -3088,17 +3089,31 @@ async function pageDashboard(el) {
   const kpi = (k, label, value, href, extra = '') => `<${href ? `a href="${href}"` : 'div'} class="card kpi kpi-${k} tilt ${extra}">${dashIco(k)}
       <div class="kpi-body"><div class="label">${esc(label)}</div><div class="value">${value}</div></div></${href ? 'a' : 'div'}>`;
 
-  el.innerHTML = `<div class="dash">
-    <section class="hero hero-3d">
+  const hello = `<div class="hero-date"><span id="hero-day">${esc(heroDay())}</span><span class="hero-sep">•</span><span class="hero-clock" id="hero-clock">${esc(heroTime())}</span></div>
+        <h1><span id="hero-greet">${esc(greeting())}</span>${state.lang === 'ar' ? '،' : ','} ${esc(state.profile.full_name || '')}</h1>`;
+  const heroHtml = () => `<section class="hero hero-3d">
       <div class="hero-text">
-        <div class="hero-date"><span id="hero-day">${esc(heroDay())}</span><span class="hero-sep">•</span><span class="hero-clock" id="hero-clock">${esc(heroTime())}</span></div>
-        <h1><span id="hero-greet">${esc(greeting())}</span>${state.lang === 'ar' ? '،' : ','} ${esc(state.profile.full_name || '')}</h1>
+        ${hello}
         <p>${esc(t('hero_sub'))}</p>
       </div>
       <div class="hero-logo"><img src="${LOGO.light}" alt="${esc(COMPANY_NAME[state.lang])}"></div>
       <div class="hero-art">${TOWERS_SVG}</div>
       ${SADU}
-    </section>
+    </section>`;
+  // مدينة القسائم المجسّمة مكان بطاقة الترحيب (لمن يرى أوامر الشراء)؛ وإذا كان الجهاز لا يدعمها تبقى بطاقة الترحيب
+  const plots = blds.map((b) => ({ b, ...(poByWh.get(b.warehouse_id) ?? { v: 0, n: 0, last: '' }) }));
+  const plotsTotal = plots.reduce((x, p) => x + p.v, 0);
+  const cityOn = showSpend && plots.length > 0 && webglOk();
+  const hour = new Date().getHours();
+  const night = document.documentElement.dataset.theme === 'dark' || hour >= 18 || hour < 5;
+  const cityHtml = () => `<section class="city${night ? ' night' : ''}" id="city">
+      <div class="city-hello">${hello}<p>${esc(t('city_plots'))}: <b>${num(plots.length, 0)}</b><br>${esc(t('city_total'))}: <b>${esc(money(plotsTotal))}</b></p></div>
+      <div class="city-key">${esc(t('city_key'))}</div>
+      <div class="city-det" id="city-det" hidden></div>
+    </section>`;
+
+  el.innerHTML = `<div class="dash">
+    ${cityOn ? cityHtml() : heroHtml()}
     ${state.profile.role === 'viewer' ? `<div class="notice">${esc(t('viewer_notice'))}</div>` : ''}
     <div class="grid kpis">
       ${kpi('po', t('kpi_open_po'), num(openPO, 0), '#/orders')}
@@ -3122,6 +3137,46 @@ async function pageDashboard(el) {
   dashTips(el);
   dashTilt(el);
   startHeroClock();
+  if (cityOn) startCity($('#city', el), { plots, total: plotsTotal, night, heroHtml });
+}
+
+// تشغيل المدينة وبطاقة تفاصيل القسيمة المختارة
+async function startCity(host, { plots, total, night, heroHtml }) {
+  const det = $('#city-det', host);
+  let city = null;
+  const onPick = (p) => {
+    det.hidden = !p;
+    if (!p) return;
+    const b = p.b, row = (k, v) => `<dt>${esc(t(k))}</dt><dd>${esc(v)}</dd>`;
+    det.innerHTML = `<button type="button" class="city-x" aria-label="${esc(t('close'))}">✕</button>
+      <h3>${esc(b.code)} — ${esc(nm(b))}</h3><small>${esc([b.area, t(`bst_${b.status}`)].filter(Boolean).join(' • '))}</small>
+      <dl>${row('city_spend', money(p.v))}${row('city_share', `${total > 0 ? num((p.v / total) * 100, 1) : 0}%`)}${row('orders', num(p.n, 0))}${p.last ? row('city_last', dt(p.last)) : ''}</dl>
+      ${canView('buildings') ? `<a class="btn primary" href="#/buildings/${b.id}">${esc(t('city_open'))}</a>` : ''}`;
+    $('.city-x', det).onclick = () => city?.clear();
+  };
+  try {
+    const { mountCity } = await import('./city.js');
+    city = await mountCity(host, {
+      plots: plots.map((p) => ({ ...p, name: nm(p.b), status: p.b.status, amount: money(p.v) })),
+      night, rtl: state.lang === 'ar', label: t('city_key'), onPick,
+    });
+  } catch (e) {
+    console.error(e);
+    if (host.isConnected) host.outerHTML = heroHtml();
+  }
+}
+
+// هل يدعم المتصفح الرسم المجسّم؟ (تُفحص مرة واحدة)
+let webgl = null;
+function webglOk() {
+  if (webgl === null) {
+    try {
+      const g = document.createElement('canvas').getContext('webgl2');
+      webgl = !!g;
+      g?.getExtension('WEBGL_lose_context')?.loseContext();
+    } catch { webgl = false; }
+  }
+  return webgl;
 }
 
 function movementsTable(rows, { admin = false } = {}) {
