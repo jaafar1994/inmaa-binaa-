@@ -1132,6 +1132,11 @@ html[data-theme="dark"] .bal-w.due, html[data-theme="dark"] .bal-due { color: #f
 .bal-donut .dv-legend li span { white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; line-height: 1.4; }
 
 /* القسائم (البنايات) — جدول بتنسيق حديث */
+table.bld-table .bld-budget { margin-top: 4px; white-space: nowrap; }
+table.bld-table .bld-budget .badge { padding: 1px 8px; }
+.budget-bar { margin: 6px 0 4px; }
+.budget-bar.near > i, [dir="rtl"] .budget-bar.near > i { background: var(--warn); }
+.budget-bar.over > i, [dir="rtl"] .budget-bar.over > i { background: var(--kw-red); }
 .bld-kpis .kpi .value { font-size: calc(21px * var(--fs, 1)); }
 table.bld-table th, table.bld-table td { padding: 12px 9px; }
 table.bld-table .rm-place { white-space: nowrap; padding: 4px 10px; }
