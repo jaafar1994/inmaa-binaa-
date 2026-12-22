@@ -119,6 +119,9 @@ const REPORT_TABS = ['valuation', 'low', 'item', 'consumption', 'units', 'moveme
 // supplier statement also needs the supplier-balance permission (it reads the prepayment ledger)
 const canSupStatement = () => can('suppliers') || can('po') || can('finance');
 const reportTabs = () => REPORT_TABS.filter((k) => can(`view_rep_${k}`) && (k !== 'suppliers' || canSupStatement()));
+// Purchase orders data (same rule as public.can_read_po in the database): the orders page, or work / reports built on it
+const canReadPo = () => can('view_orders') || can('price') || can('mprice') || canSupStatement()
+  || (can('view_reports') && ['item', 'consumption', 'units', 'purchases', 'payments', 'returns', 'transport', 'monthly'].some((k) => can(`view_rep_${k}`)));
 const canView = (page) => page === 'settings' || (page === 'dashboard' ? can('view_dashboard') : (page === 'audit' ? state.profile?.role === 'admin' : page === 'users' ? can('users') : page === 'reports' ? can('view_reports') && reportTabs().length > 0 : can(`view_${page === 'rfq' ? 'requests' : page === 'returns' ? 'orders' : page}`)));
 
 function toast(msg, isError = false) {
@@ -2126,15 +2129,15 @@ async function buildingForm(b = null) {
 async function pageBuildings(el, id) {
   if (id) return pageBuildingDetail(el, Number(id));
   const canWrite = can('buildings');
-  const pos = await q(sb.from('purchase_orders').select('warehouse_id, unit_id, status, discount, purchase_order_lines(quantity,unit_price)').not('status', 'in', '(draft,cancelled)'));
+  const spend = await q(sb.rpc('plot_spending'));   // totals per plot / unit (net, without drafts and cancelled orders)
   const hasBudgets = state.refs.budgets.length > 0; // عمودا الميزانية في ملف Excel بعد تحديد أول ميزانية
   const budgetCell = (b) => {
     const s = budgetState(b, sumOf(b).spent);
     return s ? `<div class="bld-budget" title="${esc(`${money(s.amount)} — ${budgetLeftText(s)}`)}"><small class="muted">${esc(t('budget'))}</small> ${budgetBadge(s)}</div>` : '';
   };
   const sumOf = (b) => {
-    const mine = pos.filter((o) => o.warehouse_id === b.warehouse_id);
-    return { spent: mine.reduce((s2, o) => s2 + poNet(o), 0), units: state.refs.bunits.filter((u) => u.building_id === b.id).length };
+    const mine = spend.filter((x) => x.warehouse_id === b.warehouse_id);
+    return { spent: mine.reduce((s2, x) => s2 + Number(x.spent), 0), units: state.refs.bunits.filter((u) => u.building_id === b.id).length };
   };
   el.innerHTML = `
     <div class="page-head"><h1>${esc(t('buildings'))}</h1>
@@ -2197,17 +2200,21 @@ async function pageBuildingDetail(el, id) {
   const b = state.refs.buildings.find((x) => x.id === id);
   if (!b) { location.hash = '#/buildings'; return; }
   const wh = b.warehouse_id;
-  const [orders, units] = await Promise.all([
-    q(sb.from('purchase_orders').select('id, number, status, order_date, unit_id, direct_unit, suppliers(name), discount, purchase_order_lines(quantity,unit_price)')
+  const seeOrders = canReadPo();
+  const [orders, units, spend0] = await Promise.all([
+    !seeOrders ? [] : q(sb.from('purchase_orders').select('id, number, status, order_date, unit_id, direct_unit, suppliers(name), discount, purchase_order_lines(quantity,unit_price)')
       .eq('warehouse_id', wh).order('created_at', { ascending: false })),
     q(sb.from('building_units').select('*').eq('building_id', b.id).order('id')),
+    q(sb.rpc('plot_spending')),
   ]);
   // المصروف = قيمة أوامر الشراء (بدون المسودة والملغاة)
   const spentPos = orders.filter(poCounts);
-  const spent = spentPos.reduce((s2, o) => s2 + poNet(o), 0);
+  const spend = spend0.filter((x) => x.warehouse_id === wh);
+  const sumSpend = (list, k = 'spent') => list.reduce((s2, x) => s2 + Number(x[k]), 0);
+  const spent = sumSpend(spend);
   const bud = budgetState(b, spent);
-  const unitSpent = (uid) => spentPos.filter((o) => o.unit_id === uid).reduce((s2, o) => s2 + poNet(o), 0);
-  const unitsSpent = spentPos.filter((o) => o.unit_id).reduce((s2, o) => s2 + poNet(o), 0);
+  const unitSpent = (uid) => sumSpend(spend.filter((x) => x.unit_id === uid));
+  const unitsSpent = sumSpend(spend.filter((x) => x.unit_id));
 
   el.innerHTML = `
     <div class="page-head"><a class="btn no-print" href="#/buildings">${state.lang === 'ar' ? '→' : '←'} ${esc(t('back'))}</a>
@@ -2217,7 +2224,7 @@ async function pageBuildingDetail(el, id) {
         ${can('buildings') ? `<button class="btn" data-act="unit">+ ${esc(t('add_bunit'))}</button>` : ''}
         ${can('buildings_edit') ? `<button class="btn" data-act="edit">${esc(t('edit'))}</button>` : ''}
         ${can('delete') ? `<button class="btn danger" data-act="delete">${esc(t('delete'))}</button>` : ''}
-        <button class="btn" data-act="excel">⤓ ${esc(t('export_excel'))}</button>
+        ${seeOrders ? `<button class="btn" data-act="excel">⤓ ${esc(t('export_excel'))}</button>` : ''}
         <button class="btn" onclick="window.print()">${esc(t('print'))}</button>
       </div></div>
     <div class="card card-pad" style="margin-bottom:16px"><div class="meta">
@@ -2236,12 +2243,12 @@ async function pageBuildingDetail(el, id) {
         <div class="bar budget-bar ${bud.lvl}"><i style="width:${Math.min(100, bud.pct)}%"></i></div><small class="muted">${esc(budgetLeftText(bud))}</small>` : ''}
         ${isAdmin() ? `<div class="no-print" style="margin-top:8px"><button class="btn sm" data-act="budget">💰 ${esc(t(bud ? 'budget_edit' : 'budget_set'))}</button></div>` : ''}</div>` : ''}
       <div class="card kpi"><div class="label">${esc(t('units_spent'))}</div><div class="value">${esc(money(unitsSpent))}</div></div>
-      <div class="card kpi"><div class="label">${esc(t('orders'))}</div><div class="value">${num(spentPos.length, 0)}</div></div>
+      <div class="card kpi"><div class="label">${esc(t('orders'))}</div><div class="value">${num(sumSpend(spend, 'orders'), 0)}</div></div>
       <div class="card kpi"><div class="label">${esc(t('bunits'))}</div><div class="value">${num(units.length, 0)}</div></div>
     </div>
     <div class="tabs no-print">
       <button class="active" data-tab="units">${esc(t('bunits'))} (${units.length})</button>
-      <button data-tab="orders">${esc(t('orders'))} (${orders.length})</button>
+      ${seeOrders ? `<button data-tab="orders">${esc(t('orders'))} (${orders.length})</button>` : ''}
     </div>
     <div class="card" id="tab-orders" hidden><div class="table-wrap"><table><thead><tr>
       <th>${esc(t('number'))}</th><th>${esc(t('order_date'))}</th><th>${esc(t('supplier'))}</th><th>${esc(t('pr_dest'))}</th><th class="num">${esc(t('total'))}</th><th>${esc(t('status'))}</th></tr></thead><tbody>
@@ -3165,7 +3172,7 @@ async function pageDashboard(el) {
     </section>
     ${state.profile.role === 'viewer' ? `<div class="notice">${esc(t('viewer_notice'))}</div>` : ''}
     <div class="grid kpis">
-      ${kpi('po', t('kpi_open_po'), num(openPO, 0), '#/orders')}
+      ${canReadPo() ? kpi('po', t('kpi_open_po'), num(openPO, 0), '#/orders') : ''}
       ${kpi('pr', t('kpi_pending_pr'), num(pendingPR[0] + pendingPR[1], 0), !pendingPR[0] && pendingPR[1] ? '#/mrequests' : '#/requests')}
     </div>
     ${showBal ? `<div class="grid dash-row dash-row-a">
@@ -5249,6 +5256,35 @@ async function supplierEntries(sids = null) {
   return ents.sort((a, b) => a.date.localeCompare(b.date) || a.k - b.k || String(a.doc).localeCompare(String(b.doc)));
 }
 
+// Materials delivered straight to the plot or one of its units (orders without storage): they never pass through the
+// plot store, so they have no stock movements. Received = supplied and consumed on site; a return is taken off the consumption.
+// Dated by the receiving date (order date while only partly received); values are net of the order's discount.
+async function directDeliveries(from, to, whIds) {
+  if (!whIds.length) return [];
+  // an empty from / to means no limit on that side
+  const range = (col) => [from && `${col}.gte.${from}`, to && `${col}.lte.${to}`].filter(Boolean);
+  let pq = sb.from('purchase_orders').select('id, warehouse_id, unit_id, discount, purchase_order_lines(item_id,quantity,received_qty,unit_price)')
+    .eq('direct_unit', true).not('status', 'in', '(draft,cancelled)').in('warehouse_id', whIds);
+  if (from || to) pq = pq.or(`and(${range('received_date').join(',')}),and(received_date.is.null,${range('order_date').join(',')})`);
+  let rq = sb.from('purchase_returns').select('id, warehouse_id, purchase_orders!inner(direct_unit,unit_id), purchase_return_lines(item_id,quantity,unit_price)')
+    .eq('purchase_orders.direct_unit', true).in('warehouse_id', whIds);
+  if (from) rq = rq.gte('return_date', from);
+  if (to) rq = rq.lte('return_date', to);
+  const [pos, rets] = await Promise.all([q(pq), q(rq)]);
+  const out = [];
+  pos.forEach((o) => {
+    const gross = poTotal(o.purchase_order_lines);
+    const f = gross ? poNet(o) / gross : 1;
+    o.purchase_order_lines.forEach((l) => {
+      const n = Number(l.received_qty);
+      if (n) out.push({ warehouse_id: o.warehouse_id, unit_id: o.unit_id, item_id: l.item_id, sup: n, supVal: n * Number(l.unit_price) * f, ret: 0, retVal: 0 });
+    });
+  });
+  rets.forEach((r) => r.purchase_return_lines.forEach((l) => out.push({ warehouse_id: r.warehouse_id, unit_id: r.purchase_orders?.unit_id ?? null, item_id: l.item_id,
+    sup: 0, supVal: 0, ret: Number(l.quantity), retVal: Number(l.quantity) * Number(l.unit_price) })));
+  return out;
+}
+
 async function pageReports(el, tab = 'valuation') {
   const tabs = reportTabs();
   if (!tabs.length) { location.hash = '#/dashboard'; return; }
@@ -5408,6 +5444,7 @@ async function pageReports(el, tab = 'valuation') {
       $('#rep', el).innerHTML = table([t('date'), t('type'), t('sku'), t('item'), t('warehouse'), t('quantity'), t('note'), t('user')],
         rows.map((m) => [{ v: xlDate(m.created_at), d: dt(m.created_at, true) }, t(`mv_${m.movement_type}`), m.items?.sku, nm(m.items), m.warehouses?.code, N(m.quantity, 3), m.note ?? '', m.profiles?.full_name ?? '']), [5]);
     } else if (tab === 'consumption' && $('#bld', el).value) {
+      const direct = await directDeliveries(from, to, [state.refs.buildings.find((x) => String(x.id) === $('#bld', el).value).warehouse_id]);
       // one plot: line per item
       const b = state.refs.buildings.find((x) => String(x.id) === $('#bld', el).value);
       const [rows, bal] = await Promise.all([
@@ -5424,6 +5461,10 @@ async function pageReports(el, tab = 'valuation') {
         else if (m.movement_type === 'transfer_out') a.ret += -qn;
         else if (m.movement_type !== 'adjustment') a.sup += qn;
       });
+      direct.forEach((d) => {
+        const a = agg[d.item_id] ??= { it: itemById(d.item_id), sup: 0, use: 0, ret: 0, useVal: 0 };
+        a.sup += d.sup; a.use += d.sup - d.ret; a.ret += d.ret; a.useVal += d.supVal - d.retVal;
+      });
       const balOf = (id) => Number(bal.find((x) => x.item_id === Number(id))?.quantity ?? 0);
       const list = Object.entries(agg).sort((x, y) => y[1].useVal - x[1].useVal);
       csvTitle = `${t('rep_consumption')} — ${b.code} ${nm(b)}`;
@@ -5436,6 +5477,7 @@ async function pageReports(el, tab = 'valuation') {
       const rows = blds.length ? await q(sb.from('stock_movements').select('movement_type, quantity, warehouse_id, unit_cost, items(unit_cost)')
         .in('warehouse_id', blds.map((b) => b.warehouse_id))
         .gte('created_at', from).lt('created_at', new Date(new Date(to).getTime() + 864e5).toISOString())) : [];
+      const direct = await directDeliveries(from, to, blds.map((b) => b.warehouse_id));
       const agg = Object.fromEntries(blds.map((b) => [b.warehouse_id, { b, sup: 0, use: 0, ret: 0 }]));
       rows.forEach((m) => {
         const a = agg[m.warehouse_id];
@@ -5444,6 +5486,10 @@ async function pageReports(el, tab = 'valuation') {
         if (m.movement_type === 'issue') a.use += -v;
         else if (m.movement_type === 'transfer_out') a.ret += -v;
         else if (m.movement_type !== 'adjustment') a.sup += v;
+      });
+      direct.forEach((d) => {
+        const a = agg[d.warehouse_id];
+        if (a) { a.sup += d.supVal; a.use += d.supVal - d.retVal; a.ret += d.retVal; }
       });
       const list = Object.values(agg).filter((a) => a.sup || a.use || a.ret).sort((x, y) => y.use - x.use);
       const sum = (k) => money(list.reduce((s2, a) => s2 + a[k], 0));
@@ -5882,23 +5928,28 @@ async function pageReports(el, tab = 'valuation') {
     const b = state.refs.buildings.find((x) => String(x.id) === $('#ubld', el).value);
     if (!b) { csv = { headers: [], rows: [] }; $('#rep', el).innerHTML = `<div class="empty">${esc(t('choose_plot_hint'))}</div>`; return; }
     const units = state.refs.bunits.filter((u) => u.building_id === b.id);
-    const uid = $('#unit', el).value ? Number($('#unit', el).value) : null;
-    const ids = uid ? [uid] : units.map((u) => u.id);
+    // 'plot' = the plot itself: requests and orders made for the plot without choosing a unit
+    const plotOnly = $('#unit', el).value === 'plot';
+    const uid = plotOnly ? 'plot' : $('#unit', el).value ? Number($('#unit', el).value) : null;
+    const ids = plotOnly ? [] : uid ? [uid] : units.map((u) => u.id);
     const end = to ? new Date(new Date(to).getTime() + 864e5).toISOString() : null;
     const range = (qry, col, isDate = false) => {
       if (from) qry = qry.gte(col, from);
       if (to) qry = isDate ? qry.lte(col, to) : qry.lt(col, end);
       return qry;
     };
-    const [moves0, prs0, pos0] = ids.length ? await Promise.all([
-      q(range(sb.from('stock_movements').select('movement_type, unit_id, quantity, unit_cost, created_at, note, item_id, items(sku,name_ar,name_en,unit,unit_cost)')
-        .eq('movement_type', 'issue').in('unit_id', ids), 'created_at')),
+    // documents of the plot: those of the chosen unit(s), and those without a unit
+    const mine = (r) => (r.unit_id ? ids.includes(r.unit_id) : !uid || plotOnly);
+    const [moves0, prs0, pos0, direct0] = await Promise.all([
+      ids.length ? q(range(sb.from('stock_movements').select('movement_type, unit_id, quantity, unit_cost, created_at, note, item_id, items(sku,name_ar,name_en,unit,unit_cost)')
+        .eq('movement_type', 'issue').in('unit_id', ids), 'created_at')) : [],
       q(range(sb.from('purchase_requests').select('id, number, status, created_at, unit_id, request_type, purchase_request_lines(quantity,unit_price)')
-        .in('unit_id', ids).neq('status', 'draft'), 'created_at').order('created_at')),
+        .eq('warehouse_id', b.warehouse_id).neq('status', 'draft'), 'created_at').order('created_at')),
       q(range(sb.from('purchase_orders').select('id, number, status, order_date, unit_id, request_type, suppliers(name), discount, purchase_order_lines(quantity,unit_price)')
-        .in('unit_id', ids), 'order_date', true).order('order_date')),
-    ]) : [[], [], []];
-    const mine = (r) => ids.includes(r.unit_id);
+        .eq('warehouse_id', b.warehouse_id), 'order_date', true).order('order_date')),
+      directDeliveries(from, to, [b.warehouse_id]),
+    ]);
+    const direct = direct0.filter(mine);
     const moves = moves0.filter((m) => mine(m) && m.movement_type === 'issue');
     const rt = $('#rtype', el).value;
     const ofType = (r) => !rt || r.request_type === rt;
@@ -5913,11 +5964,13 @@ async function pageReports(el, tab = 'valuation') {
 
     if (!uid) {
       // summary: one line per unit
-      const rows = units.map((u) => {
+      const plotDocs = livePr.some((r) => !r.unit_id) || livePo.some((o) => !o.unit_id);
+      const lines = [...units, ...(plotDocs ? [{ id: null, unit_no: t('rep_plot_itself'), unit_type: null }] : [])];
+      const rows = lines.map((u) => {
         const mv = moves.filter((m) => m.unit_id === u.id);
         const pr = livePr.filter((r) => r.unit_id === u.id);
         const po = livePo.filter((o) => o.unit_id === u.id);
-        return [u.unit_no, utLabel(u.unit_type), u.floor ?? '', N(mv.reduce((s2, m) => s2 + mval(m), 0)),
+        return [u.unit_no, u.id ? utLabel(u.unit_type) : '', u.floor ?? '', N(mv.reduce((s2, m) => s2 + mval(m), 0) + direct.filter((d) => d.unit_id === u.id).reduce((s2, d) => s2 + d.supVal - d.retVal, 0)),
           N(pr.length, 0), N(pr.reduce((s2, r) => s2 + prTotal(r.purchase_request_lines), 0)),
           N(po.length, 0), ...(rt ? [] : [N(poSum(po, 'maintenance')), N(poSum(po, 'contracting'))]),
           N(po.reduce((s2, o) => s2 + poNet(o), 0))];
@@ -5927,23 +5980,29 @@ async function pageReports(el, tab = 'valuation') {
       const last = rt ? 7 : 9;
       csvTitle = `${t('rep_units')} — ${b.code} ${nm(b)}`;
       $('#rep', el).innerHTML = `<div class="rep-sub"><strong>${esc(b.code)} — ${esc(nm(b))}</strong> · ${esc(t('bunits'))}: ${units.length}${period}</div>`
-        + (units.length ? table([t('unit_no'), t('unit_type'), t('floor'), t('consumed_value'), t('pr_count'), t('pr_total'), t('po_count'), ...split, rt ? t('po_value') : t('po_total')],
+        + (lines.length ? table([t('unit_no'), t('unit_type'), t('floor'), t('consumed_value'), t('pr_count'), t('pr_total'), t('po_count'), ...split, rt ? t('po_value') : t('po_total')],
           rows, rt ? [3, 4, 5, 6, 7] : [3, 4, 5, 6, 7, 8, 9],
           [t('total'), '', '', sum(3), sum(4, 0), sum(5), sum(6, 0), ...(rt ? [] : [sum(7), sum(8)]), sum(last)])
           : `<div class="empty">${esc(t('bunits_empty'))}</div>`);
       $$('#rep tbody tr', el).forEach((tr, i) => {
         tr.style.cursor = 'pointer';
-        tr.onclick = () => { $('#unit', el).value = units[i].id; run().catch((e) => toast(errMsg(e), true)); };
+        tr.onclick = () => { $('#unit', el).value = lines[i].id ?? 'plot'; run().catch((e) => toast(errMsg(e), true)); };
       });
       return;
     }
 
     // one unit: materials, requests, orders
-    const u = units.find((x) => x.id === uid);
+    const u = plotOnly ? { unit_no: t('rep_plot_itself') } : units.find((x) => x.id === uid);
+    const matTitle = t(plotOnly ? 'plot_consumed' : 'unit_consumed');
+    const uName = plotOnly ? u.unit_no : unitLabel(u);
     const agg = {};
     moves.forEach((m) => {
       const a = agg[m.item_id] ??= { it: m.items, qty: 0, val: 0 };
       a.qty += -Number(m.quantity); a.val += mval(m);
+    });
+    direct.forEach((d) => {
+      const a = agg[d.item_id] ??= { it: itemById(d.item_id), qty: 0, val: 0 };
+      a.qty += d.sup - d.ret; a.val += d.supVal - d.retVal;
     });
     const mat = Object.values(agg).sort((x, y) => y.val - x.val);
     const matTotal = mat.reduce((s2, a) => s2 + a.val, 0);
@@ -5959,8 +6018,8 @@ async function pageReports(el, tab = 'valuation') {
     const t1 = table(H1, R1, [3, 4], [t('total'), '', '', '', money(matTotal)]);
     const t2 = table(H2, R2, [4], [t('total'), '', '', '', money(livePr.reduce((s2, r) => s2 + prTotal(r.purchase_request_lines), 0))]);
     const t3 = table(H3, R3, [5], [t('total'), '', '', '', '', money(livePo.reduce((s2, o) => s2 + poNet(o), 0))]);
-    [rt ? `${t('unit_consumed')} (${t('all_types')})` : t('unit_consumed'), t('pr_all'), t('orders')].forEach((x, i) => { if (pdfTabs[i]) pdfTabs[i].title = x; });
-    $('#rep', el).innerHTML = `<div class="rep-sub"><strong>${esc(b.code)} — ${esc(nm(b))}</strong> · ${esc(t('bunit'))}: <strong>${esc(unitLabel(u))}</strong>${period}</div>
+    [rt ? `${matTitle} (${t('all_types')})` : matTitle, t('pr_all'), t('orders')].forEach((x, i) => { if (pdfTabs[i]) pdfTabs[i].title = x; });
+    $('#rep', el).innerHTML = `<div class="rep-sub"><strong>${esc(b.code)} — ${esc(nm(b))}</strong> · ${plotOnly ? '' : `${esc(t('bunit'))}: `}<strong>${esc(uName)}</strong>${period}</div>
       <div class="grid kpis rep-kpis">
         ${kpi(t('consumed_value'), money(matTotal))}
         ${kpi(t('pr_count'), num(livePr.length, 0))}
@@ -5968,7 +6027,7 @@ async function pageReports(el, tab = 'valuation') {
         ${rt ? kpi(t('po_value'), money(livePo.reduce((s2, o) => s2 + poNet(o), 0)))
     : `${kpi(`${t('po_value')} — ${t('rt_maintenance')}`, money(poSum(livePo, 'maintenance')))}${kpi(`${t('po_value')} — ${t('rt_contracting')}`, money(poSum(livePo, 'contracting')))}`}
       </div>
-      ${sec(rt ? `${t('unit_consumed')} (${t('all_types')})` : t('unit_consumed'), t1)}${sec(t('pr_all'), t2)}${sec(t('orders'), t3)}`;
+      ${sec(rt ? `${matTitle} (${t('all_types')})` : matTitle, t1)}${sec(t('pr_all'), t2)}${sec(t('orders'), t3)}`;
     // links to documents
     const links = (sel, list, path) => $$(`${sel} tbody tr`, el).forEach((tr, i) => { tr.style.cursor = 'pointer'; tr.onclick = () => { location.hash = `#/${path}/${list[i].id}`; }; });
     const h3s = $$('#rep h3.rep-h', el);
@@ -5983,12 +6042,12 @@ async function pageReports(el, tab = 'valuation') {
       [`— ${t('pr_all')} —`], H2, ...R2.map(flat), blank,
       [`— ${t('orders')} —`], H3, ...R3.map(flat),
     ] };
-    csvTitle = `${t('rep_units')} — ${b.code} ${nm(b)} — ${t('bunit')} ${u.unit_no}`;
+    csvTitle = `${t('rep_units')} — ${b.code} ${nm(b)} — ${plotOnly ? '' : `${t('bunit')} `}${u.unit_no}`;
   }
   const fillUnits = (sel = null) => {
     const bid = Number($('#ubld', el).value);
     const us = state.refs.bunits.filter((u) => u.building_id === bid);
-    $('#unit', el).innerHTML = `<option value="">${esc(t('all_units'))}</option>${us.map((u) => `<option value="${u.id}" ${u.id === sel ? 'selected' : ''}>${esc(unitLabel(u))}</option>`).join('')}`;
+    $('#unit', el).innerHTML = `<option value="">${esc(t('all_units'))}</option>${us.map((u) => `<option value="${u.id}" ${u.id === sel ? 'selected' : ''}>${esc(unitLabel(u))}</option>`).join('')}${bid ? `<option value="plot">${esc(t('rep_plot_itself'))}</option>` : ''}`;
     $('#unit', el).disabled = !bid;
   };
   if (tab === 'units') {
