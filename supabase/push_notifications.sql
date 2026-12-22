@@ -3,8 +3,8 @@
 --
 --  ١) التنبيه: كل صف يُضاف إلى notifications (بأي طريقة: notify_users / notify_roles / notify_perm)
 --     يُرسل تلقائياً إلى أجهزة صاحبه عبر دالة الخادم push-send. لا يلزم أي ربط لتنبيه جديد.
---  ٢) التذكير: كل 15 دقيقة وقت الدوام، من تأخر عنده طلب شراء أو صيانة يصله تذكير.
---     المدد بساعات الدوام، فلا يُحسب الليل ولا العطلة. الإعدادات في app_settings 'approval_reminders'.
+--  ٢) التذكير: كل يوم دوام الساعة 9 صباحاً و12 ظهراً، من عنده طلب ينتظر إجراءه يصله تذكير.
+--     أيام العطلة في app_settings 'approval_reminders'.
 --
 --  لا يحذف أي بيانات، ويمكن تشغيله أكثر من مرة.
 -- =====================================================================
@@ -135,25 +135,10 @@ create trigger trg_notifications_push after insert on public.notifications
 -- =====================================================================
 --  وقت الدوام (بتوقيت الكويت)
 --  weekend: أيام العطلة (1 = الاثنين … 5 = الجمعة، 6 = السبت، 7 = الأحد). holidays: تواريخ العطل الرسمية.
---  first_after_hours: أول تذكير بعد كم ساعة دوام. repeat_hours: ثم كل كم ساعة دوام.
 -- =====================================================================
 insert into public.app_settings (key, value) values ('approval_reminders',
-  '{"enabled": true, "start": "08:00", "end": "17:00", "weekend": [5], "holidays": [], "first_after_hours": 4, "repeat_hours": 9}')
+  '{"enabled": true, "start": "08:00", "end": "17:00", "weekend": [5], "holidays": []}')
 on conflict (key) do nothing;
-
--- دقائق الدوام بين وقتين
-create or replace function public.work_minutes(p_from timestamptz, p_to timestamptz)
-returns integer language sql stable security definer set search_path = public as $$
-  with cfg as (select value v from app_settings where key = 'approval_reminders'),
-  span as (select p_from at time zone 'Asia/Kuwait' a, p_to at time zone 'Asia/Kuwait' b),
-  days as (
-    select d::date as d from span, cfg, generate_series(span.a::date, span.b::date, interval '1 day') d
-     where not (v -> 'weekend') @> to_jsonb(extract(isodow from d)::int)
-       and not (v -> 'holidays') @> to_jsonb(to_char(d, 'YYYY-MM-DD')))
-  select coalesce(floor(sum(greatest(extract(epoch from
-           least(b, d + (v ->> 'end')::time) - greatest(a, d + (v ->> 'start')::time)), 0)) / 60), 0)::int
-    from days, span, cfg
-$$;
 
 create or replace function public.in_work_hours(p_at timestamptz default now())
 returns boolean language sql stable security definer set search_path = public as $$
@@ -162,7 +147,6 @@ returns boolean language sql stable security definer set search_path = public as
                       and k::time >= (v ->> 'start')::time and k::time < (v ->> 'end')::time
                      from (select value v, p_at at time zone 'Asia/Kuwait' k from app_settings where key = 'approval_reminders') x), false)
 $$;
-revoke all on function public.work_minutes(timestamptz, timestamptz) from public, anon, authenticated;
 revoke all on function public.in_work_hours(timestamptz) from public, anon, authenticated;
 
 -- =====================================================================
@@ -253,48 +237,46 @@ revoke execute on function public.pr_remind(bigint, text) from anon, public;
 grant execute on function public.pr_remind(bigint, text) to authenticated;
 
 -- ---------- التذكير التلقائي ----------
-create table if not exists public.pr_auto_reminders (
-  request_id bigint primary key references public.purchase_requests(id) on delete cascade,
-  last_at    timestamptz not null
-);
-alter table public.pr_auto_reminders enable row level security;
-revoke all on public.pr_auto_reminders from anon, authenticated;
-
+-- كل يوم دوام الساعة 9 صباحاً و12 ظهراً: كل طلب ما زال ينتظر إجراءً يُذكَّر به صاحب المرحلة.
+-- من عنده أكثر من طلب يصله تنبيه واحد يجمعها (المقاولات في تنبيه والصيانة في تنبيه، لأن لكل منهما صفحة).
 create or replace function public.pr_remind_auto(p_now timestamptz default now())
 returns integer language plpgsql security definer set search_path = public as $$
-declare cfg jsonb; pr record; w record; last_rem timestamptz; days int; sent int := 0;
+declare g record; sent int := 0;
 begin
-  select value into cfg from app_settings where key = 'approval_reminders';
-  if not coalesce((cfg ->> 'enabled')::boolean, false) or not in_work_hours(p_now) then return 0; end if;
-  for pr in select id from purchase_requests
-             where status::text in ('submitted', 'returned', 'priced', 'prop_approved', 'gm_approved', 'fin_approved') loop
+  if not coalesce((select (value ->> 'enabled')::boolean from app_settings where key = 'approval_reminders'), false)
+     or not in_work_hours(p_now) then return 0; end if;
+  for g in
+    select u.uid, split_part(w.link, '/', 2) as page, count(*)::int as n,
+           min(w.title_ar) as title_ar, min(w.title_en) as title_en, min(w.link) as link,
+           string_agg(w.number || ' — ينتظر منذ ' || case when d.days < 1 then 'اليوم' when d.days = 1 then 'أمس' when d.days = 2 then 'يومين'
+             when d.days <= 10 then d.days || ' أيام' else d.days || ' يوماً' end, '، ' order by w.since) as body
+      from purchase_requests r
+      cross join lateral pr_waiting(r.id) w
+      cross join lateral (select (p_now at time zone 'Asia/Kuwait')::date - (w.since at time zone 'Asia/Kuwait')::date as days) d
+      cross join lateral unnest(w.targets) as u(uid)
+     where r.status::text in ('submitted', 'returned', 'priced', 'prop_approved', 'gm_approved', 'fin_approved')
+       and (user_wh_ok(u.uid, r.warehouse_id) or r.requested_by = u.uid)  -- حساب القسيمة: طلبات قسيمته فقط
+     group by 1, 2
+  loop
     begin
-      select * into w from pr_waiting(pr.id);
-      if not found or w.targets is null then continue; end if;
-      -- آخر تذكير في هذه المرحلة، يدوياً كان أو تلقائياً
-      select max(at) into last_rem from (
-        select last_at as at from pr_auto_reminders where request_id = pr.id
-        union all
-        select created_at from purchase_request_events where request_id = pr.id and action = 'remind') x
-       where at > w.since;
-      if work_minutes(coalesce(last_rem, w.since), p_now)
-           < 60 * (cfg ->> case when last_rem is null then 'first_after_hours' else 'repeat_hours' end)::numeric then
-        continue;
+      if g.n = 1 then
+        perform notify_users(array[g.uid], 'pr_remind', g.title_ar, g.title_en, g.body || ' — تذكير تلقائي', g.link);
+      else
+        perform notify_users(array[g.uid], 'pr_remind',
+          'تذكير: ' || case when g.n = 2 then 'طلبان' when g.n <= 10 then g.n || ' طلبات' else g.n || ' طلباً' end
+            || case when g.page = 'mrequests' then ' صيانة' else '' end || ' بانتظار إجرائك',
+          'Reminder: ' || g.n || case when g.page = 'mrequests' then ' maintenance' else '' end || ' requests awaiting your action',
+          g.body, '#/' || g.page);
       end if;
-      days := (p_now at time zone 'Asia/Kuwait')::date - (w.since at time zone 'Asia/Kuwait')::date;
-      perform notify_users(w.targets, 'pr_remind', w.title_ar, w.title_en,
-        w.number || ' — ينتظر منذ ' || case when days < 1 then 'اليوم' when days = 1 then 'أمس' when days = 2 then 'يومين'
-          when days <= 10 then days || ' أيام' else days || ' يوماً' end || ' — تذكير تلقائي', w.link);
-      insert into pr_auto_reminders (request_id, last_at) values (pr.id, date_trunc('minute', p_now))
-        on conflict (request_id) do update set last_at = excluded.last_at;
       sent := sent + 1;
     exception when others then
-      raise warning 'pr_remind_auto %: %', pr.id, sqlerrm;  -- طلب واحد لا يوقف الباقي
+      raise warning 'pr_remind_auto %: %', g.uid, sqlerrm;  -- موظف واحد لا يوقف الباقي
     end;
   end loop;
   return sent;
 end $$;
 revoke all on function public.pr_remind_auto(timestamptz) from public, anon, authenticated;
 
+-- 06:00 و09:00 بالتوقيت العالمي = 9 صباحاً و12 ظهراً بتوقيت الكويت
 select cron.unschedule('pr-remind-auto') where exists (select 1 from cron.job where jobname = 'pr-remind-auto');
-select cron.schedule('pr-remind-auto', '*/15 * * * *', 'select public.pr_remind_auto()');
+select cron.schedule('pr-remind-auto', '0 6,9 * * *', 'select public.pr_remind_auto()');
