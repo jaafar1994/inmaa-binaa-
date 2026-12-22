@@ -59,6 +59,8 @@ export const dict = {
     // reports
     rep_valuation: 'تقييم المخزون', rep_item: 'تقرير الصنف', ri_count: 'عدد الأصناف', ri_value: 'قيمة المشتريات', ri_qty_bought: 'الكمية المشتراة', ri_sup_count: 'عدد الموردين', ri_balance: 'الرصيد الحالي', ri_last_date: 'تاريخ آخر شراء', ri_by_supplier: 'الأسعار حسب المورد', ri_stock: 'الرصيد في المخازن', rep_low: 'الأصناف تحت حد الطلب', rep_movements: 'سجل الحركات',
     rep_purchases: 'المشتريات حسب المورد', rep_returns: 'المرتجعات', rep_transport: 'تكلفة النقل حسب القسيمة', rep_payments: 'الفواتير المدفوعة وغير المدفوعة', paid_date: 'تاريخ الدفع',
+    rep_monthly: 'الملخص الشهري للمصروف', rm_month: 'الشهر', rm_by_plot: 'المصروف حسب القسيمة', rm_by_cat: 'المصروف حسب نوع المواد', rm_share: 'النسبة من المصروف', rm_diff: 'الفرق', rm_change: 'نسبة التغيّر',
+    rm_spent: 'المصروف', rm_vs: 'مقارنة بشهر', rm_open_month: 'الشهر لم ينتهِ بعد', rm_no_cat: 'بدون تصنيف', rm_no_plot: 'بدون قسيمة', rm_returns: 'مرتجعات خُصمت من المصروف',
     rep_suppliers: 'كشف حساب الموردين', ss_due: 'علينا', ss_our: 'لنا', ss_due_col: 'علينا', ss_our_col: 'لنا', ss_balance: 'الرصيد',
     ss_desc: 'البيان', ss_doc: 'المستند', ss_purchase: 'فاتورة شراء', ss_paid_bal: 'مدفوعة من الرصيد', ss_payment: 'دفع فاتورة',
     ss_return: 'مرتجع مشتريات', ss_deposit: 'دفعة مقدمة', ss_withdraw: 'سحب من الرصيد', ss_opening: 'رصيد سابق',
@@ -321,6 +323,8 @@ export const dict = {
     dash_top_sup: 'Most ordered suppliers', dash_top_sup_sub: 'By number of purchase orders', dash_top_bld: 'Most requested plots', dash_top_bld_sub: 'By number of purchase requests', dash_top_val_sub: 'By purchase order value', dash_requests_n: 'requests',
     rep_valuation: 'Stock valuation', rep_item: 'Item report', ri_count: 'Items', ri_value: 'Purchases value', ri_qty_bought: 'Qty purchased', ri_sup_count: 'Suppliers', ri_balance: 'Current balance', ri_last_date: 'Last purchase date', ri_by_supplier: 'Prices by supplier', ri_stock: 'Balance by warehouse', rep_low: 'Below reorder level', rep_movements: 'Movement log',
     rep_purchases: 'Purchases by supplier', rep_returns: 'Returns', rep_transport: 'Transport cost by plot', rep_payments: 'Paid & unpaid invoices', paid_date: 'Payment date',
+    rep_monthly: 'Monthly spending summary', rm_month: 'Month', rm_by_plot: 'Spending by plot', rm_by_cat: 'Spending by material category', rm_share: 'Share of spending', rm_diff: 'Difference', rm_change: 'Change',
+    rm_spent: 'Spending', rm_vs: 'compared with', rm_open_month: 'month not finished yet', rm_no_cat: 'Uncategorised', rm_no_plot: 'No plot', rm_returns: 'Returns deducted',
     rep_suppliers: 'Supplier statement', ss_due: 'we owe', ss_our: 'in our favour', ss_due_col: 'We owe', ss_our_col: 'In our favour', ss_balance: 'Balance',
     ss_desc: 'Description', ss_doc: 'Document', ss_purchase: 'Purchase invoice', ss_paid_bal: 'paid from balance', ss_payment: 'Invoice payment',
     ss_return: 'Purchase return', ss_deposit: 'Prepayment', ss_withdraw: 'Withdrawal from balance', ss_opening: 'Opening balance',
