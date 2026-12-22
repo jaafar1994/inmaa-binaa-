@@ -2,7 +2,7 @@
 // Site files: network first (always fresh when online), cache as offline fallback.
 // Libraries & fonts from CDNs: served from cache, refreshed in the background.
 // Supabase data requests are never cached.
-const CACHE = 'inv-v186';
+const CACHE = 'inv-v187';
 const SHELL = ['./', 'index.html', 'css/styles.css', 'js/app.js', 'js/i18n.js', 'js/config.js', 'js/xlsx.js', 'js/import.js',
   'assets/logo.svg', 'assets/logo-light.svg', 'assets/logo-mark.svg', 'assets/icon-192.png', 'manifest.webmanifest'];
 
@@ -35,6 +35,21 @@ self.addEventListener('fetch', (e) => {
       return cached || net;
     }));
   }
+});
+
+// Web Push: an alert sent by the server while the site is closed (supabase/functions/push-send)
+self.addEventListener('push', (e) => {
+  let n = {};
+  try { n = e.data.json(); } catch { /* empty message */ }
+  e.waitUntil((async () => {
+    // Site open in front: the page already shows the alert itself. Safari must always show one.
+    if (!n.always && /Chrome\/|Firefox\//.test(self.navigator.userAgent)) {
+      const wins = await self.clients.matchAll({ type: 'window' });
+      if (wins.some((w) => w.visibilityState === 'visible')) return;
+    }
+    await self.registration.showNotification(n.title || 'الإنماء والبناء', { body: n.body || '', icon: 'assets/icon-192.png',
+      badge: 'assets/icon-192.png', tag: n.tag, data: { link: n.link || '#/dashboard' }, dir: n.lang === 'en' ? 'ltr' : 'rtl', lang: n.lang || 'ar' });
+  })());
 });
 
 // Tapping a device notification opens the related page in the app
