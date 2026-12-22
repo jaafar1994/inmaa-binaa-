@@ -263,7 +263,6 @@ export const dict = {
     choose_image: 'اختر صورة (PNG أو JPG)', sig_empty: 'ارسم التوقيع أو ارفع صورة أولاً', sig_created: 'أعدّه (مدير المشتريات)',
     err_NOT_IMAGE: 'تعذّرت قراءة الصورة',
     lang_switch: 'English',
-    city_plots: 'عدد القسائم', city_total: 'إجمالي مشترياتها', city_key: 'كلما ارتفعت البناية زادت مشترياتها', city_spend: 'إجمالي المشتريات', city_share: 'نسبتها من الكل', city_last: 'آخر أمر شراء', city_open: 'فتح القسيمة',
     tagline: 'الكويت', welcome: 'هلا والله', welcome_morning: 'صباح الخير', welcome_evening: 'مساء الخير', hero_sub: 'نظرة سريعة على المخزون والمشتريات اليوم',
   },
   en: {
@@ -524,7 +523,6 @@ export const dict = {
     choose_image: 'Choose an image (PNG or JPG)', sig_empty: 'Draw a signature or upload an image first', sig_created: 'Prepared by (purchasing)',
     err_NOT_IMAGE: 'Could not read the image',
     lang_switch: 'العربية',
-    city_plots: 'Plots', city_total: 'Their purchases', city_key: 'The taller the building, the higher its purchases', city_spend: 'Total purchases', city_share: 'Share of all plots', city_last: 'Last purchase order', city_open: 'Open plot',
     tagline: 'Kuwait', welcome: 'Welcome', welcome_morning: 'Good morning', welcome_evening: 'Good evening', hero_sub: "A quick look at today's stock and purchasing",
   },
 };
