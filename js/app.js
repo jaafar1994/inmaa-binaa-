@@ -1248,7 +1248,8 @@ function renderLayout() {
     <div class="layout">
       <aside class="sidebar"><i class="sb-edge" aria-hidden="true"></i>
         <div class="brand"><img class="brand-logo" src="${LOGO.light}" alt="${esc(COMPANY_NAME[state.lang])}">
-          <div class="brand-sub">${esc(SYSTEM_NAME[state.lang])}</div></div>
+          <div class="brand-sub">${esc(SYSTEM_NAME[state.lang])}</div>
+          <div class="side-clock" id="side-clock" hidden><strong id="side-time">${esc(heroTime())}</strong><span id="side-day">${esc(heroDay())}</span></div></div>
         ${SADU}
         <nav class="nav">
           ${NAV.filter((n) => n.sec || canOpen(n.k)).filter((n, i, a) => !n.sec || (a[i + 1] && !a[i + 1].sec)).map((n) => n.sec
@@ -1288,6 +1289,7 @@ function renderLayout() {
   $('#nav-backdrop').onclick = () => document.body.classList.remove('nav-open');
   setupInstallButton();
   setupNotifications();
+  startSideClock();
 }
 
 const ROUTES = {
@@ -1308,6 +1310,9 @@ async function route() {
   const prDoc = id && ['requests', 'mrequests'].includes(name) && (canOpen('requests') || canOpen('mrequests'));
   const page = ROUTES[name] && (canOpen(name) || prDoc) ? name : homePage();
   $$('[data-nav]').forEach((a) => a.classList.toggle('active', a.dataset.nav === page));
+  // الساعة في القائمة تظهر في كل الصفحات ما عدا لوحة المؤشرات (فيها ساعتها الخاصة)
+  const sc = $('#side-clock');
+  if (sc) sc.hidden = page === 'dashboard';
   const el = $('#content');
   if (!el) return;
   el.innerHTML = `<div class="page-loader"><div class="logo-loader" role="status" aria-label="${esc(t('loading'))}"><span class="ll-ring"></span><span class="ll-glow"></span><img src="assets/logo-mark.svg" alt=""><span class="ll-shine"></span></div><span class="ll-bar"></span></div>`;
@@ -4466,6 +4471,19 @@ function startHeroClock() {
     if (d && d.textContent !== day) d.textContent = day;
     const g = document.getElementById('hero-greet'); const gr = greeting();
     if (g && g.textContent !== gr) g.textContent = gr;
+  }, 1000);
+}
+
+// live clock in the side menu (hidden on the dashboard, see route())
+let sideClockTimer = null;
+function startSideClock() {
+  clearInterval(sideClockTimer);
+  sideClockTimer = setInterval(() => {
+    const c = document.getElementById('side-time');
+    if (!c) { clearInterval(sideClockTimer); sideClockTimer = null; return; }
+    c.textContent = heroTime();
+    const d = document.getElementById('side-day'); const day = heroDay();
+    if (d && d.textContent !== day) d.textContent = day;
   }, 1000);
 }
 
