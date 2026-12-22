@@ -1262,3 +1262,48 @@ html[data-theme="dark"] .dash .dv-ring::before { background: radial-gradient(cir
   .dash .tilt { transform: none !important; } .dash .tilt::after, .dash .dv-ring::before { display: none; }
   .val-cols .vc-bar { box-shadow: none; animation: none; }
 }
+
+/* =====================================================================
+   مدينة القسائم المجسّمة (لوحة المؤشرات)
+   ===================================================================== */
+.city { --c-ink: #06264e; --c-pill: rgba(255,255,255,.65); --c-pin: rgba(255,255,255,.95); --c-pin-ink: #0b2c58; --c-pin-line: rgba(11,58,117,.14);
+  position: relative; z-index: 1; height: clamp(520px, 74vh, 760px); margin-bottom: 18px; border-radius: 24px; overflow: hidden; border: 1px solid #dccfb2; isolation: isolate;
+  background: linear-gradient(#9fd0ee 0, #cfe6f0 30%, #f3ead6 62%, #efe2c6); box-shadow: 0 26px 50px -28px rgba(11, 58, 117, .7); }
+.city.night { --c-ink: #fff; --c-pill: rgba(255,255,255,.13); --c-pin: rgba(6,26,56,.9); --c-pin-ink: #fff; --c-pin-line: rgba(130,180,255,.35);
+  border-color: #16355f; background: radial-gradient(80% 70% at 50% 35%, #1b4480, #0a2347 55%, #041329); }
+.city-canvas { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: pan-y; cursor: grab; }
+.city-canvas:active { cursor: grabbing; }
+.city-pins { position: absolute; inset: 0; pointer-events: none; opacity: 0; transition: opacity .4s; }
+.city.ready .city-pins { opacity: 1; }
+.city-pin { position: absolute; top: 0; left: 0; visibility: hidden; pointer-events: none; cursor: pointer; padding: 4px 11px 5px; border-radius: 12px; border: 1px solid var(--c-pin-line);
+  background: var(--c-pin); color: var(--c-pin-ink); box-shadow: 0 8px 18px -8px rgba(0, 20, 60, .55); font-size: calc(12px * var(--fs, 1)); line-height: 1.35; text-align: center; white-space: nowrap; }
+.city-pin.show { visibility: visible; pointer-events: auto; }
+.city-pin b { display: block; font-size: calc(13.5px * var(--fs, 1)); font-variant-numeric: tabular-nums; }
+.city-pin.on { background: linear-gradient(120deg, #0b3a75, #1a7fd6); color: #fff; border-color: transparent; }
+.city-pin:focus-visible { outline: 3px solid #1a8cff; outline-offset: 2px; }
+.city-hello { position: absolute; top: 20px; inset-inline-start: 26px; z-index: 2; color: var(--c-ink); pointer-events: none; }
+.city-hello h1 { margin: 8px 0 2px; font-size: calc(26px * var(--fs, 1)); }
+.city-hello p { margin: 0; opacity: .9; font-variant-numeric: tabular-nums; }
+.dash .city .hero-date { background: var(--c-pill); color: var(--c-ink); border-color: transparent; opacity: 1; }
+.city-key { position: absolute; bottom: 14px; inset-inline-start: 20px; z-index: 2; pointer-events: none; padding: 5px 14px; border-radius: 999px; background: var(--c-pin); color: var(--c-pin-ink); font-size: calc(12.5px * var(--fs, 1)); }
+.city-det { position: absolute; bottom: 16px; inset-inline-end: 16px; z-index: 4; width: 272px; padding: 14px 17px 16px; border-radius: 18px; background: var(--surface); color: var(--text); border: 1px solid var(--border); box-shadow: 0 24px 44px -20px rgba(0, 25, 60, .6); }
+.city-det[hidden] { display: none; }
+.city-det h3 { margin: 0; padding-inline-end: 26px; font-size: calc(15.5px * var(--fs, 1)); color: var(--primary); }
+.city-det small { color: var(--muted); }
+.city-det dl { display: grid; grid-template-columns: auto auto; gap: 4px 10px; margin: 9px 0 0; font-size: calc(13.5px * var(--fs, 1)); }
+.city-det dt { color: var(--muted); }
+.city-det dd { margin: 0; text-align: end; font-weight: 700; font-variant-numeric: tabular-nums; }
+.city-det .btn { display: block; margin-top: 12px; text-align: center; }
+.city-x { position: absolute; top: 8px; inset-inline-end: 8px; width: 30px; height: 30px; border: 0; border-radius: 50%; background: transparent; color: var(--muted); cursor: pointer; }
+.city-x:hover { background: rgba(var(--primary-rgb), .1); }
+body:has(.city) .bg-mark { z-index: 0; }
+@media screen and (max-width: 760px) {
+  .city { height: 500px; border-radius: 18px; }
+  .city-hello { top: 14px; inset-inline-start: 16px; }
+  .city-hello h1 { font-size: calc(20px * var(--fs, 1)); margin-top: 6px; }
+  .city-hello p { font-size: calc(13px * var(--fs, 1)); }
+  .city-pin { padding: 2px 8px 3px; font-size: calc(10.5px * var(--fs, 1)); }
+  .city-pin b { font-size: calc(11.5px * var(--fs, 1)); }
+  .city-det { inset-inline: 10px; bottom: 10px; width: auto; }
+}
+@media print { .city { display: none !important; } }
