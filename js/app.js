@@ -122,7 +122,7 @@ const reportTabs = () => REPORT_TABS.filter((k) => can(`view_rep_${k}`) && (k !=
 // Purchase orders data (same rule as public.can_read_po in the database): the orders page, or work / reports built on it
 const canReadPo = () => can('view_orders') || can('price') || can('mprice') || canSupStatement()
   || (can('view_reports') && ['item', 'consumption', 'units', 'purchases', 'payments', 'returns', 'transport', 'monthly'].some((k) => can(`view_rep_${k}`)));
-const canView = (page) => page === 'settings' || (page === 'dashboard' ? can('view_dashboard') : (page === 'audit' ? state.profile?.role === 'admin' : page === 'users' ? can('users') : page === 'reports' ? can('view_reports') && reportTabs().length > 0 : can(`view_${page === 'rfq' ? 'requests' : page === 'returns' ? 'orders' : page}`)));
+const canView = (page) => !['u', 'labels'].includes(page) && (page === 'settings' || (page === 'dashboard' ? can('view_dashboard') : (page === 'audit' ? state.profile?.role === 'admin' : page === 'users' ? can('users') : page === 'reports' ? can('view_reports') && reportTabs().length > 0 : can(`view_${page === 'rfq' ? 'requests' : page === 'returns' ? 'orders' : page}`))));
 
 function toast(msg, isError = false) {
   const el = document.createElement('div');
@@ -1312,7 +1312,7 @@ const ROUTES = {
   dashboard: pageDashboard, buildings: pageBuildings, stock: pageStock, movements: pageMovements, items: pageItems,
   categories: pageCategories, warehouses: pageWarehouses, suppliers: pageSuppliers,
   requests: pageRequests, mrequests: (el, id) => pageRequests(el, id, 'maintenance'), orders: pageOrders, returns: pageReturnDetail, reports: pageReports, users: pageUsers, rfq: pageRfq, audit: pageAudit,
-  settings: pageSettings,
+  settings: pageSettings, u: pageUnitSticker, labels: pageUnitLabels,
 };
 
 async function route() {
@@ -1324,7 +1324,9 @@ async function route() {
   // a page the account can't open → its first allowed page (the dashboard, unless hidden by permissions)
   // صفحة طلب واحد: تُفتح من أي رابط (طلبات المقاولات أو الصيانة) إذا كان للحساب أحد القسمين — الصفحة تعرض نوع الطلب نفسه
   const prDoc = id && ['requests', 'mrequests'].includes(name) && (canOpen('requests') || canOpen('mrequests'));
-  const page = ROUTES[name] && (canOpen(name) || prDoc) ? name : homePage();
+  // ملصق الوحدة يفتح لأي حساب مفعّل، وصفحة طباعة الملصقات لمن يرى القسائم
+  const sticker = id && ((name === 'u' && state.profile.active) || (name === 'labels' && canOpen('buildings')));
+  const page = ROUTES[name] && (canOpen(name) || prDoc || sticker) ? name : homePage();
   $$('[data-nav]').forEach((a) => a.classList.toggle('active', a.dataset.nav === page));
   // الساعة في القائمة تظهر في كل الصفحات ما عدا لوحة المؤشرات (فيها ساعتها الخاصة)
   const sc = $('#side-clock');
@@ -2259,6 +2261,7 @@ async function pageBuildingDetail(el, id) {
     <div class="card" id="tab-units">
       <div class="card-pad no-print btn-row" style="padding-bottom:0">
         ${can('buildings') ? `<button class="btn primary sm" data-act="unit">+ ${esc(t('add_bunit'))}</button>` : ''}
+        ${units.length ? `<a class="btn sm" href="#/labels/${b.id}">🏷 ${esc(t('unit_labels'))}</a>` : ''}
         <button class="btn sm" data-act="units-tpl">⤓ ${esc(t('dl_template'))}</button>
         ${can('buildings') ? `<button class="btn sm" data-act="units-imp">⤒ ${esc(t('upload_template'))}</button>` : ''}
       </div>
@@ -2328,6 +2331,80 @@ async function pageBuildingDetail(el, id) {
       }
     } catch (e) { toast(errMsg(e), true); }
   }; });
+}
+
+// =====================================================================
+//  ملصق الوحدة: رمز مربع على باب كل وحدة، يفتح طلب صيانة معبّأً بالقسيمة والوحدة
+// =====================================================================
+// الرابط المطبوع في الرمز: ثابت لأنه يبقى على الأبواب (#/u/رقم الوحدة)
+const stickerUrl = (u) => `${location.origin}${location.pathname.replace(/index\.html$/, '')}#/u/${u.id}`;
+
+// "الدور: سرداب"، وبدون تكرار إذا كان الاسم يبدأ بكلمة الدور
+const floorText = (u) => (String(u.floor).startsWith(t('floor')) ? u.floor : `${t('floor')}: ${u.floor}`);
+
+async function pageUnitSticker(el, id) {
+  const uid = /^\d+$/.test(id) ? Number(id) : null;
+  const unit = uid ? await q(sb.from('building_units').select('*').eq('id', uid).maybeSingle()) : null;
+  const building = unit && state.refs.buildings.find((x) => x.id === unit.building_id);
+  // وحدة محذوفة، أو قسيمة غير مسموحة لهذا الحساب
+  if (!building) { el.innerHTML = `<div class="notice danger">${esc(t('sticker_unknown'))}</div>`; return; }
+  const allowed = can('mpr') && building.warehouse_id;
+  el.innerHTML = `
+    <div class="card card-pad sticker-card">
+      <h1>${esc(nm(building))}</h1>
+      <div class="sticker-unit">${esc(utLabel(unit.unit_type))} ${esc(unit.unit_no)}</div>
+      ${unit.floor ? `<div class="muted">${esc(floorText(unit))}</div>` : ''}
+      ${allowed ? `<button class="btn primary" id="sticker-new">+ ${esc(t('new_mrequest'))}</button>`
+    : `<div class="notice danger">${esc(t('sticker_no_perm'))}</div>`}
+    </div>`;
+  if (!allowed) return;
+  const open = () => newRequestDialog({ kind: 'maintenance', sticker: { unit, building } });
+  $('#sticker-new', el).onclick = open;
+  open();
+}
+
+const LABELS_PER_PAGE = 8;
+async function pageUnitLabels(el, id) {
+  const b = state.refs.buildings.find((x) => x.id === Number(id));
+  if (!b) { location.hash = '#/buildings'; return; }
+  const [units, { qrcode }] = await Promise.all([
+    q(sb.from('building_units').select('*').eq('building_id', b.id).order('id')),
+    import('./qrcode.js'),
+  ]);
+  const floors = [...new Set(units.map((u) => u.floor).filter(Boolean))];
+  el.innerHTML = `
+    <div class="page-head no-print"><a class="btn" href="#/buildings/${b.id}">${state.lang === 'ar' ? '→' : '←'} ${esc(t('back'))}</a>
+      <h1>${esc(t('unit_labels'))} — ${esc(nm(b))}</h1>
+      <div class="btn-row"><button class="btn primary" id="labels-print">🖨 ${esc(t('print'))}</button></div></div>
+    <div class="toolbar no-print"><select id="labels-pick" aria-label="${esc(t('bunits'))}">
+      <option value="">${esc(t('all_units'))} (${units.length})</option>
+      ${floors.length ? `<optgroup label="${esc(t('floor'))}">${floors.map((f, i) => `<option value="f${i}">${esc(f)}</option>`).join('')}</optgroup>` : ''}
+      <optgroup label="${esc(t('bunit'))}">${units.map((u) => `<option value="u${u.id}">${esc(unitLabel(u))}</option>`).join('')}</optgroup>
+    </select></div>
+    <div class="labels" id="labels"></div>`;
+  const qrSvg = (u) => {
+    const code = qrcode(0, 'Q');   // Q: يُقرأ حتى لو تلف جزء من الملصق
+    code.addData(stickerUrl(u)); code.make();
+    return code.createSvgTag({ cellSize: 4, margin: 16, scalable: true });
+  };
+  const label = (u) => `<div class="unit-label">
+      <div class="ul-qr">${qrSvg(u)}</div>
+      <div class="ul-text"><img src="${LOGO.dark}" alt="">
+        <span class="ul-plot">${esc(nm(b))}</span>
+        <strong class="${String(u.unit_no).length > 6 ? 'long' : ''}"><small>${esc(utLabel(u.unit_type))}</small> <bdi>${esc(u.unit_no)}</bdi></strong>
+        ${u.floor ? `<span>${esc(floorText(u))}</span>` : ''}
+        <em>${esc(t('sticker_scan'))}</em></div></div>`;
+  const draw = () => {
+    const v = $('#labels-pick', el).value;
+    const list = units.filter((u) => !v || (v[0] === 'f' ? u.floor === floors[Number(v.slice(1))] : u.id === Number(v.slice(1))));
+    const pages = [];
+    for (let i = 0; i < list.length; i += LABELS_PER_PAGE) pages.push(list.slice(i, i + LABELS_PER_PAGE));
+    $('#labels', el).innerHTML = pages.map((p) => `<div class="labels-page">${p.map(label).join('')}</div>`).join('')
+      || `<div class="empty">${esc(t('bunits_empty'))}</div>`;
+  };
+  $('#labels-pick', el).onchange = draw;
+  $('#labels-print', el).onclick = () => window.print();
+  draw();
 }
 
 // =====================================================================
@@ -3904,7 +3981,9 @@ const canCopyPr = (r) => r.status !== 'draft' && (copyIsStore(r) ? can('pr_store
 // طلب شراء جديد: العادي للقسائم (بدون تخزين)، و"طلب شراء للمخزن" للمخازن (يُخزَّن) — نفس المراحل
 // "حفظ الطلب" يحفظه مسودة لا يراها غير صاحبها، ويُعدَّل بنفس النافذة (draft) ثم يُقدَّم
 // "تكرار الطلب" (copy): طلب جديد معبّأ بأصناف طلب سابق وكمياته ووجهته، يراجعه المستخدم ثم يقدّمه (بدون أسعار أو مورد)
-async function newRequestDialog({ store = false, draft = null, copy = null, kind = 'contracting' } = {}) {
+// "ملصق الوحدة" (sticker): طلب صيانة على وحدة الملصق، القسيمة والوحدة ثابتتان، والمشكلة إلزامية والأصناف اختيارية
+// (مسؤول مشتريات الصيانة يضيف الأصناف عند التسعير)
+async function newRequestDialog({ store = false, draft = null, copy = null, kind = 'contracting', sticker = null } = {}) {
   if (draft) { store = !draft.direct_unit; kind = prKind(draft.request_type); }
   if (copy) { store = copyIsStore(copy); kind = prKind(copy.request_type); }
   const from = draft ?? copy;   // مصدر التعبئة
@@ -3943,15 +4022,19 @@ async function newRequestDialog({ store = false, draft = null, copy = null, kind
     body: `${copy ? `<div class="notice">${esc(t('repeat_hint'))}</div>` : ''}
       ${stopped.length ? `<div class="notice danger">${esc(t('repeat_stopped'))}: ${esc(stopped.map((l) => nm(l.items)).join('، '))}</div>` : ''}
       <div class="form-grid">
-        <label class="field req"><span>${esc(t(store ? 'warehouse' : 'building'))}</span><select name="warehouse_id" required>${whOptions({ empty: '—', only: store ? undefined : 'site', selected: from?.warehouse_id })}</select></label>
-        ${store ? '' : unitFieldHtml()}
+        ${sticker ? `<div class="field full"><strong>${esc(nm(sticker.building))} — ${esc(unitLabel(sticker.unit))}</strong>
+          <input type="hidden" name="warehouse_id" value="${sticker.building.warehouse_id}"><input type="hidden" name="unit_id" value="${sticker.unit.id}"></div>
+        <label class="field full req"><span>${esc(t('sticker_problem'))}</span><textarea name="notes" rows="3" required placeholder="${esc(t('sticker_problem_ph'))}"></textarea></label>`
+    : `<label class="field req"><span>${esc(t(store ? 'warehouse' : 'building'))}</span><select name="warehouse_id" required>${whOptions({ empty: '—', only: store ? undefined : 'site', selected: from?.warehouse_id })}</select></label>
+        ${store ? '' : unitFieldHtml()}`}
         <div class="field"><span>${esc(t('req_type'))}</span><div style="padding:8px 0">${rtBadge(kind)}</div></div>
         <label class="field"><span>${esc(t('needed_by'))}</span><input type="date" name="needed_by" value="${esc(draft?.needed_by ?? '')}"></label>
-        <label class="field full"><span>${esc(t('notes'))}</span><input name="notes" value="${esc(draft?.notes ?? '')}"></label></div>
-      <h3>${esc(t('lines'))}</h3>${linesEditorHtml(false)}`,
+        ${sticker ? '' : `<label class="field full"><span>${esc(t('notes'))}</span><input name="notes" value="${esc(draft?.notes ?? '')}"></label>`}</div>
+      <h3>${esc(t(sticker ? 'sticker_items' : 'lines'))}</h3>${linesEditorHtml(false)}`,
     submitLabel: t('submit_request'),
     onOpen: (form, close) => {
       getLines = initLinesEditor(form, false, fromLines.map((l) => ({ item_id: l.item_id, quantity: l.quantity, unit: l.unit })));
+      if (sticker) { wCheck = bindWarrantyWarn(form, () => form.unit_id.value, () => getLines()); return; }
       // زر "حفظ الطلب" بجانب "تقديم الطلب": يحفظ بدون تقديم ولا يحتاج كل الحقول
       const sub = $('button[type=submit]', form);
       const keep = document.createElement('button');
@@ -3970,7 +4053,9 @@ async function newRequestDialog({ store = false, draft = null, copy = null, kind
     },
     onSubmit: async (form) => {
       const lines = getLines();
-      if (!lines.length) { toast(t('err_NEED_LINES'), true); return false; }
+      // صنف بدون كمية لا يُحفظ، فننبّه بدل أن يضيع
+      if (sticker && $$('#lines tr', form).some((tr) => $('[name=litem]', tr).value && !(Number($('[name=lqty]', tr).value) > 0))) { toast(t('draft_need_qty'), true); return false; }
+      if (!lines.length && !sticker) { toast(t('err_NEED_LINES'), true); return false; }
       if (!wCheck()) return false;
       return save(form, 'submitted', lines);
     },
