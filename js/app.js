@@ -3126,9 +3126,11 @@ async function pageDashboard(el) {
   supEnts.forEach((e) => netBy.set(e.sid, (netBy.get(e.sid) ?? 0) + e.due - e.our));
   // a supplier's details page (its account statement), when the account can open it
   const supHref = (id) => (id && canBalance() && canOpen('suppliers') ? `#/suppliers/${id}` : '');
+  // علينا: the full statement (unpaid orders included) — the prepaid balance page has no orders, so it would look empty
+  const dueHref = (id) => (id && canView('reports') && reportTabs().includes('suppliers') ? `#/reports/suppliers/${id}` : supHref(id));
   const balFmt = (v) => (Math.abs(v) < 0.0005 ? money(0) : `${money(Math.abs(v))} ${t(v > 0 ? 'ss_due' : 'ss_our')}`);
   const balRows = [...netBy].filter(([, v]) => Math.abs(v) >= 0.0005).sort((a, b) => Math.abs(b[1]) - Math.abs(a[1]))
-    .map(([id, v]) => ({ label: supName(id), v, cls: v > 0 ? 'due' : 'our', tip: `${supName(id)}: ${balFmt(v)}`, href: supHref(id) }));
+    .map(([id, v]) => ({ label: supName(id), v, cls: v > 0 ? 'due' : 'our', tip: `${supName(id)}: ${balFmt(v)}`, href: v > 0 ? dueHref(id) : supHref(id) }));
   const showSpend = canView('orders'), showBal = canBalance();
   // most ordered-from suppliers (by number of POs) & most requested plots (by number of PRs)
   const cnt = (n, u) => `${num(n, 0)} ${t(u)}`;
@@ -5382,6 +5384,8 @@ async function pageReports(el, tab = 'valuation') {
   const first = new Date(); first.setDate(1);
   const preset = ['units', 'suppliers', 'item'].includes(tab) ? (state.repPreset || {}) : {};
   state.repPreset = null;
+  // #/reports/suppliers/<id>: opens the statement of that supplier
+  if (tab === 'suppliers' && !preset.s) preset.s = Number(location.hash.split('/')[3]) || null;
   $('#rep-filters', el).innerHTML = `<div class="toolbar">
     ${tab === 'item' ? `<select id="ritem" data-kind="item">${options(state.refs.items, { label: itemLabel, selected: preset.i, empty: `${t('item')}: ${t('all')}` })}</select>` : ''}
     ${tab === 'units' ? `<select id="ubld">${options(state.refs.buildings, { label: (b) => `${b.code} — ${nm(b)}`, selected: preset.b, empty: `— ${t('choose_plot')} —` })}</select>
