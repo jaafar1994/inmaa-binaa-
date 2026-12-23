@@ -6528,8 +6528,12 @@ function permProposalRow(u, p) {
 async function permProposalsDialog() {
   const [users, props] = await Promise.all([
     q(sb.from('profiles').select('id, full_name, email, role, perms, building_ids, active').neq('role', 'admin').order('created_at')),
-    q(sb.from('perm_proposals').select('user_id, role, perms, building_ids, note')),
+    q(sb.from('perm_proposals').select('user_id, role, perms, building_ids, note, created_at')),
   ]);
+  // حساب عدّله المدير بيده بعد إنشاء اقتراحه: لا يُحدَّد تلقائياً، حتى لا يستبدل الاقتراح تعديله
+  const edits = props.length ? await q(sb.from('audit_log').select('record_id, created_at, changed').eq('table_name', 'profiles').eq('action', 'update')
+    .in('record_id', props.map((p) => p.user_id)).overlaps('changed', ['perms', 'building_ids', 'role'])) : [];
+  const byHand = new Set(props.filter((p) => edits.some((e) => e.record_id === p.user_id && new Date(e.created_at) > new Date(p.created_at))).map((p) => p.user_id));
   const by = new Map(props.map((p) => [p.user_id, p]));
   const list = users.map((u) => permProposalRow(u, by.get(u.id))).sort((a, b) => b.changed - a.changed);
   const some = list.some((r) => r.changed);
@@ -6540,11 +6544,12 @@ async function permProposalsDialog() {
     const own = plots.length > 0 || needPlots;
     const role = t(`role_${u.role}`);
     return `<div class="pp-card ${changed ? 'changed' : ''}">
-      <label class="pp-head">${changed ? `<input type="checkbox" name="pp_${u.id}" ${needPlots ? 'disabled' : 'checked'}>` : ''}
+      <label class="pp-head">${changed ? `<input type="checkbox" name="pp_${u.id}" ${needPlots ? 'disabled' : byHand.has(u.id) ? '' : 'checked'}>` : ''}
         <span class="pp-name"><b>${esc(u.full_name || showLogin(u.email))}</b>
           <small>${esc(changed && p.role !== u.role ? `${role} ← ${t(`role_${p.role}`)}` : role)}${u.active ? '' : ` · ${esc(t('pp_inactive'))}`}</small></span>
+        ${changed && byHand.has(u.id) ? `<span class="badge info">✋ ${esc(t('pp_by_hand'))}</span>` : ''}
         <span class="badge ${changed ? 'warn' : 'ok'}">${esc(t(changed ? 'pp_changes' : 'pp_same'))}</span></label>
-      ${changed ? `<div class="pp-diffs">${chips(stop, 'stop', 'pp_stop')}${chips(add, 'add', 'pp_add', own)}</div>${needPlots ? `<div class="pp-plots all">🏢 ${esc(t('pp_need_plots'))}</div>` : plotsChanged ? `<div class="pp-plots">🏢 <b>${esc(t('pp_plots'))}</b> ${esc(plotNames(plots))}</div>` : ''}${p.note ? `<div class="hint">${esc(p.note)}</div>` : ''}` : ''}
+      ${changed ? `<div class="pp-diffs">${chips(stop, 'stop', 'pp_stop')}${chips(add, 'add', 'pp_add', own)}</div>${needPlots ? `<div class="pp-plots all">🏢 ${esc(t('pp_need_plots'))}</div>` : plotsChanged ? `<div class="pp-plots">🏢 <b>${esc(t('pp_plots'))}</b> ${esc(plotNames(plots))}</div>` : ''}${byHand.has(u.id) ? `<div class="hint">${esc(t('pp_by_hand_hint'))}</div>` : ''}${p.note ? `<div class="hint">${esc(p.note)}</div>` : ''}` : ''}
       <details><summary>${esc(t(changed ? 'pp_all_after' : 'pp_all_now'))} (${next.size})</summary>
         ${next.size ? `<ul class="pp-all">${[...next].map((k) => `<li>${esc(permFullLabel(k, own))}</li>`).join('')}</ul>` : `<p class="muted">${esc(t('pp_none'))}</p>`}</details></div>`;
   };
