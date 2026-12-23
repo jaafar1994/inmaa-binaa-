@@ -31,6 +31,8 @@ revoke execute on function public.set_doc_number() from public, anon, authentica
 do $$
 declare r record; i int := 0; yr text := ''; old_no text; new_no text;
 begin
+  -- بعد فصل الترقيم حسب النوع (pr_type_numbering.sql) لا يُعاد الترقيم القديم
+  if exists (select 1 from public.purchase_requests where number ~ '^(MNT|CONT)-') then return; end if;
   perform pg_advisory_xact_lock(hashtext('pr_number'));
   perform set_config('app.pr_transition', 'on', true);
   for r in select id, number, created_at from public.purchase_requests order by created_at, id loop
