@@ -3,6 +3,7 @@ import { SUPABASE_URL, SUPABASE_ANON_KEY, COMPANY_NAME, SYSTEM_NAME, LOGO, CURRE
 import { dict } from './i18n.js';
 import { buildXlsx } from './xlsx.js';
 import { itemArt } from './rfq-art.js';
+import { PERM_SECTIONS, PERM_KEYS, permItem, permNeeds, makePerms } from './perms.js';
 import { readSpreadsheet, mapColumns, normalizeHeader } from './import.js';
 
 // =====================================================================
@@ -100,20 +101,15 @@ const PERMS = {
 function permDefault(role, key) {
   if (role === 'admin') return true;
   if (key.startsWith('view_')) return true;
-  // "control" (edit) of a section follows its "entry" permission unless set on its own
-  if (key.endsWith('_edit')) return permDefault(role, key.slice(0, -5));
   if (key === 'see_all_pr' || key === 'see_all_mpr') return role !== 'requester';
   return (PERMS[key] ?? []).includes(role);
 }
-// Effective permission: the admin's per-account override, otherwise the role default
+const perms = makePerms(permDefault);
+// Effective permission: the admin's per-account setting, the permission it was split from, then the role default
 const can = (p) => {
   const pr = state.profile;
   if (!pr || !pr.active) return false;
-  if (pr.role === 'admin') return true;
-  const o = pr.perms?.[p];
-  if (typeof o === 'boolean') return o;
-  const ob = p.endsWith('_edit') ? pr.perms?.[p.slice(0, -5)] : undefined;
-  return typeof ob === 'boolean' ? ob : permDefault(pr.role, p);
+  return perms.eff(pr.role, pr.perms, p);
 };
 // Approval inbox only: the "purchase requests" page is hidden for the account, but it holds an approval
 // step (finance / general manager / purchasing) → it still sees the requests waiting for its action.
@@ -122,11 +118,15 @@ const canOpen = (page) => canView(page) || (page === 'requests' && prInboxOnly()
 // ---- نوع الطلب: المقاولات (الصلاحيات الحالية) والصيانة (صلاحيات ومراحل مستقلة) ----
 const isMaint = (rt) => rt === 'maintenance';
 const prKind = (rt) => (isMaint(rt) ? 'maintenance' : 'contracting');
-const M_KEYS = { pr: 'mpr', see_all_pr: 'see_all_mpr', price: 'mprice', rfq: 'mprice', gm: 'mgm', finance: 'mfinance' };
+const M_KEYS = { pr: 'mpr', see_all_pr: 'see_all_mpr', price: 'mprice', rfq: 'mrfq', gm: 'mgm', finance: 'mfinance',
+  price_final: 'mprice_final', invoice: 'minvoice', pay: 'mpay', del_pr: 'del_mpr' };
 const prKey = (rt, k) => (isMaint(rt) ? M_KEYS[k] ?? k : k);
 const canT = (rt, k) => can(prKey(rt, k));
+// الفاتورة والدفع: مستند الصيانة يقبل صلاحية الصيانة أو صلاحية أوامر الشراء (same as public.doc_perm)
+const canDoc = (rt, k) => can(k) || canT(rt, k);
+const canMoveAny = () => ['move_in', 'move_out', 'move_transfer', 'move_adjust'].some((k) => can(k));
 // «السعر والمورد في طلبات الصيانة» مخفيان عن الحساب (same rule as public.mprice_hidden in the database)
-const mpriceHidden = () => !['view_mprices', 'mprice', 'mprop', 'mgm', 'mfinance'].some((k) => can(k));
+const mpriceHidden = () => !['view_mprices', 'mrfq', 'mprice', 'mprop', 'mgm', 'mfinance', 'mprice_final', 'minvoice', 'mpay'].some((k) => can(k));
 const prPage = (rt) => (isMaint(rt) ? 'mrequests' : 'requests');
 const prPath = (rt, id) => `#/${prPage(rt)}${id ? `/${id}` : ''}`;
 // مراحل الطلب: [العنوان، المسؤول] — المقاولات 5 مراحل، والصيانة 6 (مسؤول قسم العقار بعد التسعير)
@@ -135,13 +135,13 @@ const prSteps = (rt) => (isMaint(rt) ? [1, 2, 3, 4, 5, 6].map((n) => [t(`mstep${
 // Each report tab has its own permission (view_rep_<tab>); the reports page shows only when one of them is allowed
 const REPORT_TABS = ['valuation', 'low', 'item', 'consumption', 'units', 'movements', 'purchases', 'payments', 'returns', 'suppliers', 'transport', 'monthly', 'plots', 'speed'];
 // supplier statement also needs the supplier-balance permission (it reads the prepayment ledger)
-const canSupStatement = () => can('suppliers') || can('po') || can('finance');
+const canSupStatement = () => can('sup_balance');
 // the receiving-speed report is for accounts that already read purchase orders; it does not open the orders by itself
 // reports made of purchase order rows; consumption and units can also run on totals (view_po_details off)
 const PO_REPORTS = ['item', 'purchases', 'payments', 'returns', 'transport', 'monthly', 'speed'];
 const reportTabs = () => REPORT_TABS.filter((k) => can(`view_rep_${k}`) && (k !== 'suppliers' || canSupStatement()) && (!PO_REPORTS.includes(k) || canReadPo()) && (k !== 'plots' || !mpriceHidden()));
 // Purchase orders data (same rule as public.can_read_po in the database): the orders page, or work / reports built on it
-const canReadPo = () => can('view_orders') || can('price') || can('mprice') || canSupStatement()
+const canReadPo = () => ['view_orders', 'po', 'price', 'price_final', 'mprice', 'mprice_final', 'invoice', 'pay', 'minvoice', 'mpay', 'sup_balance'].some((k) => can(k))
   || (can('view_reports') && can('view_po_details') && ['item', 'consumption', 'units', 'purchases', 'payments', 'returns', 'transport', 'monthly'].some((k) => can(`view_rep_${k}`)));
 const canView = (page) => page === 'settings' || (page === 'dashboard' ? can('view_dashboard') : (page === 'audit' ? state.profile?.role === 'admin' : page === 'users' ? can('users') : page === 'reports' ? can('view_reports') && reportTabs().length > 0 : page === 'rfq' ? can('view_requests') || can('view_mrequests') : can(`view_${page === 'returns' ? 'orders' : page}`)));
 
@@ -361,7 +361,7 @@ async function openInvoice(path) {
 }
 // Reads the invoice number from the form (files are saved by saveInvoiceFiles). Returns { invoice_no }
 function readInvoice(form) {
-  return { invoice_no: form.invoice_no.value.trim() || null };
+  return form.invoice_no ? { invoice_no: form.invoice_no.value.trim() || null } : {};
 }
 // يمنع تكرار رقم فاتورة المورد قبل الحفظ (قاعدة البيانات تمنعه أيضاً)
 async function checkInvoiceDup(form, supplierId, kind, id, requestId) {
@@ -379,6 +379,30 @@ const invoiceMeta = (rec) => {
   ${rec.invoice_no ? `${esc(t('invoice_no'))}: <strong>${esc(rec.invoice_no)}</strong>` : ''}
   ${fs.map((f, i) => `<button type="button" class="btn sm no-print proof-file" data-inv="${esc(f.path)}" title="${esc(f.name ?? '')}">📄 ${esc(`${t('view_invoice')}${fs.length > 1 ? ` ${i + 1}` : ''}`)}</button>`).join(' ')}</div>` : '';
 };
+
+// الفاتورة وحدها / الدفع وحده، لمن عنده هذه الصلاحية فقط (kind: pr | po)
+const docInvoiceDialog = (kind, rec) => openModal({
+  title: `📄 ${t('supplier_invoice')} — ${rec.number}`, body: invoiceFieldsHtml(rec),
+  onOpen: (form) => bindInvoiceFields(form),
+  onSubmit: async (form) => {
+    if (!(await checkInvoiceDup(form, rec.supplier_id, kind, rec.id, rec.request_id))) return false;
+    const no = form.invoice_no.value.trim();
+    if (no !== (rec.invoice_no ?? '')) await q(sb.rpc('set_invoice_no', { p_kind: kind, p_id: rec.id, p_no: no }));
+    await saveInvoiceFiles(form, kind, rec.id);
+    toast(t('saved'));
+    return true;
+  },
+});
+const docPaymentDialog = (kind, rec) => openModal({
+  title: `💳 ${t('payment')} — ${rec.number}`, body: paymentFieldsHtml(rec, { balance: kind === 'po' }),
+  onOpen: (form) => bindPaymentFields(form),
+  onSubmit: async (form) => {
+    if (!checkPayment(form)) return false;
+    await savePayment(form, kind, rec.id, rec);
+    toast(t('saved'));
+    return true;
+  },
+});
 
 // ---- Payment (الدفع): method, cheque number, paid / not paid ----
 const PAY_METHODS = ['cash', 'knet', 'cheque', 'transfer', 'link', 'balance'];
@@ -1507,7 +1531,7 @@ const colCls = (c) => [c.num ? 'num' : '', c.wrap || WRAP_COLS.includes(c.k) ? '
 async function crudPage(el, cfg) {
   const canWrite = can(cfg.perm);
   const canEdit = can(`${cfg.perm}_edit`);
-  const canDel = canEdit && can('delete');
+  const canDel = can(`del_${cfg.perm}`);
   const fetchRows = () => { const qb = sb.from(cfg.table).select(cfg.select || '*').order(cfg.order || 'id'); return q(cfg.filter ? cfg.filter(qb) : qb).then((r) => (cfg.order === 'sku' ? sortSku(r) : r)); };
   let rows = await fetchRows();
   let term = '';
@@ -1653,7 +1677,7 @@ async function supplierItemsDialog(sup) {
 }
 
 // ---- رصيدنا لدى المورد: deposits (prepayments) and withdrawals; never below zero ----
-const canBalance = () => can('suppliers') || can('po') || can('finance');
+const canBalance = () => can('sup_balance');
 async function supplierBalances() {
   if (!canBalance()) return new Map();
   return new Map((await q(sb.from('v_supplier_balance').select('supplier_id, balance'))).map((x) => [x.supplier_id, Number(x.balance || 0)]));
@@ -1666,7 +1690,7 @@ const DEP_METHODS = ['cash', 'knet', 'cheque', 'transfer', 'link'];
 // When a PO's supplier holds a balance: ask to pay it from the balance or by the other methods.
 // Returns 'balance' (paid from the balance), 'other', or null when there is nothing to ask.
 async function offerBalancePay(poId) {
-  if (!(can('po') || can('price')) || !canBalance()) return null;
+  if (!(can('pay') || can('mpay')) || !canBalance()) return null;
   try {
     const po = await q(sb.from('purchase_orders').select('id, number, supplier_id, paid, suppliers(name), discount, purchase_order_lines(quantity,unit_price)').eq('id', poId).single());
     if (po.paid) return null;
@@ -1742,7 +1766,7 @@ async function pageSupplierBalance(el, id) {
   const dep = rows.filter((r) => r.kind === 'deposit').reduce((a, r) => a + Number(r.amount), 0);
   const wd = rows.filter((r) => r.kind === 'withdraw').reduce((a, r) => a + Number(r.amount), 0);
   const bal = dep - wd;
-  const write = canBalance();
+  const write = can('sup_pay');
   const method = (r) => (r.payment_method ? `${t(`pm_${r.payment_method}`)}${r.cheque_no ? ` — ${r.cheque_no}` : ''}` : '');
   el.innerHTML = `
     <div class="page-head"><a class="btn no-print" href="#/suppliers">${state.lang === 'ar' ? '→' : '←'} ${esc(t('back'))}</a>
@@ -1911,7 +1935,7 @@ function unitTypeOptions(current) {
   const all = allUnitTypes();
   const list = all.includes(v) ? all : [...all, v]; // keep an older type when editing
   return list.map((x) => `<option value="${esc(x)}" ${x === v ? 'selected' : ''}>${esc(utLabel(x))}</option>`).join('')
-    + (can('buildings') || can('buildings_edit') ? `<option value="${ADD_UTYPE}">➕ ${esc(t('qa_add_utype'))}</option>` : '');
+    + (can('units_add') || can('units_edit') ? `<option value="${ADD_UTYPE}">➕ ${esc(t('qa_add_utype'))}</option>` : '');
 }
 async function quickAddUnitType() {
   return openModal({
@@ -1977,8 +2001,8 @@ async function unitForm(b, u = null) {
 async function warrantyList(b, u) {
   for (;;) {
     const ws = unitWarranties(u.id);
-    const canW = can('buildings');
-    const canE = can('buildings_edit');
+    const canW = can('warranty_add');
+    const canE = can('warranty_edit');
     let pick = null;
     await openModal({
       title: `${t('warranties')} — ${nm(b)} · ${t('bunit')} ${unitLabel(u)}`, wide: true, footer: true,
@@ -2054,8 +2078,8 @@ function warrantyForm(u, w = null) {
 async function unitItemsList(b, u) {
   for (;;) {
     const rows = unitBasicItems(u.id);
-    const canW = can('buildings');
-    const canE = can('buildings_edit');
+    const canW = can('units_add');
+    const canE = can('units_edit');
     let pick = null;
     await openModal({
       title: `${t('unit_items')} — ${nm(b)} · ${t('bunit')} ${unitLabel(u)}`, wide: true, footer: true,
@@ -2257,9 +2281,9 @@ async function pageBuildingDetail(el, id) {
       <h1>${esc(nm(b))} <small class="muted-code">${esc(b.code)}</small> ${bBadge(b.status)}</h1>
       <div class="btn-row">
         ${can('po') ? `<button class="btn" data-act="po">+ ${esc(t('po_for_site'))}</button>` : ''}
-        ${can('buildings') ? `<button class="btn" data-act="unit">+ ${esc(t('add_bunit'))}</button>` : ''}
+        ${can('units_add') ? `<button class="btn" data-act="unit">+ ${esc(t('add_bunit'))}</button>` : ''}
         ${can('buildings_edit') ? `<button class="btn" data-act="edit">${esc(t('edit'))}</button>` : ''}
-        ${can('delete') ? `<button class="btn danger" data-act="delete">${esc(t('delete'))}</button>` : ''}
+        ${can('del_buildings') ? `<button class="btn danger" data-act="delete">${esc(t('delete'))}</button>` : ''}
         ${seeOrders ? `<button class="btn" data-act="excel">⤓ ${esc(t('export_excel'))}</button>` : ''}
         <button class="btn" onclick="window.print()">${esc(t('print'))}</button>
       </div></div>
@@ -2294,9 +2318,9 @@ async function pageBuildingDetail(el, id) {
     </tbody>${spentPos.length ? `<tfoot><tr><td colspan="4">${esc(t('plot_spent'))}</td><td class="num">${esc(money(spent))}</td><td></td></tr></tfoot>` : ''}</table></div></div>
     <div class="card" id="tab-units">
       <div class="card-pad no-print btn-row" style="padding-bottom:0">
-        ${can('buildings') ? `<button class="btn primary sm" data-act="unit">+ ${esc(t('add_bunit'))}</button>` : ''}
+        ${can('units_add') ? `<button class="btn primary sm" data-act="unit">+ ${esc(t('add_bunit'))}</button>` : ''}
         <button class="btn sm" data-act="units-tpl">⤓ ${esc(t('dl_template'))}</button>
-        ${can('buildings') ? `<button class="btn sm" data-act="units-imp">⤒ ${esc(t('upload_template'))}</button>` : ''}
+        ${can('units_add') ? `<button class="btn sm" data-act="units-imp">⤒ ${esc(t('upload_template'))}</button>` : ''}
       </div>
       <div class="table-wrap"><table><thead><tr>
       <th class="ln">#</th><th>${esc(t('unit_no'))}</th><th>${esc(t('unit_type'))}</th><th>${esc(t('floor'))}</th>${noMoney ? '' : `<th class="num">${esc(t('unit_spent'))}</th>`}<th>${esc(t('warranties'))}</th><th>${esc(t('notes'))}</th><th></th></tr></thead><tbody>
@@ -2308,7 +2332,7 @@ async function pageBuildingDetail(el, id) {
         <td class="actions no-print"><button class="btn sm" data-uitems="${u.id}">🔧 ${esc(t('unit_items'))}${unitBasicItems(u.id).length ? ` (${unitBasicItems(u.id).length})` : ''}</button>
           <button class="btn sm" data-uwar="${u.id}">🛡 ${esc(t('warranties'))}</button>
           ${canView('reports') && reportTabs().includes('units') ? `<button class="btn sm primary" data-urep="${u.id}">▤ ${esc(t('unit_report'))}</button>` : ''}
-          ${can('buildings_edit') ? `<button class="btn sm" data-uedit="${u.id}">${esc(t('edit'))}</button>
+          ${can('units_edit') ? `<button class="btn sm" data-uedit="${u.id}">${esc(t('edit'))}</button>
           <button class="btn sm danger" data-udel="${u.id}">${esc(t('delete'))}</button>` : ''}</td></tr>`).join('')
         || `<tr><td colspan="99" class="empty">${esc(t('bunits_empty'))}</td></tr>`}
     </tbody></table></div></div>`;
@@ -2749,7 +2773,7 @@ function importUnits(b) {
         if (type === null) return { ...L, status: 'error', msg: `${t('imp_bad_unit_type')}: ${allUnitTypes().map(utLabel).join('، ')}` };
         const key = ukey(no, d.floor);
         L.existing = existing.get(key);
-        if (L.existing && !can('buildings_edit')) return { ...L, status: 'error', msg: t('imp_no_edit_perm') };
+        if (L.existing && !can('units_edit')) return { ...L, status: 'error', msg: t('imp_no_edit_perm') };
         L.status = L.existing ? 'update' : 'new';
         if (seen.has(key)) {
           const prev = seen.get(key);
@@ -2859,7 +2883,7 @@ function importStock() {
     },
     optionsHtml: `<div class="form-grid">
         <label class="field"><span>${esc(t('imp_mode'))}</span><select name="mode" data-reanalyze>
-          <option value="set">${esc(t('imp_mode_set'))}</option><option value="add">${esc(t('imp_mode_add'))}</option></select></label>
+          ${can('move_adjust') ? `<option value="set">${esc(t('imp_mode_set'))}</option>` : ''}${can('move_in') ? `<option value="add">${esc(t('imp_mode_add'))}</option>` : ''}</select></label>
         <label class="field"><span>${esc(t('imp_default_wh'))}</span><select name="defwh" data-reanalyze>${whOptions({ empty: '—', selected: firstMain?.id })}</select></label>
       </div>`,
     analyze: async (rows, form) => {
@@ -3288,7 +3312,7 @@ async function pageStock(el) {
   const rows = sortSku(await q(sb.from('v_stock').select('*').order('sku')));
   el.innerHTML = `
     <div class="page-head"><h1>${esc(t('stock'))}</h1>
-      ${can('move') ? `<button class="btn" id="xl-import">⤒ ${esc(t('upload_excel'))}</button>` : ''}<button class="btn" id="csv">${'⤓ ' + esc(t('export_excel'))}</button></div>
+      ${can('move_in') || can('move_adjust') ? `<button class="btn" id="xl-import">⤒ ${esc(t('upload_excel'))}</button>` : ''}<button class="btn" id="csv">${'⤓ ' + esc(t('export_excel'))}</button></div>
     <div class="card">
       <div class="toolbar">
         <input id="search" placeholder="${esc(t('search'))}">
@@ -3327,16 +3351,14 @@ async function pageStock(el) {
 //  Movements
 // =====================================================================
 async function pageMovements(el) {
-  const canMove = can('move');
   el.innerHTML = `
     <div class="page-head"><h1>${esc(t('movements'))}</h1>
-      ${canMove || can('pr_store') ? `<div class="btn-row">
+      ${canMoveAny() || can('pr_store') ? `<div class="btn-row">
         ${can('pr_store') ? `<button class="btn" id="pr-store">🛒 ${esc(t('pr_for_store'))}</button>` : ''}
-        ${canMove ? `
-        <button class="btn primary" data-mv="receipt">+ ${esc(t('new_receipt'))}</button>
-        <button class="btn" data-mv="issue">− ${esc(t('new_issue'))}</button>
-        <button class="btn" data-mv="transfer">⇄ ${esc(t('new_transfer'))}</button>
-        <button class="btn" data-mv="adjustment">± ${esc(t('new_adjustment'))}</button>` : ''}
+        ${can('move_in') ? `<button class="btn primary" data-mv="receipt">+ ${esc(t('new_receipt'))}</button>` : ''}
+        ${can('move_out') ? `<button class="btn" data-mv="issue">− ${esc(t('new_issue'))}</button>` : ''}
+        ${can('move_transfer') ? `<button class="btn" data-mv="transfer">⇄ ${esc(t('new_transfer'))}</button>` : ''}
+        ${can('move_adjust') ? `<button class="btn" data-mv="adjustment">± ${esc(t('new_adjustment'))}</button>` : ''}
       </div>` : ''}
     </div>
     <div class="card">
@@ -3574,10 +3596,10 @@ const prTotal = (lines) => lines.reduce((s2, l) => s2 + Number(l.quantity) * Num
 function myInbox(kind = 'contracting') {
   if (kind === 'maintenance') {
     return [...(can('mprice') ? ['submitted', 'returned'] : []), ...(can('mprop') ? ['priced'] : []), ...(can('mgm') ? ['prop_approved'] : []),
-      ...(can('mfinance') ? ['gm_approved'] : []), ...(can('mprice') ? ['fin_approved'] : [])];
+      ...(can('mfinance') ? ['gm_approved'] : []), ...(can('mprice_final') ? ['fin_approved'] : [])];
   }
   return [...(can('price') ? ['submitted', 'returned'] : []), ...(can('gm') ? ['priced'] : []),
-    ...(can('finance') ? ['gm_approved'] : []), ...(can('price') ? ['fin_approved'] : [])];
+    ...(can('finance') ? ['gm_approved'] : []), ...(can('price_final') ? ['fin_approved'] : [])];
 }
 const PR_SELECT = '*, warehouses(code,name_ar,name_en,kind), suppliers(name), requester:profiles!purchase_requests_requested_by_fkey(full_name)';
 
@@ -3812,7 +3834,7 @@ async function pageRfq(el, id) {
         ${(canR && open) || ownerEdit ? `<button class="btn" data-act="edit">✎ ${esc(t('edit'))}</button>` : ''}
         ${canR && canP && !r.pr_id ? `<button class="btn ${open ? '' : 'primary'}" data-act="to-pr">⇢ ${esc(t('rfq_to_pr'))}</button>` : ''}
         ${canR && !open ? `<button class="btn" data-act="reopen">${esc(t('rfq_reopen'))}</button>` : ''}
-        ${canR || ownerEdit || can('delete') ? `<button class="btn danger" data-act="del">${esc(t('delete'))}</button>` : ''}
+        ${canR || ownerEdit || canT(r.request_type, 'del_pr') ? `<button class="btn danger" data-act="del">${esc(t('delete'))}</button>` : ''}
         <button class="btn" onclick="window.print()">${esc(t('print'))}</button>
       </div></div>
     ${rfqStepper(r)}
@@ -4135,7 +4157,7 @@ async function pageRequestDetail(el, id) {
   r.purchase_request_events.sort((a, b) => a.id - b.id);
   // أوامر الشراء الصادرة من الطلب (أمر لكل مورد)
   const pos = ['ordered'].includes(r.status) || r.po_id
-    ? await q(sb.from('purchase_orders').select('id, number, status, supplier_id, suppliers(name)').eq('request_id', r.id).order('id')) : [];
+    ? await q(sb.from('purchase_orders').select('id, number, status, supplier_id, request_type, request_id, invoice_no, invoice_path, invoice_name, invoice_files, payment_method, cheque_no, paid, due_date, proof_path, proof_name, proof_files, suppliers(name)').eq('request_id', r.id).order('id')) : [];
   const po = pos.find((x) => x.id === r.po_id) ?? pos[0] ?? null;
   const s = r.status;
   const rt = r.request_type;
@@ -4148,7 +4170,11 @@ async function pageRequestDetail(el, id) {
   const canProp = maint && can('mprop') && s === 'priced';
   const canGM = canT(rt, 'gm') && s === (maint ? 'prop_approved' : 'priced');
   const canFin = canT(rt, 'finance') && s === 'gm_approved';
-  const canFinal = canT(rt, 'price') && s === 'fin_approved';
+  const canFinal = canT(rt, 'price_final') && s === 'fin_approved';
+  // الفاتورة والدفع: على الطلب قبل صدور الأمر، ثم على أمر الشراء (وتبقى هنا لمن لا تفتح له صفحة الأوامر)
+  const doc = pos.length ? (canView('orders') || !po ? null : { kind: 'po', rec: po }) : { kind: 'pr', rec: r };
+  const docRec = doc?.rec ?? r;
+  const docOpen = doc && !canPrice && !['draft', 'cancelled', 'rejected'].includes(s) && doc.rec.status !== 'cancelled';
   const lines = r.purchase_request_lines;
   const hasPrices = lines.some((l) => l.unit_price != null);
   // مورد كل بند: مورده الخاص أو مورد الطلب
@@ -4184,7 +4210,9 @@ async function pageRequestDetail(el, id) {
         ${s === 'draft' && mine ? `<button class="btn" data-act="draft-edit">✎ ${esc(t('edit_draft'))}</button>
           <button class="btn primary" data-act="draft-submit">${esc(t('submit_request'))}</button>
           <button class="btn danger" data-act="draft-del">✕ ${esc(t('delete_draft'))}</button>` : ''}
-        ${s === 'submitted' && (mine || can('delete')) ? `<button class="btn danger" data-act="cancel">${esc(t('cancel_request'))}</button>` : ''}
+        ${s === 'submitted' && (mine || canT(rt, 'del_pr')) ? `<button class="btn danger" data-act="cancel">${esc(t('cancel_request'))}</button>` : ''}
+        ${docOpen && canDoc(rt, 'invoice') ? `<button class="btn" data-act="invoice">📄 ${esc(t('supplier_invoice'))}</button>` : ''}
+        ${docOpen && canDoc(rt, 'pay') ? `<button class="btn" data-act="payment">💳 ${esc(t('payment'))}</button>` : ''}
         ${canCopyPr(r) ? `<button class="btn" data-act="copy">🔁 ${esc(t('repeat_request'))}</button>` : ''}
         ${PR_OPEN.includes(s) ? `<button class="btn" data-act="remind">⏰ ${esc(t('send_reminder'))}</button>` : ''}
         ${s === 'draft' ? '' : `<button class="btn wa-main" data-act="wa">📲 ${esc(t('whatsapp'))}</button>`}
@@ -4207,8 +4235,8 @@ async function pageRequestDetail(el, id) {
       ${r.warehouses?.kind === 'site' ? `<div><small>${esc(t('pr_dest'))}</small>${esc(destText(r))}</div>` : ''}
       <div><small>${esc(t('needed_by'))}</small>${esc(dt(r.needed_by) || '—')}</div>
       ${masked ? '' : `<div><small>${esc(t('supplier'))}</small>${multiSup ? esc(supIds.map((x) => supNameOf(x) || '—').join('، ')) : esc(r.suppliers?.name ?? '—')}</div>`}
-      ${invoiceMeta(r)}
-      ${r.payment_method || r.paid || r.due_date || proofFiles(r).length ? paymentMeta(r) : ''}
+      ${invoiceMeta(docRec)}
+      ${docRec.payment_method || docRec.paid || docRec.due_date || proofFiles(docRec).length ? paymentMeta(docRec) : ''}
       ${r.notes ? `<div><small>${esc(t('notes'))}</small>${esc(r.notes)}</div>` : ''}
     </div></div>
 
@@ -4225,8 +4253,8 @@ async function pageRequestDetail(el, id) {
           <option value="store" ${destNow === 'store' ? 'selected' : ''}>${esc(t('dest_store'))}</option>
         </select></label>` : isSite ? `<label class="field"><span>${esc(t('pr_dest'))}</span><input value="${esc(destText(r))}" disabled title="${esc(t('dest_admin_only'))}"><small class="hint">🔒 ${esc(t('dest_admin_only'))}</small></label>` : ''}
       </div>
-      ${invoiceFieldsHtml(r)}
-      ${paymentFieldsHtml(r)}
+      ${canDoc(rt, 'invoice') ? invoiceFieldsHtml(r) : ''}
+      ${canDoc(rt, 'pay') ? paymentFieldsHtml(r) : ''}
       <p class="hint" style="margin:12px 0 6px">${esc(t('line_sup_hint'))}</p>
       ${linesEditorHtml(true, { lineSup: true })}
       ${discountFieldHtml(r)}
@@ -4351,6 +4379,8 @@ async function pageRequestDetail(el, id) {
       if (poId) await offerBalancePay(poId); if (poId) location.hash = `#/orders/${poId}`; else refresh();
     } catch (e) { toast(errMsg(e), true); }
   });
+  $('[data-act=invoice]', el)?.addEventListener('click', async () => { if (await docInvoiceDialog(doc.kind, doc.rec)) refresh(); });
+  $('[data-act=payment]', el)?.addEventListener('click', async () => { if (await docPaymentDialog(doc.kind, doc.rec)) refresh(); });
   $('[data-act=cancel]', el)?.addEventListener('click', async () => {
     if (!(await confirmBox(`${t('cancel_request')}?`))) return;
     try { await act('cancel'); refresh(); } catch (e) { toast(errMsg(e), true); }
@@ -4586,8 +4616,8 @@ function orderForm(po = null, preset = {}) {
         ${reqTypeField(po?.request_type ?? preset.request_type ?? '', !po?.request_id)}
         <label class="field req"><span>${esc(t('order_date'))}</span><input type="date" name="order_date" value="${esc(po?.order_date ?? today())}" required></label>
         <label class="field full"><span>${esc(t('notes'))}</span><input name="notes" value="${esc(po?.notes ?? '')}"></label></div>
-      ${invoiceFieldsHtml(po ?? {})}
-      ${paymentFieldsHtml(po ?? {})}
+      ${canDoc(po?.request_type, 'invoice') ? invoiceFieldsHtml(po ?? {}) : ''}
+      ${canDoc(po?.request_type, 'pay') ? paymentFieldsHtml(po ?? {}) : ''}
       <h3>${esc(t('lines'))}</h3>${linesEditorHtml(true)}
       ${discountFieldHtml(po ?? {})}`,
     onOpen: (form) => {
@@ -4611,11 +4641,11 @@ function orderForm(po = null, preset = {}) {
         await saveDiscount(id, disc, po?.discount);
         await savePayment(form, 'po', id, po ?? {});
         const inv = readInvoice(form);
-        if (inv.invoice_no !== (po?.invoice_no ?? null)) {
+        if ('invoice_no' in inv && inv.invoice_no !== (po?.invoice_no ?? null)) {
           if (admin) {
             await q(sb.rpc('admin_set_invoice', { p_kind: 'po', p_id: id, p_no: inv.invoice_no ?? '',
               p_path: po?.invoice_path ?? '', p_name: po?.invoice_name ?? '' }));
-          } else await q(sb.from('purchase_orders').update(inv).eq('id', id));
+          } else await q(sb.rpc('set_invoice_no', { p_kind: 'po', p_id: id, p_no: inv.invoice_no ?? '' }));
         }
         await saveInvoiceFiles(form, 'po', id);
       };
@@ -5072,7 +5102,7 @@ async function pageOrderDetail(el, id) {
     .select('*, creator:profiles!purchase_returns_created_by_fkey(full_name), purchase_return_lines(*, items(sku,name_ar,name_en,unit))')
     .eq('order_id', po.id).order('created_at'));
   const returnedOf = (lineId) => returns.reduce((s2, r) => s2 + r.purchase_return_lines.filter((x) => x.po_line_id === lineId).reduce((s3, x) => s3 + Number(x.quantity), 0), 0);
-  const canReturn = po.status !== 'cancelled' && (can('po') || can('receive'))
+  const canReturn = po.status !== 'cancelled' && can('po_return')
     && po.purchase_order_lines.some((l) => Number(l.received_qty) - returnedOf(l.id) > 0);
   const receivable = ['approved', 'sent', 'partially_received'].includes(po.status) && can('receive');
   const s = po.status;
@@ -5082,16 +5112,17 @@ async function pageOrderDetail(el, id) {
     <div class="page-head"><a class="btn no-print" href="#/orders">${state.lang === 'ar' ? '→' : '←'} ${esc(t('back'))}</a>
       <h1>${esc(t('po_doc'))} — ${esc(po.number)} ${badge(s)}</h1>
       <div class="btn-row">
-        ${s === 'draft' && can('po') ? `<button class="btn" data-act="edit">${esc(t('edit'))}</button>` : ''}
+        ${s === 'draft' && can('po_edit') ? `<button class="btn" data-act="edit">${esc(t('edit'))}</button>` : ''}
         ${s === 'draft' && can('approve') ? `<button class="btn primary" data-act="approved">${esc(t('approve'))}</button>` : ''}
         ${s === 'approved' && can('po') ? `<button class="btn primary" data-act="sent">${esc(t('send_supplier'))}</button>` : ''}
         ${receivable ? `<button class="btn primary" data-act="receive_all">${esc(t('receive'))}</button>` : ''}
         ${['approved', 'sent', 'partially_received'].includes(s) && (can('po') || can('receive')) ? `<button class="btn wa-main" data-act="wa-store">📲 ${esc(t('wa_storekeeper_btn'))}</button>` : ''}
         ${['sent', 'partially_received'].includes(s) && can('po') ? `<button class="btn wa-main" data-act="wa-supplier">📲 ${esc(t('wa_supplier_btn'))}</button>` : ''}
-        ${['draft', 'approved', 'sent'].includes(s) && can('po') ? `<button class="btn danger" data-act="cancelled">${esc(t('cancel_order'))}</button>` : ''}
-        ${s === 'draft' && can('po') ? `<button class="btn danger" data-act="delete">${esc(t('delete'))}</button>` : ''}
+        ${['draft', 'approved', 'sent'].includes(s) && can('po_del') ? `<button class="btn danger" data-act="cancelled">${esc(t('cancel_order'))}</button>` : ''}
+        ${s === 'draft' && can('po_del') ? `<button class="btn danger" data-act="delete">${esc(t('delete'))}</button>` : ''}
         <button class="btn wa-main" data-act="wa">📲 ${esc(t('whatsapp'))}</button>
-        ${can('po') && s !== 'cancelled' ? `<button class="btn" data-act="payment">💳 ${esc(t('payment'))}</button>` : ''}
+        ${s !== 'cancelled' && canDoc(po.request_type, 'invoice') ? `<button class="btn" data-act="invoice">📄 ${esc(t('supplier_invoice'))}</button>` : ''}
+        ${s !== 'cancelled' && canDoc(po.request_type, 'pay') ? `<button class="btn" data-act="payment">💳 ${esc(t('payment'))}</button>` : ''}
         ${canReturn ? `<button class="btn" data-act="return">↩ ${esc(t('ret_new'))}</button>` : ''}
         ${s !== 'draft' && isAdmin() ? `<button class="btn" data-act="admin-edit">✎ ${esc(t('admin_edit'))}</button>
           <button class="btn danger" data-act="admin-del">✕ ${esc(t('admin_delete'))}</button>` : ''}
@@ -5186,6 +5217,7 @@ async function pageOrderDetail(el, id) {
         await sendPdfDialog({ title: po.number, makeFile: () => buildPoPdf(po), caption: internal, recips, linkPrefix: `po_pdf/${po.id}` });
         return;
       }
+      if (act === 'invoice') { if (await docInvoiceDialog('po', po)) refresh(); return; }
       if (act === 'payment') {
         const pick = po.paid ? null : await offerBalancePay(po.id);
         if (pick === 'balance') { refresh(); return; }
@@ -5194,11 +5226,11 @@ async function pageOrderDetail(el, id) {
           title: `${t('payment')} — ${po.number}`,
           body: `${avail != null ? `<div class="hint">💰 ${esc(t('sb_available'))}: <strong>${esc(money(avail))}</strong> — ${esc(t('total'))}: <strong>${esc(money(poNet(po)))}</strong></div>` : ''}
             ${paymentFieldsHtml(po, { balance: true })}
-            ${discountFieldHtml(po)}`,
-          onOpen: (form) => { bindPaymentFields(form); bindDiscountField(form, () => poTotal(po.purchase_order_lines)); },
+            ${can('po_edit') ? discountFieldHtml(po) : ''}`,
+          onOpen: (form) => { bindPaymentFields(form); if (form.discount) bindDiscountField(form, () => poTotal(po.purchase_order_lines)); },
           onSubmit: async (form) => {
             if (!checkPayment(form)) return false;
-            const disc = readDiscount(form, poTotal(po.purchase_order_lines));
+            const disc = form.discount ? readDiscount(form, poTotal(po.purchase_order_lines)) : Number(po.discount || 0);
             if (disc === false) return false;
             // paid from the supplier balance: settle the payment first, then the discount (and the other way round)
             if (po.paid && po.payment_method === 'balance') { await savePayment(form, 'po', po.id, po); await saveDiscount(po.id, disc, po.discount); }
@@ -6402,144 +6434,64 @@ async function pageReports(el, tab = 'valuation') {
 //  Users (admin)
 // =====================================================================
 // ---- Per-account permissions (ضبط الصلاحيات) ----
-// Each section: [page, view (رؤية), entry (إدخال), control (تحكم)] — null = not applicable
-const PERM_MATRIX = [
-  ['dashboard', 'view_dashboard', null, null],
-  ['stock', 'view_stock', null, null],
-  ['movements', 'view_movements', 'move', null],
-  ['buildings', 'view_buildings', 'buildings', 'buildings_edit'],
-  ['items', 'view_items', 'items', 'items_edit'],
-  ['categories', 'view_categories', 'categories', 'categories_edit'],
-  ['warehouses', 'view_warehouses', 'warehouses', 'warehouses_edit'],
-  ['suppliers', 'view_suppliers', 'suppliers', 'suppliers_edit'],
-  ['requests', 'view_requests', 'pr', null],
-  ['mrequests', 'view_mrequests', 'mpr', null],
-  ['orders', 'view_orders', 'po', null],
-  ['reports', 'view_reports', null, null],
-];
-// المشاهدة منفصلة عن الإدخال: صلاحيات «المشاهدة» = view_* و see_all_*، والباقي إدخال وإجراءات
-const isViewKey = (k) => k.startsWith('view_') || k.startsWith('see_all_');
-const PERM_VIEW_GROUPS = [
-  { title: 'perm_see_others', keys: ['see_all_pr', 'see_all_mpr'] },
-  { title: 'perm_prices', keys: ['view_mprices', 'view_po_details'] },
-  { title: 'perm_reports', keys: REPORT_TABS.map((k) => `view_rep_${k}`) },
-];
-const PERM_ENTRY_GROUPS = [
-  { title: 'perm_pr_actions', keys: ['pr_store', 'rfq', 'price', 'gm', 'finance', 'approve', 'receive'] },
-  { title: 'perm_mpr_actions', keys: ['mprice', 'mprop', 'mgm', 'mfinance'] },
-  { title: 'perm_other', keys: ['delete'] },
-];
-const PERM_GROUPS = [...PERM_VIEW_GROUPS, ...PERM_ENTRY_GROUPS];
-const PERM_KEYS = [...PERM_MATRIX.flatMap((r) => r.slice(1).filter(Boolean)), ...PERM_GROUPS.flatMap((g) => g.keys)];
-const permLabel = (k) => (k.startsWith('view_') ? t(k.slice(5)) : t(`perm_${k}`));
-// مستوى القسم: 0 بدون، 1 مشاهدة، 2 إدخال، 3 تحكم
-const PERM_LEVELS = [['⛔', 'perm_lvl_none'], ['👁', 'perm_lvl_view'], ['✏️', 'perm_lvl_entry'], ['⚙️', 'perm_lvl_control']];
-const permLevel = (ks, on) => (!on(ks[0]) ? 0 : !ks[1] || !on(ks[1]) ? 1 : !ks[2] || !on(ks[2]) ? 2 : 3);
-// Effective value of one permission for a role + its stored overrides (same rule as public.user_perm)
-const permEff = (role, ov, k) => {
-  if (typeof ov?.[k] === 'boolean') return ov[k];
-  const b = k.endsWith('_edit') ? ov?.[k.slice(0, -5)] : undefined;
-  return typeof b === 'boolean' ? b : permDefault(role, k);
-};
+// صفحتان: قائمة الأقسام، ثم أزرار تشغيل وإيقاف لكل قسم. البنود وشرحها في js/perms.js
+const pl = (pair) => pair[state.lang === 'ar' ? 0 : 1];
 function permissionsDialog(u, role, save = null) {
   const isAdm = role === 'admin';
-  const ov = { ...(u.perms || {}) };
-  const eff = (k) => permEff(role, ov, k);
-  const isCustom = (k) => !isAdm && eff(k) !== permDefault(role, k);
-  const src = (custom) => `<small class="perm-src">${esc(isAdm ? '' : t(custom ? 'perm_custom' : 'perm_default'))}</small>`;
-  // كل قسم سطر واحد: اختيار واحد من (بدون / مشاهدة / إدخال / تحكم) بدل ثلاث خانات
-  const row = ([pg, ...ks]) => {
-    const keys = ks.filter(Boolean);
-    const lv = isAdm ? keys.length : permLevel(ks, eff);
-    const custom = keys.some(isCustom);
-    return `<div class="perm-row ${custom ? 'custom' : ''}" data-row="${ks.map((k) => k || '').join(',')}">
-      <span class="perm-sec">${esc(t(pg))}</span>
-      ${keys.map((k) => `<input type="checkbox" name="${k}" hidden ${eff(k) || isAdm ? 'checked' : ''}>`).join('')}
-      <div class="seg perm-seg">${PERM_LEVELS.slice(0, keys.length + 1).map(([ico, lbl], i) => `<button type="button" class="lv${i} ${lv === i ? 'on' : ''}" data-lv="${i}" ${isAdm ? 'disabled' : ''}>${ico} <span>${esc(t(lbl))}</span></button>`).join('')}</div>
-      ${src(custom)}</div>`;
+  let vals = perms.values(role, u.perms);
+  const plots = new Set((u.building_ids || []).map(Number));
+  const blds = sortCode([...state.refs.buildings]);
+  const sw = (key, on, title, desc) => `<button type="button" class="px-item ${on ? 'on' : ''}" role="switch" aria-checked="${on}" data-sw="${esc(key)}">
+    <span class="px-txt"><strong>${esc(title)}</strong>${desc ? `<small>${esc(desc)}</small>` : ''}</span><span class="px-sw" aria-hidden="true"><i></i></span></button>`;
+  const secRow = (id, ico, title, sub, on) => `<button type="button" class="px-sec ${on ? 'on' : ''}" data-sec="${id}">
+    <span class="px-ico" aria-hidden="true">${ico}</span><span class="px-txt"><strong>${esc(title)}</strong><small>${esc(sub)}</small></span><span class="px-go" aria-hidden="true">${state.lang === 'ar' ? '‹' : '›'}</span></button>`;
+  const summary = (s) => {
+    const act = new Set(perms.active(vals));
+    const on = s.items.filter(([k]) => act.has(k)).map(([, title]) => pl(title));
+    if (!on.length) return '';
+    const sep = state.lang === 'ar' ? '، ' : ', ';
+    return on.length <= 4 ? on.join(sep) : `${on.slice(0, 3).join(sep)} ${t('px_more').replace('{n}', on.length - 3)}`;
   };
-  const group = (g) => `<div class="perm-group" data-group="${g.keys.join(',')}">
-      <div class="perm-group-h"><b>${esc(t(g.title))}</b>${isAdm ? '' : `<button type="button" class="btn sm" data-all>☑ ${esc(t('perm_all_toggle'))}</button>`}</div>
-      <div class="perm-grid">${g.keys.map((k) => `<label class="perm-item ${isCustom(k) ? 'custom' : ''}" data-k="${k}">
-        <input type="checkbox" name="${k}" ${eff(k) || isAdm ? 'checked' : ''} ${isAdm ? 'disabled' : ''}>
-        <span>${esc(permLabel(k))}</span>${src(isCustom(k))}</label>`).join('')}</div></div>`;
-  const bset = new Set((u.building_ids || []).map(Number));
+  const plotsText = () => (plots.size ? blds.filter((b) => plots.has(b.id)).map((b) => nm(b)).join(state.lang === 'ar' ? '، ' : ', ') : t('pp_all_plots'));
+  const home = () => `${PERM_SECTIONS.map((s) => { const x = summary(s); return secRow(s.id, s.ico, pl(s.title), x || t('px_closed'), !!x); }).join('')}
+    ${secRow('plots', '📍', t('px_plots'), plotsText(), true)}
+    <button type="button" class="btn sm px-reset" data-reset>↺ ${esc(t('perm_reset'))} (${esc(t(`role_${role}`))})</button>`;
+  const back = (title) => `<button type="button" class="px-back" data-back><span aria-hidden="true">${state.lang === 'ar' ? '→' : '←'}</span> ${esc(title)}</button>`;
+  const section = (s) => back(`${s.ico} ${pl(s.title)}`) + s.items.map(([k, title, desc]) => sw(k, vals[k], pl(title), pl(desc))).join('');
+  const plotsPage = () => `${back(`📍 ${t('px_plots')}`)}<p class="px-note">${esc(t('px_plots_help'))}</p>
+    ${blds.map((b) => sw(`b${b.id}`, plots.has(b.id), nm(b), b.code)).join('')}`;
   return openModal({
-    title: `🔐 ${t('permissions')} — ${u.full_name || u.email}`, wide: true,
-    submitLabel: t('save'),
-    body: `<div class="notice">${esc(isAdm ? t('perm_admin_all') : t('perm_help').replace('{role}', t(`role_${role}`)))}</div>
-      ${isAdm ? '' : `<div class="perm-group-h"><h4 class="perm-h">🏢 ${esc(t('perm_scope'))}</h4><button type="button" class="btn sm" data-all-bld>☑ ${esc(t('perm_all_toggle'))}</button></div><div class="notice">${esc(t('perm_scope_help'))}</div>
-        <div class="perm-grid">${state.refs.buildings.map((b) => `<label class="perm-item ${bset.has(b.id) ? 'custom' : ''}" data-b="${b.id}">
-          <input type="checkbox" name="bld_${b.id}" ${bset.has(b.id) ? 'checked' : ''}>
-          <span>${esc(b.code)} — ${esc(nm(b))}</span></label>`).join('')}</div>`}
-      ${isAdm ? '' : `<div class="perm-quick"><b>⚡ ${esc(t('perm_quick'))}</b>
-        <button type="button" class="btn sm" data-preset="view">👁 ${esc(t('perm_preset_view'))}</button>
-        <button type="button" class="btn sm" data-preset="none">⛔ ${esc(t('perm_preset_none'))}</button>
-        <button type="button" class="btn sm" data-preset="role">↺ ${esc(t('perm_reset'))}</button></div>`}
-      <h4 class="perm-h">📂 ${esc(t('perm_pages'))}</h4>
-      <div class="perm-part-help">${esc(t('perm_matrix_help'))}</div>
-      <div class="perm-rows">${PERM_MATRIX.map(row).join('')}</div>
-      <section class="perm-part view"><h4 class="perm-h">👁 ${esc(t('perm_part_view'))}</h4><div class="perm-part-help">${esc(t('perm_part_view_help'))}</div>
-        ${PERM_VIEW_GROUPS.map(group).join('')}</section>
-      <section class="perm-part entry"><h4 class="perm-h">✏️ ${esc(t('perm_part_entry'))}</h4><div class="perm-part-help">${esc(t('perm_part_entry_help'))}</div>
-        ${PERM_ENTRY_GROUPS.map(group).join('')}</section>
-`,
+    title: `🔐 ${t('permissions')} — ${u.full_name || showLogin(u.email)}`, submitLabel: t('save'),
+    body: isAdm ? `<div class="notice">${esc(t('perm_admin_all'))}</div>` : '<div class="px"></div>',
     onOpen: (form) => {
-      if (isAdm) return;
-      const on = (k) => form.elements[k].checked;
-      const setSrc = (el, custom) => { el.classList.toggle('custom', custom); $('.perm-src', el).textContent = t(custom ? 'perm_custom' : 'perm_default'); };
-      const paintRow = (r) => {
-        const ks = r.dataset.row.split(',');
-        const lv = permLevel(ks, on);
-        $$('[data-lv]', r).forEach((b) => b.classList.toggle('on', +b.dataset.lv === lv));
-        setSrc(r, ks.filter(Boolean).some((k) => on(k) !== permDefault(role, k)));
-      };
-      const mark = (lab) => setSrc(lab, on(lab.dataset.k) !== permDefault(role, lab.dataset.k));
-      const paintAll = () => { $$('.perm-row', form).forEach(paintRow); $$('.perm-item[data-k]', form).forEach(mark); };
-      $$('.perm-row', form).forEach((r) => {
-        const ks = r.dataset.row.split(',');
-        $$('[data-lv]', r).forEach((b) => b.addEventListener('click', () => {
-          ks.forEach((k, i) => { if (k) form.elements[k].checked = +b.dataset.lv > i; });
-          paintRow(r);
-        }));
+      const box = $('.px', form);
+      if (!box) return;
+      const show = (html, top = true) => { box.innerHTML = html; if (top) $('.modal-body', form).scrollTop = 0; };
+      let cur = null; let at = 0;
+      const draw = (top) => show(cur === 'plots' ? plotsPage() : cur ? section(PERM_SECTIONS.find((s) => s.id === cur)) : home(), top);
+      box.addEventListener('click', (e) => {
+        const b = e.target.closest('button');
+        if (!b) return;
+        if (b.dataset.sec) { at = $('.modal-body', form).scrollTop; cur = b.dataset.sec; draw(true); $('[data-back]', box).focus({ preventScroll: true }); return; }
+        if ('back' in b.dataset) { const was = cur; cur = null; draw(false); $('.modal-body', form).scrollTop = at; $(`[data-sec="${was}"]`, box)?.focus({ preventScroll: true }); return; }
+        if ('reset' in b.dataset) { vals = perms.values(role, {}); draw(false); toast(t('px_reset_done')); return; }
+        const k = b.dataset.sw;
+        if (/^b\d+$/.test(k)) { const id = Number(k.slice(1)); if (!plots.delete(id)) plots.add(id); } else {
+          vals[k] = !vals[k];
+          // a button is of no use while its page is closed: open the page with it
+          const page = permNeeds(k);
+          if (vals[k] && page && !vals[page]) { vals[page] = true; toast(t('px_page_on').replace('{p}', pl(permItem(page).title))); }
+        }
+        draw(false);
+        $(`[data-sw="${k}"]`, box)?.focus({ preventScroll: true });
       });
-      $$('.perm-item[data-k]', form).forEach((lab) => { $('input', lab).onchange = () => mark(lab); });
-      $$('.perm-item[data-b]', form).forEach((lab) => { $('input', lab).onchange = (e) => lab.classList.toggle('custom', e.target.checked); });
-      // «تحديد الكل» للقسائم: يعلّمها كلها، أو يلغيها إذا كانت كلها معلَّمة
-      $('[data-all-bld]', form)?.addEventListener('click', () => {
-        const labs = $$('.perm-item[data-b]', form);
-        const v = !labs.every((lab) => $('input', lab).checked);
-        labs.forEach((lab) => { $('input', lab).checked = v; lab.classList.toggle('custom', v); });
-      });
-      // «تحديد الكل»: يعلّم كل المجموعة، أو يلغيها إذا كانت كلها معلَّمة
-      $$('.perm-group', form).forEach((g) => $('[data-all]', g)?.addEventListener('click', () => {
-        const ks = g.dataset.group.split(',');
-        const v = !ks.every(on);
-        ks.forEach((k) => { form.elements[k].checked = v; });
-        paintAll();
-      }));
-      // تطبيق سريع: مشاهدة فقط / بدون صلاحيات / حسب الدور
-      $$('[data-preset]', form).forEach((b) => b.addEventListener('click', () => {
-        const p = b.dataset.preset;
-        PERM_KEYS.forEach((k) => { form.elements[k].checked = p === 'role' ? permDefault(role, k) : p === 'view' && isViewKey(k); });
-        paintAll();
-      }));
+      draw(true);
     },
-    onSubmit: async (form) => {
+    onSubmit: async () => {
       if (isAdm) { if (save) await save({ perms: {}, building_ids: [] }); return true; }
-      // store only what differs from the role's defaults
-      const perms = {};
-      PERM_KEYS.forEach((k) => {
-        const v = form.elements[k].checked;
-        if (v !== permDefault(role, k)) perms[k] = v;
-      });
-      // a control key not stored would follow its entry key's override → store it as ticked
-      PERM_KEYS.filter((k) => k.endsWith('_edit')).forEach((k) => {
-        if (typeof perms[k.slice(0, -5)] === 'boolean') perms[k] = form.elements[k].checked;
-      });
-      const building_ids = state.refs.buildings.filter((b) => form.elements[`bld_${b.id}`]?.checked).map((b) => b.id);
-      if (save) await save({ perms, building_ids });
-      else await q(sb.from('profiles').update({ perms, building_ids }).eq('id', u.id));
+      const out = { perms: perms.build(role, vals), building_ids: blds.filter((b) => plots.has(b.id)).map((b) => b.id) };
+      if (save) await save(out);
+      else await q(sb.from('profiles').update(out).eq('id', u.id));
       toast(t('saved'));
       return true;
     },
@@ -6549,13 +6501,10 @@ function permissionsDialog(u, role, save = null) {
 // ---- الصلاحيات المقترحة (table perm_proposals, supabase/perm_proposals.sql) ----
 // A proposal changes nothing until the admin reviews it here and presses «تطبيق»
 // own: an account tied to plots — every one of these is limited to its plots by the database
-const PLOT_KEYS = ['view_buildings', 'view_stock', 'view_movements', 'view_requests', 'view_mrequests', 'view_orders', 'pr', 'mpr', 'move', 'receive'];
-const permFullLabel = (k, own = false) => (own && k.startsWith('see_all_') ? t(`pp_own_${k}`) : own && PLOT_KEYS.includes(k) ? `${permFullLabel(k)} ${t('pp_own')}`
-  : k.startsWith('view_rep_') ? `${t('pp_report')} ${t(k.slice(5))}` : k.startsWith('view_') ? `${t('pp_see')} ${t(k.slice(5))}` : permLabel(k));
-const permSet = (role, perms) => new Set(PERM_KEYS.filter((k) => permEff(role, perms, k)
-  && (!k.startsWith('view_rep_') || permEff(role, perms, 'view_reports'))
-  && (k !== 'view_mprices' || permEff(role, perms, 'view_mrequests'))
-  && (k !== 'view_po_details' || permEff(role, perms, 'view_reports'))));   // reports count only while the reports page is open
+const PLOT_KEYS = ['view_buildings', 'view_stock', 'view_movements', 'view_requests', 'view_mrequests', 'view_orders', 'pr', 'mpr', 'move_in', 'move_out', 'move_transfer', 'move_adjust', 'receive'];
+const permFullLabel = (k, own = false) => (own && k.startsWith('see_all_') ? t(`pp_own_${k}`)
+  : `${pl(permItem(k).sec.title)}: ${pl(permItem(k).title)}${own && PLOT_KEYS.includes(k) ? ` ${t('pp_own')}` : ''}`);
+const permSet = (role, ov) => new Set(perms.active(perms.values(role, ov)));
 function permProposalRow(u, p) {
   const now = permSet(u.role, u.perms);
   const next = p ? permSet(p.role, p.perms) : now;
@@ -6707,8 +6656,8 @@ async function pageUsers(el) {
 }
 
 // ---- Approve a GRG employee before they sign up (table grg_approvals, supabase/grg_approvals.sql) ----
-const grgNoPerms = () => Object.fromEntries(PERM_KEYS.map((k) => [k, false]));
-const grgIsNoPerms = (a) => a.role === 'viewer' && PERM_KEYS.every((k) => a.perms?.[k] === false);
+const grgNoPerms = () => perms.build('viewer', Object.fromEntries(PERM_KEYS.map((k) => [k, false])));
+const grgIsNoPerms = (a) => a.role === 'viewer' && permSet('viewer', a.perms).size === 0;
 const grgLoginKey = (e) => String(e.email ?? '').trim().toLowerCase() || phoneEmail(e.mobile);
 function grgApprovalCell(e, approvals) {
   const mail = grgLoginKey(e);
