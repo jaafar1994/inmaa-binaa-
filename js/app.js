@@ -5803,9 +5803,9 @@ async function pageReports(el, tab = 'valuation') {
   }
   // ---- Purchasing performance (أداء المشتريات): the speed and the savings of the requests, each rated as a percentage ----
   // Speed, in working days from the final approval (which issues the order) to the full receipt:
-  //   fast = under one working day, medium = one to under two, slow = two or more.
+  //   fast = under two working days, medium = two to under three, slow = three or more.
   //   Receipts recorded within SPEED_INSTANT_MIN minutes are left out: goods cannot arrive that fast, so the approval was
-  //   most likely recorded after they came. A request still not received counts as slow once two working days have passed.
+  //   most likely recorded after they came. A request still not received counts as slow once three working days have passed.
   // Savings: what negotiation and supplier discounts took off, out of the value before them.
   async function runSpeed(from, to) {
     let qry = sb.from('purchase_orders').select('id, number, status, created_at, received_at, received_date, warehouse_id, unit_id, discount, suppliers(name), warehouses(name_ar,name_en), purchase_requests!purchase_orders_request_id_fkey(number), purchase_order_lines(quantity,unit_price,list_price)')
@@ -5817,14 +5817,14 @@ async function pageReports(el, tab = 'valuation') {
     // min: minutes taken, null while not fully received. The first orders have a receiving date without a time: whole days
     const [pos, conf] = await Promise.all([q(qry), q(sb.from('app_settings').select('value').eq('key', 'approval_reminders').maybeSingle()).catch(() => null)]);
     const cfg = { ...WORK_DEFAULT, ...(conf?.value ?? {}) };
-    const speedOf = (d) => (d < 1 ? 'fast' : d < 2 ? 'mid' : 'slow');
+    const speedOf = (d) => (d < 2 ? 'fast' : d < 3 ? 'mid' : 'slow');
     const rows = pos.map((o) => {
       const done = o.status === 'received' && (o.received_at || o.received_date);
       const ms = !done ? null : o.received_at ? new Date(o.received_at) - new Date(o.created_at) : new Date(o.received_date) - new Date(kwDay(o.created_at));
       const min = done ? Math.max(0, ms / 6e4) : null;
       const approx = !o.received_at;
       let rate;
-      if (min == null) rate = workDays(o.created_at, new Date(), cfg) >= 2 ? 'slow' : 'open';
+      if (min == null) rate = workDays(o.created_at, new Date(), cfg) >= 3 ? 'slow' : 'open';
       else if (approx) {   // date only: working days passed after the approval day
         let n = 0; eachDay(kwDay(o.created_at), o.received_date, (d) => { if (d > kwDay(o.created_at) && isWorkDay(d, cfg)) n += 1; });
         rate = speedOf(n);
