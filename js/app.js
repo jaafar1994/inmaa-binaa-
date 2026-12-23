@@ -3519,7 +3519,7 @@ function initLinesEditor(form, withPrice, initial = [], { keepIds = false, lineS
     quantity: Number($('[name=lqty]', tr).value),
     unit: $('[name=lunit]', tr).value || null,
     ...(withPrice ? { unit_price: Number($('[name=lprice]', tr).value || 0) } : {}),
-    // السعر قبل التفاوض (اختياري): منه يُحسب التوفير في تقرير سرعة الاستلام
+    // السعر قبل التفاوض (اختياري): منه يُحسب التوفير في تقرير مدة إنجاز الطلبات
     ...(lineSup ? { supplier_id: $('[name=lsup]', tr).value ? Number($('[name=lsup]', tr).value) : null, list_price: Number($('[name=llist]', tr).value) || null } : {}),
   })).filter((l) => l.item_id && l.quantity > 0);
 }
@@ -5780,7 +5780,7 @@ async function pageReports(el, tab = 'valuation') {
         [t('total'), '', '', num(list.reduce((s2, a) => s2 + a.qty, 0), 3), num(list.reduce((s2, a) => s2 + a.pos.size, 0), 0), money(total)]);
     $$('#rep tbody tr', el).forEach((tr, i) => { if (!list[i]) return; tr.style.cursor = 'pointer'; tr.onclick = () => { $('#tbld', el).value = String(list[i].b.id); run(); }; });
   }
-  // ---- Receiving speed (سرعة استلام الطلبات): from the final approval (which issues the order) to its full receipt,
+  // ---- Receiving speed (مدة إنجاز الطلبات): from the final approval (which issues the order) to its full receipt,
   // with what was saved on each order (negotiated price cuts and the supplier discount) ----
   async function runSpeed(from, to) {
     let qry = sb.from('purchase_orders').select('id, number, status, created_at, received_at, received_date, warehouse_id, unit_id, discount, suppliers(name), warehouses(name_ar,name_en), purchase_requests!purchase_orders_request_id_fkey(number), purchase_order_lines(quantity,unit_price,list_price)')
