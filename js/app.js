@@ -1700,16 +1700,18 @@ const DEP_METHODS = ['cash', 'knet', 'cheque', 'transfer', 'link'];
 async function offerBalancePay(poId) {
   if (!(can('pay') || can('mpay')) || !canBalance()) return null;
   try {
-    const po = await q(sb.from('purchase_orders').select('id, number, supplier_id, paid, suppliers(name), discount, purchase_order_lines(quantity,unit_price)').eq('id', poId).single());
+    const po = await q(sb.from('purchase_orders').select('id, number, supplier_id, paid, suppliers(name), discount, purchase_order_lines(quantity,unit_price), purchase_returns(purchase_return_lines(quantity,unit_price))').eq('id', poId).single());
     if (po.paid) return null;
     const bal = await supplierBalance(po.supplier_id);
     if (!(bal > 0)) return null;
-    const total = poNet(po);
+    const ret = returnsValue(po.purchase_returns);
+    const total = poNet(po) - ret;
+    if (!(total > 0.0005)) return null;
     const enough = bal + 1e-9 >= total;
     const ok = await openModal({
       title: `💰 ${t('sb_ask_title')} — ${po.number}`,
       body: `<p>${esc(t('sb_ask').replace('{s}', po.suppliers?.name ?? '').replace('{b}', money(bal)))}</p>
-        <p>${esc(t('total'))}: <strong>${esc(money(total))}</strong></p>
+        <p>${esc(t('total'))}: <strong>${esc(money(total))}</strong>${ret > 0 ? ` <small class="muted">(${esc(t('sb_after_ret').replace('{r}', money(ret)))})</small>` : ''}</p>
         ${enough ? `<p>${esc(t('sb_ask_q'))}</p>` : `<div class="notice">${esc(t('sb_ask_short'))}</div>`}`,
       submitLabel: `💰 ${t('pm_balance')}`,
       onOpen: (form) => {
@@ -4548,6 +4550,8 @@ function sigGrid(boxes, fitPrint = false) {
 const poTotal = (lines) => lines.reduce((s, l) => s + Number(l.quantity) * Number(l.unit_price), 0);
 // order value after the supplier discount (مبلغ بالدينار على الأمر كله)
 const poNet = (o) => poTotal(o.purchase_order_lines || []) - Number(o.discount || 0);
+// value of the order's returns: taken off what is paid from the supplier balance
+const returnsValue = (returns) => (returns || []).reduce((s, r) => s + poTotal(r.purchase_return_lines || []), 0);
 // supplier discount field (amount in KWD for the whole order) + live net after discount
 const discountFieldHtml = (po = {}) => `<div class="form-grid"><label class="field"><span>${esc(t('po_discount'))} (${esc(CURRENCY[state.lang])})</span>
   <input type="number" name="discount" step="0.001" min="0" value="${Number(po.discount) > 0 ? Number(po.discount) : ''}" placeholder="0.000"></label>
@@ -5235,7 +5239,7 @@ async function pageOrderDetail(el, id) {
         const avail = canBalance() ? await supplierBalance(po.supplier_id) : null;
         const ok = await openModal({
           title: `${t('payment')} — ${po.number}`,
-          body: `${avail != null ? `<div class="hint">💰 ${esc(t('sb_available'))}: <strong>${esc(money(avail))}</strong> — ${esc(t('total'))}: <strong>${esc(money(poNet(po)))}</strong></div>` : ''}
+          body: `${avail != null ? `<div class="hint">💰 ${esc(t('sb_available'))}: <strong>${esc(money(avail))}</strong> — ${esc(t('total'))}: <strong>${esc(money(poNet(po) - returnsValue(returns)))}</strong>${returns.length ? ` <small class="muted">(${esc(t('sb_after_ret').replace('{r}', money(returnsValue(returns))))})</small>` : ''}</div>` : ''}
             ${paymentFieldsHtml(po, { balance: true })}
             ${can('po_edit') ? discountFieldHtml(po) : ''}`,
           onOpen: (form) => { bindPaymentFields(form); if (form.discount) bindDiscountField(form, () => poTotal(po.purchase_order_lines)); },
