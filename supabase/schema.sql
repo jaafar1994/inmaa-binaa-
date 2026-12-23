@@ -7549,3 +7549,406 @@ begin
   end if;
   return new;
 end $function$;
+
+-- =====================================================================
+--  الصلاحيات المقترحة للموظفين + تطبيقها بضغطة واحدة من صفحة المستخدمين
+--  • perm_proposals: اقتراح واحد لكل حساب (الدور والصلاحيات والقسائم). وجود الاقتراح لا يغيّر أي صلاحية.
+--    لا يراه إلا مدير النظام، ولا يكتبه الموقع. أسماء الموظفين وصلاحياتهم هنا فقط، وليست في الكود.
+--  • apply_perm_proposals: يطبّق ما راجعه مدير النظام على الشاشة بالضبط، كله أو لا شيء.
+--    يعمل بصلاحية المستخدم نفسه، فتبقى سياسات profiles وحارس الدور (guard_profile_role) كما هي.
+--  • لا يمكن اقتراح دور مدير النظام، ولا تغيير حساب مدير النظام من هنا.
+--  لا يحذف أي بيانات موجودة، ويمكن تشغيله أكثر من مرة.
+-- =====================================================================
+create table if not exists public.perm_proposals (
+  user_id    uuid primary key references public.profiles(id) on delete cascade,
+  role       public.app_role not null check (role::text <> 'admin'),
+  perms      jsonb not null default '{}'::jsonb check (jsonb_typeof(perms) = 'object'),
+  building_ids bigint[],   -- القسائم المقترحة، وفارغ (null) = تبقى قسائمه كما هي
+  note       text,
+  created_at timestamptz not null default now()
+);
+alter table public.perm_proposals enable row level security;
+revoke all on public.perm_proposals from anon, authenticated;
+grant select, delete on public.perm_proposals to authenticated;
+
+drop policy if exists "admin_read_perm_proposals" on public.perm_proposals;
+create policy "admin_read_perm_proposals" on public.perm_proposals for select to authenticated
+  using (public.has_role(array['admin']::text[]));
+drop policy if exists "admin_delete_perm_proposals" on public.perm_proposals;
+create policy "admin_delete_perm_proposals" on public.perm_proposals for delete to authenticated
+  using (public.has_role(array['admin']::text[]));
+
+-- p_items: [{user_id, from_role, from_perms, from_buildings, role, perms, building_ids}] = ما عُرض على الشاشة قبل الضغط
+create or replace function public.apply_perm_proposals(p_items jsonb)
+returns int language plpgsql security invoker set search_path = public as $$
+declare i record; n int := 0;
+begin
+  if not has_role(array['admin']::text[]) then raise exception 'NOT_ALLOWED'; end if;
+  for i in select * from jsonb_to_recordset(p_items)
+             as x(user_id uuid, from_role text, from_perms jsonb, from_buildings bigint[], role text, perms jsonb, building_ids bigint[]) loop
+    -- تغيّر الاقتراح بعد فتح الشاشة
+    if not exists (select 1 from perm_proposals p where p.user_id = i.user_id and p.role::text = i.role and p.perms = i.perms
+                    and p.building_ids is not distinct from i.building_ids) then
+      raise exception 'PERM_CHANGED';
+    end if;
+    update profiles f set role = i.role::app_role, perms = i.perms, building_ids = coalesce(i.building_ids, f.building_ids)
+     where f.id = i.user_id and f.role::text <> 'admin' and f.role::text = i.from_role and f.perms = i.from_perms
+       and f.building_ids = i.from_buildings;
+    -- تغيّرت صلاحيات الموظف بعد فتح الشاشة
+    if not found then raise exception 'PERM_CHANGED'; end if;
+    delete from perm_proposals p where p.user_id = i.user_id;
+    -- مسؤول العقار بدون قسائم يرى كل القسائم: لا يُطبَّق حتى تُحدَّد قسائمه
+    if exists (select 1 from profiles f where f.id = i.user_id and f.role::text = 'property_officer' and cardinality(f.building_ids) = 0) then
+      raise exception 'NEED_PLOTS';
+    end if;
+    n := n + 1;
+  end loop;
+  return n;
+end $$;
+revoke execute on function public.apply_perm_proposals(jsonb) from public, anon;
+grant execute on function public.apply_perm_proposals(jsonb) to authenticated;
+
+-- =====================================================================
+--  الحساب المربوط بقسائم (مثل مسؤول العقار): الإضافة والتعديل لقسائمه فقط
+--  • طلب الشراء (صيانة أو مقاولات): لا يُقدَّم ولا يُنقل إلا لمخزن قسيمة من قسائمه.
+--    كان هذا الشرط موجوداً في building_scope.sql وسقط عند إضافة المسودات.
+--  • طلب عرض السعر: لا يُنقل بالتعديل إلى قسيمة ليست له.
+--  • سجل طلبات الصنف للوحدة: لقسائمه فقط.
+--  الحساب غير المربوط بقسائم لا يتأثر. لا يحذف أي بيانات، ويمكن تشغيله أكثر من مرة.
+-- =====================================================================
+drop policy if exists "pr_insert" on public.purchase_requests;
+create policy "pr_insert" on public.purchase_requests for insert to authenticated
+  with check ((public.pr_perm(request_type, 'pr') or public.has_perm('pr_store'))
+              and status::text in ('submitted', 'draft') and requested_by = auth.uid() and public.wh_ok(warehouse_id));
+
+drop policy if exists "pr_update" on public.purchase_requests;
+create policy "pr_update" on public.purchase_requests for update to authenticated
+  using (public.can_edit_pr(id)) with check (public.wh_ok(warehouse_id));
+
+drop policy if exists "rfq_update" on public.rfqs;
+create policy "rfq_update" on public.rfqs for update to authenticated
+  using (public.pr_perm(request_type, 'rfq') or public.rfq_owner_can_edit(id))
+  with check ((public.pr_perm(request_type, 'rfq') or public.pr_perm(request_type, 'pr')) and public.wh_ok(warehouse_id));
+
+create or replace function public.unit_item_history(
+  p_unit bigint, p_items bigint[], p_days int default 90,
+  p_skip_pr bigint default null, p_skip_po bigint default null)
+returns table (kind text, doc_id bigint, number text, doc_date date, item_id bigint, quantity numeric)
+language sql stable security definer set search_path = public as $$
+  select * from (
+    -- open / approved requests (an ordered request is covered by its order)
+    select 'pr'::text, r.id, r.number, r.created_at::date, l.item_id, sum(l.quantity)
+    from purchase_requests r join purchase_request_lines l on l.request_id = r.id
+    where public.my_role() is not null
+      and public.wh_ok(r.warehouse_id)
+      and r.unit_id = p_unit and l.item_id = any (p_items)
+      and r.status::text not in ('rejected', 'cancelled', 'ordered', 'draft')
+      and r.created_at >= now() - make_interval(days => greatest(coalesce(p_days, 90), 1))
+      and r.id is distinct from p_skip_pr
+    group by r.id, r.number, r.created_at, l.item_id
+    union all
+    -- purchase orders (direct or from a request)
+    select 'po'::text, o.id, o.number, o.order_date, l.item_id, sum(l.quantity)
+    from purchase_orders o join purchase_order_lines l on l.order_id = o.id
+    where public.my_role() is not null
+      and public.wh_ok(o.warehouse_id)
+      and o.unit_id = p_unit and l.item_id = any (p_items)
+      and o.status::text <> 'cancelled'
+      and o.order_date >= current_date - greatest(coalesce(p_days, 90), 1)
+      and o.id is distinct from p_skip_po
+      and (p_skip_pr is null or o.request_id is distinct from p_skip_pr)
+    group by o.id, o.number, o.order_date, l.item_id
+  ) h
+  order by 4 desc;
+$$;
+revoke execute on function public.unit_item_history(bigint, bigint[], int, bigint, bigint) from anon, public;
+grant execute on function public.unit_item_history(bigint, bigint[], int, bigint, bigint) to authenticated;
+
+-- =====================================================================
+--  صلاحية «السعر والمورد في طلبات الصيانة» (view_mprices)
+--  • الافتراضي: مسموح للجميع كما كان. إذا أوقفها المدير عن حساب، لا يصله السعر ولا المورد:
+--    في طلب الصيانة وبنوده، وعروض أسعاره، وملفات فواتيره، وإشعاراته، وسجل الأسعار، ومصروف القسيمة.
+--  • الطلب المُسعّر لا يُقرأ من الجدول لهذا الحساب، بل من maint_requests_masked بعد حذف هذه الخانات.
+--  • من يسعّر أو يوافق على طلبات الصيانة يرى السعر دائماً، لأن عمله يحتاجه.
+--  لا يحذف أي بيانات، ويمكن تشغيله أكثر من مرة. يُشغَّل بعد plot_scope_requests.sql
+-- =====================================================================
+create or replace function public.user_mprice_hidden(p_uid uuid)
+returns boolean language sql stable security definer set search_path = public as $$
+  select not (user_perm(p_uid, 'view_mprices') or user_perm(p_uid, 'mprice') or user_perm(p_uid, 'mprop')
+              or user_perm(p_uid, 'mgm') or user_perm(p_uid, 'mfinance'))
+$$;
+revoke execute on function public.user_mprice_hidden(uuid) from public, anon, authenticated;
+create or replace function public.mprice_hidden()
+returns boolean language sql stable security definer set search_path = public as $$
+  select user_mprice_hidden(auth.uid())
+$$;
+revoke execute on function public.mprice_hidden() from public, anon;
+grant execute on function public.mprice_hidden() to authenticated;
+
+-- هل في بنود الطلب سعر أو مورد؟
+create or replace function public.pr_lines_priced(p_id bigint)
+returns boolean language sql stable security definer set search_path = public as $$
+  select exists (select 1 from purchase_request_lines where request_id = p_id
+                  and (unit_price is not null or list_price is not null or supplier_id is not null))
+$$;
+revoke execute on function public.pr_lines_priced(bigint) from public, anon;
+grant execute on function public.pr_lines_priced(bigint) to authenticated;
+
+-- ---------- طلب الصيانة ----------
+-- البنود والسجل يتبعان سياسة الطلب (exists)
+drop policy if exists "pr_read" on public.purchase_requests;
+create policy "pr_read" on public.purchase_requests for select to authenticated
+  using (public.can_see_pr(requested_by, request_type) and (public.wh_ok(warehouse_id) or requested_by = auth.uid())
+         and (status::text <> 'draft' or requested_by = auth.uid())
+         and (request_type is distinct from 'maintenance' or not (select public.mprice_hidden())
+              or (supplier_id is null and priced_at is null and invoice_no is null and not public.pr_lines_priced(id))));
+
+-- نفس الطلبات التي يحق للحساب رؤيتها، بدون السعر والمورد والفاتورة والدفع
+create or replace function public.maint_requests_masked(p_id bigint default null)
+returns jsonb language sql stable security definer set search_path = public as $$
+  select coalesce(jsonb_agg(x.j order by x.created_at desc), '[]'::jsonb) from (
+    select r.created_at,
+      (to_jsonb(r) - array['supplier_id', 'discount', 'invoice_no', 'invoice_path', 'invoice_name', 'invoice_files', 'payment_method',
+                           'cheque_no', 'paid', 'paid_at', 'due_date', 'proof_path', 'proof_name', 'proof_files', 'last_comment'])
+      || jsonb_build_object(
+        'last_comment', case when r.status::text in ('returned', 'rejected') then r.last_comment end,
+        'suppliers', null,
+        'warehouses', (select jsonb_build_object('code', w.code, 'name_ar', w.name_ar, 'name_en', w.name_en, 'kind', w.kind) from warehouses w where w.id = r.warehouse_id),
+        'requester', (select jsonb_build_object('full_name', p.full_name) from profiles p where p.id = r.requested_by),
+        'purchase_request_lines', coalesce((select jsonb_agg((to_jsonb(l) - array['unit_price', 'list_price', 'supplier_id'])
+              || jsonb_build_object('items', jsonb_build_object('sku', i.sku, 'name_ar', i.name_ar, 'name_en', i.name_en, 'unit', i.unit)) order by l.id)
+            from purchase_request_lines l join items i on i.id = l.item_id where l.request_id = r.id), '[]'::jsonb),
+        'purchase_request_events', coalesce((select jsonb_agg((to_jsonb(e) - 'comment')
+              -- تعليق التسعير والموافقات قد يذكر السعر أو المورد
+              || jsonb_build_object('comment', case when e.action like '%\_return' or e.action like '%\_reject' or e.action in ('cancel', 'remind') then e.comment end,
+                   'profiles', (select jsonb_build_object('full_name', p.full_name, 'role', p.role) from profiles p where p.id = e.user_id)) order by e.id)
+            from purchase_request_events e where e.request_id = r.id), '[]'::jsonb)) as j
+      from purchase_requests r
+     where r.request_type = 'maintenance' and (p_id is null or r.id = p_id)
+       and can_see_pr(r.requested_by, r.request_type) and (wh_ok(r.warehouse_id) or r.requested_by = auth.uid())
+       and (r.status::text <> 'draft' or r.requested_by = auth.uid())) x
+$$;
+revoke execute on function public.maint_requests_masked(bigint) from public, anon;
+grant execute on function public.maint_requests_masked(bigint) to authenticated;
+
+-- ---------- عروض الأسعار ----------
+-- بعد اختيار المورد يتابع الحساب طلب الصيانة نفسه بدل طلب العرض
+drop policy if exists "rfq_read" on public.rfqs;
+create policy "rfq_read" on public.rfqs for select to authenticated
+  using ((public.pr_perm(request_type, 'rfq') or public.can_see_pr(created_by, request_type)) and (public.wh_ok(warehouse_id) or created_by = auth.uid())
+         and (request_type is distinct from 'maintenance' or chosen_supplier_id is null or not (select public.mprice_hidden())));
+drop policy if exists "rfq_read" on public.rfq_suppliers;
+create policy "rfq_read" on public.rfq_suppliers for select to authenticated
+  using (exists (select 1 from public.rfqs r where r.id = rfq_id and (public.pr_perm(r.request_type, 'rfq') or public.can_see_pr(r.created_by, r.request_type))
+                    and (r.request_type is distinct from 'maintenance' or not (select public.mprice_hidden()))));
+drop policy if exists "rfq_read" on public.rfq_quotes;
+create policy "rfq_read" on public.rfq_quotes for select to authenticated
+  using (exists (select 1 from public.rfq_suppliers s join public.rfqs r on r.id = s.rfq_id
+                  where s.id = rfq_supplier_id and (public.pr_perm(r.request_type, 'rfq') or public.can_see_pr(r.created_by, r.request_type))
+                    and (r.request_type is distinct from 'maintenance' or not (select public.mprice_hidden()))));
+
+-- ---------- ملفات الفاتورة وإثبات الدفع ----------
+create or replace function public.pr_file_ok(p_name text)
+returns boolean language sql stable security definer set search_path = public as $$
+  select exists (
+    select 1 from purchase_requests r
+     where (r.invoice_path = p_name or r.proof_path = p_name
+            or r.invoice_files @> jsonb_build_array(jsonb_build_object('path', p_name))
+            or r.proof_files @> jsonb_build_array(jsonb_build_object('path', p_name)))
+       and can_see_pr(r.requested_by, r.request_type)
+       and (wh_ok(r.warehouse_id) or r.requested_by = auth.uid())
+       and (r.status::text <> 'draft' or r.requested_by = auth.uid())
+       and (r.request_type is distinct from 'maintenance' or not mprice_hidden()))
+$$;
+
+-- ---------- أماكن أخرى يُعرف منها السعر أو المورد ----------
+do $$
+declare d text;
+begin
+  d := pg_get_functiondef('public.item_price_stats()'::regprocedure);
+  if position('mprice_hidden' in d) = 0 then
+    if position('where my_role() is not null and wh_ok' in d) = 0 then raise exception 'item_price_stats: unexpected definition'; end if;
+    execute replace(d, 'where my_role() is not null and wh_ok', 'where my_role() is not null and not mprice_hidden() and wh_ok');
+  end if;
+  d := pg_get_functiondef('public.plot_spending()'::regprocedure);
+  if position('mprice_hidden' in d) = 0 then
+    if position('and wh_ok(o.warehouse_id)' in d) = 0 then raise exception 'plot_spending: unexpected definition'; end if;
+    execute replace(d, 'and wh_ok(o.warehouse_id)', 'and not mprice_hidden() and wh_ok(o.warehouse_id)');
+  end if;
+  -- دالة ربط GRG معرّفة في costing_link.sql، وليست في schema.sql
+  d := coalesce(pg_get_functiondef(to_regprocedure('public.costing_pr_mine(text,text,text)')), 'mprice_hidden');
+  if position('mprice_hidden' in d) = 0 then
+    if position('''total'', (select' in d) = 0 then raise exception 'costing_pr_mine: unexpected definition'; end if;
+    execute replace(replace(d, '''total'', (select', '''total'', case when r.request_type is distinct from ''maintenance'' or not mprice_hidden() then (select'),
+                    'where l.request_id = r.id),
+      ''lines''', 'where l.request_id = r.id) end,
+      ''lines''');
+  end if;
+end $$;
+-- آخر سعر لكل مورد
+drop policy if exists "si_read" on public.supplier_items;
+create policy "si_read" on public.supplier_items for select to authenticated
+  using (public.my_role() is not null and not (select public.mprice_hidden()));
+-- الحركات تحمل سعر الشراء
+drop policy if exists "read_all" on public.stock_movements;
+create policy "read_all" on public.stock_movements for select to authenticated
+  using (public.my_role() is not null and public.wh_ok(warehouse_id) and not (select public.mprice_hidden()));
+
+-- ---------- الإشعارات: رقم الطلب فقط، ويفتح طلب الصيانة ----------
+create or replace function public.notification_price_mask()
+returns trigger language plpgsql security definer set search_path = public as $$
+declare doc bigint; r record;
+begin
+  doc := nullif(substring(new.link from '^#/(?:mrequests|orders|rfq)/(\d+)'), '')::bigint;
+  if doc is null or not user_mprice_hidden(new.user_id) then return new; end if;
+  if new.link like '#/orders/%' then
+    select p.id, p.number into r from purchase_orders o join purchase_requests p on p.id = o.request_id
+     where o.id = doc and p.request_type = 'maintenance';
+    if found then new.body := r.number; new.link := '#/mrequests/' || r.id; end if;
+  elsif new.link like '#/rfq/%' then
+    select q.number, q.pr_id into r from rfqs q where q.id = doc and q.request_type = 'maintenance' and q.chosen_supplier_id is not null;
+    if found then new.body := r.number; new.link := '#/mrequests' || coalesce('/' || r.pr_id, ''); end if;
+  elsif new.body like '%د.ك%' then
+    new.body := split_part(new.body, ' — ', 1);
+  end if;
+  return new;
+end $$;
+revoke execute on function public.notification_price_mask() from public, anon, authenticated;
+-- بعد trg_notification_scope (الترتيب أبجدي)
+drop trigger if exists trg_notification_zprice on public.notifications;
+create trigger trg_notification_zprice before insert on public.notifications
+  for each row execute function public.notification_price_mask();
+
+-- =====================================================================
+--  تقرير «مصروف القسائم» بصلاحية مستقلة (view_rep_plots)
+--  مجاميع كل قسيمة فقط: صيانة، ومقاولات، ومرتجع. بدون موردين ولا أسعار مواد ولا أرقام أوامر،
+--  ولا يفتح أوامر الشراء ولا أي تقرير آخر (لا يدخل في can_read_po).
+--  لا يحذف أي بيانات، ويمكن تشغيله أكثر من مرة. يُشغَّل بعد maintenance_price_hide.sql
+-- =====================================================================
+create or replace function public.plot_spending_report(p_from date default null, p_to date default null)
+returns table (warehouse_id bigint, orders bigint, maintenance numeric, contracting numeric, untyped numeric, returned numeric)
+language sql stable security definer set search_path = public as $$
+  with ok as (
+    select b.warehouse_id as wid from buildings b
+     where has_perm('view_reports') and has_perm('view_rep_plots') and not mprice_hidden() and wh_ok(b.warehouse_id)
+  ), o as (
+    select x.warehouse_id as wid, x.request_type as rt,
+           coalesce((select sum(l.quantity * l.unit_price) from purchase_order_lines l where l.order_id = x.id), 0) - coalesce(x.discount, 0) as v
+      from purchase_orders x
+     where x.warehouse_id in (select wid from ok) and x.status not in ('draft', 'cancelled')
+       and (p_from is null or x.order_date >= p_from) and (p_to is null or x.order_date <= p_to)
+  ), r as (
+    select x.warehouse_id as wid, sum(l.quantity * l.unit_price) as v
+      from purchase_returns x join purchase_return_lines l on l.return_id = x.id
+     where x.warehouse_id in (select wid from ok)
+       and (p_from is null or x.return_date >= p_from) and (p_to is null or x.return_date <= p_to)
+     group by x.warehouse_id
+  ), s as (
+    select wid, count(*) as n, coalesce(sum(v) filter (where rt = 'maintenance'), 0) as m,
+           coalesce(sum(v) filter (where rt = 'contracting'), 0) as c, coalesce(sum(v) filter (where rt is null), 0) as u
+      from o group by wid
+  )
+  select ok.wid, coalesce(s.n, 0), coalesce(s.m, 0), coalesce(s.c, 0), coalesce(s.u, 0), coalesce(r.v, 0)
+    from ok left join s on s.wid = ok.wid left join r on r.wid = ok.wid
+   where s.wid is not null or r.wid is not null
+$$;
+revoke execute on function public.plot_spending_report(date, date) from public, anon;
+grant execute on function public.plot_spending_report(date, date) to authenticated;
+
+-- =====================================================================
+--  صلاحية «المورد وتفاصيل أوامر الشراء في التقارير» (view_po_details)
+--  • الافتراضي: مسموح للجميع كما كان. إذا أوقفها المدير عن حساب، فتقريرا «الاستهلاك حسب القسيمة»
+--    و«تقرير الوحدات» لا يفتحان له جدول أوامر الشراء: تصله المجاميع، وأوامر الصيانة بلا مورد،
+--    ولا تصله أرقام أوامر المقاولات ولا مورّدوها، ولا اسم المورد في سجل الأسعار.
+--  • من له صفحة أوامر الشراء أو التسعير أو حسابات الموردين لا يتأثر، لأن عمله يحتاجها.
+--  لا يحذف أي بيانات، ويمكن تشغيله أكثر من مرة. يُشغَّل بعد plot_spending_report.sql
+-- =====================================================================
+create or replace function public.can_read_po()
+returns boolean language sql stable security definer set search_path = public as $$
+  select my_role() is not null and (
+       has_perm('view_orders') or has_perm('price') or has_perm('mprice') or can_supplier_balance()
+    or (has_perm('view_reports') and has_perm('view_po_details') and (
+            has_perm('view_rep_item') or has_perm('view_rep_consumption') or has_perm('view_rep_units')
+         or has_perm('view_rep_purchases') or has_perm('view_rep_payments') or has_perm('view_rep_returns')
+         or has_perm('view_rep_transport') or has_perm('view_rep_monthly'))))
+$$;
+revoke execute on function public.can_read_po() from public, anon;
+grant execute on function public.can_read_po() to authenticated;
+
+create or replace function public.po_details_hidden()
+returns boolean language sql stable security definer set search_path = public as $$
+  select not (has_perm('view_po_details') or has_perm('view_orders') or has_perm('price') or has_perm('mprice') or can_supplier_balance())
+$$;
+revoke execute on function public.po_details_hidden() from public, anon;
+grant execute on function public.po_details_hidden() to authenticated;
+
+-- المواد المسلّمة مباشرة للقسائم: كميات وقيم لكل صنف، بدون رقم الأمر ولا المورد
+-- (نفس حساب directDeliveries في js/app.js)
+create or replace function public.report_direct_deliveries(p_from date, p_to date, p_wh bigint[])
+returns table (warehouse_id bigint, unit_id bigint, item_id bigint, sup numeric, "supVal" numeric, ret numeric, "retVal" numeric)
+language sql stable security definer set search_path = public as $$
+  with ok as (
+    select w as wid from unnest(p_wh) w
+     where has_perm('view_reports') and (has_perm('view_rep_consumption') or has_perm('view_rep_units'))
+       and not mprice_hidden() and wh_ok(w)
+  ), o as (
+    select x.id, x.warehouse_id as wid, x.unit_id as uid, coalesce(x.discount, 0) as disc,
+           (select sum(l.quantity * l.unit_price) from purchase_order_lines l where l.order_id = x.id) as gross
+      from purchase_orders x
+     where x.direct_unit and x.status not in ('draft', 'cancelled') and x.warehouse_id in (select wid from ok)
+       and (p_from is null or coalesce(x.received_date, x.order_date) >= p_from)
+       and (p_to is null or coalesce(x.received_date, x.order_date) <= p_to)
+  ), a as (
+    select o.wid, o.uid, l.item_id as iid, l.received_qty as s,
+           l.received_qty * l.unit_price * case when coalesce(o.gross, 0) = 0 then 1 else (o.gross - o.disc) / o.gross end as sv, 0::numeric as r, 0::numeric as rv
+      from o join purchase_order_lines l on l.order_id = o.id where coalesce(l.received_qty, 0) <> 0
+    union all
+    select x.warehouse_id, p.unit_id, l.item_id, 0, 0, l.quantity, l.quantity * l.unit_price
+      from purchase_returns x join purchase_orders p on p.id = x.order_id and p.direct_unit
+      join purchase_return_lines l on l.return_id = x.id
+     where x.warehouse_id in (select wid from ok)
+       and (p_from is null or x.return_date >= p_from) and (p_to is null or x.return_date <= p_to)
+  )
+  select wid, uid, iid, sum(s), sum(sv), sum(r), sum(rv) from a group by wid, uid, iid
+$$;
+revoke execute on function public.report_direct_deliveries(date, date, bigint[]) from public, anon;
+grant execute on function public.report_direct_deliveries(date, date, bigint[]) to authenticated;
+
+-- أوامر قسيمة لتقرير الوحدات: أوامر الصيانة سطراً سطراً بلا مورد، والباقي عدد ومجموع لكل وحدة
+create or replace function public.report_unit_orders(p_wh bigint, p_from date, p_to date)
+returns table (unit_id bigint, request_type text, number text, order_date date, status text, n bigint, total numeric)
+language sql stable security definer set search_path = public as $$
+  with o as (
+    select x.unit_id as uid, x.request_type as rt, x.number as num, x.order_date as d, x.status::text as st,
+           coalesce((select sum(l.quantity * l.unit_price) from purchase_order_lines l where l.order_id = x.id), 0) - coalesce(x.discount, 0) as v
+      from purchase_orders x
+     where has_perm('view_reports') and has_perm('view_rep_units') and not mprice_hidden() and wh_ok(p_wh)
+       and x.warehouse_id = p_wh and x.status not in ('draft', 'cancelled')
+       and (p_from is null or x.order_date >= p_from) and (p_to is null or x.order_date <= p_to)
+  )
+  select uid, rt, num, d, st, 1::bigint, v from o where rt = 'maintenance'
+  union all
+  select uid, rt, null, null, null, count(*), sum(v) from o where rt is distinct from 'maintenance' group by uid, rt
+$$;
+revoke execute on function public.report_unit_orders(bigint, date, date) from public, anon;
+grant execute on function public.report_unit_orders(bigint, date, date) to authenticated;
+
+-- أماكن أخرى يُعرف منها المورد أو رقم أمر المقاولات
+do $$
+declare d text;
+begin
+  d := pg_get_functiondef('public.item_price_stats()'::regprocedure);
+  if position('po_details_hidden' in d) = 0 then
+    if position('o.number, s.name as supplier_name' in d) = 0 then raise exception 'item_price_stats: unexpected definition'; end if;
+    execute replace(d, 'o.number, s.name as supplier_name',
+      'case when not po_details_hidden() then o.number end as number, case when not po_details_hidden() then s.name end as supplier_name');
+  end if;
+  d := pg_get_functiondef('public.unit_item_history(bigint,bigint[],integer,bigint,bigint)'::regprocedure);
+  if position('po_details_hidden' in d) = 0 then
+    if position('and o.unit_id = p_unit' in d) = 0 then raise exception 'unit_item_history: unexpected definition'; end if;
+    execute replace(d, 'and o.unit_id = p_unit', 'and (o.request_type = ''maintenance'' or not public.po_details_hidden()) and o.unit_id = p_unit');
+  end if;
+end $$;
+drop policy if exists "si_read" on public.supplier_items;
+create policy "si_read" on public.supplier_items for select to authenticated
+  using (public.my_role() is not null and not (select public.mprice_hidden()) and not (select public.po_details_hidden()));
