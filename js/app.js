@@ -48,7 +48,7 @@ function durText(minutes, daysOnly = false) {
   return (d ? [unit(d, 'day'), h && unit(h, 'hour')] : [h && unit(h, 'hour'), mi && unit(mi, 'min')]).filter(Boolean).join(t('dur_and'));
 }
 const nm = (row, base = 'name') => (row ? (state.lang === 'ar' ? row[`${base}_ar`] : row[`${base}_en`] || row[`${base}_ar`]) : '');
-const today = () => new Date().toISOString().slice(0, 10);
+const today = () => kwDay(new Date());   // تاريخ اليوم بتوقيت الكويت
 // item codes in number order (1, 2, … 10, 11) instead of text order (1, 10, 11, … 2)
 const sortSku = (rows) => rows.sort((a, b) => String(a.sku ?? '').localeCompare(String(b.sku ?? ''), undefined, { numeric: true }));
 // item names compared loosely: spaces, tatweel, diacritics, أ/إ/آ→ا, ة→ه, ى→ي, Arabic digits, × → *
@@ -165,6 +165,8 @@ function errMsg(e) {
   if (m.includes('DUP_UNIT') || m.includes('measure_units_name_uq')) return t('err_DUP_UNIT');
   if (m.includes('UNIT_NAME_REQUIRED')) return t('err_required');
   if (m.includes('ITEM_NAME_REQUIRED')) return t('err_required');
+  if (e?.code === 'PGRST116') return t('err_not_found');
+  if (/failed to fetch|networkerror|load failed/i.test(m)) return t('err_network');
   if (e?.code === '23505') return t('err_duplicate');
   if (e?.code === '23503') return t('err_fk');
   if (e?.code === '42501' || m.includes('row-level security')) return t('err_NOT_ALLOWED');
@@ -877,19 +879,28 @@ function readFields(form, fields) {
 // =====================================================================
 //  Reference data (cached lookups)
 // =====================================================================
+// الخادم يعيد 1000 سطر كحد أقصى في الطلب الواحد، فتُقرأ الجداول الكبيرة على دفعات (الترتيب يجب أن يكون ثابتاً)
+async function qAll(make, size = 1000) {
+  const out = [];
+  for (;;) {
+    const part = await q(make().range(out.length, out.length + size - 1));
+    out.push(...part);
+    if (part.length < size) return out;
+  }
+}
 async function loadRefs() {
   const [warehouses, categories, items, suppliers, buildings, priceRows, bunits, warranties, supplierItems, munits, unitItems, utypes, budgets] = await Promise.all([
     q(sb.from('warehouses').select('*').order('code')),
     q(sb.from('categories').select('*').order('name_ar')),
-    q(sb.from('items').select('*').order('sku')).then(sortSku),
-    q(sb.from('suppliers').select('*').order('name')),
+    qAll(() => sb.from('items').select('*').order('id')).then(sortSku),
+    qAll(() => sb.from('suppliers').select('*').order('name').order('id')),
     q(sb.from('buildings').select('*').order('code')).then(sortCode),
-    q(sb.from('v_item_price_stats').select('*')),
-    q(sb.from('building_units').select('*').order('id')),
-    q(sb.from('unit_warranties').select('*').order('end_date')),
-    q(sb.from('supplier_items').select('supplier_id, item_id, last_price, last_date')),
+    qAll(() => sb.from('v_item_price_stats').select('*').order('item_id')),
+    qAll(() => sb.from('building_units').select('*').order('id')),
+    qAll(() => sb.from('unit_warranties').select('*').order('end_date').order('id')),
+    qAll(() => sb.from('supplier_items').select('supplier_id, item_id, last_price, last_date').order('supplier_id').order('item_id')),
     q(sb.from('measure_units').select('id, name_ar').order('id')).catch(() => []),
-    q(sb.from('unit_items').select('*').order('id')).catch(() => []),
+    qAll(() => sb.from('unit_items').select('*').order('id')).catch(() => []),
     q(sb.from('unit_types').select('id, name_ar').order('id')).catch(() => []),
     q(sb.from('building_budgets').select('building_id, amount')).catch(() => []),
   ]);
@@ -3528,6 +3539,13 @@ function initLinesEditor(form, withPrice, initial = [], { keepIds = false, lineS
   })).filter((l) => l.item_id && l.quantity > 0);
 }
 
+// صنف بدون كمية (أو كمية بدون صنف): تنبيه بدل أن يُحذف السطر بصمت
+const linesComplete = (form) => {
+  const bad = $$('#lines tr', form).find((tr) => !!$('[name=litem]', tr).value !== Number($('[name=lqty]', tr).value) > 0);
+  if (bad) { toast(t('err_line_incomplete').replace('{n}', $('.ln', bad).textContent), true); $('[name=lqty]', bad).focus(); }
+  return !bad;
+};
+
 // the price before negotiation cannot be lower than the agreed price
 const listPriceOk = (lines) => {
   const bad = lines.find((l) => l.list_price != null && l.list_price < l.unit_price);
@@ -4068,6 +4086,7 @@ async function newRequestDialog({ store = false, draft = null, copy = null, kind
       wCheck = bindWarrantyWarn(form, () => form.unit_id.value, () => getLines(), draft ? { pr: draft.id } : {});
     },
     onSubmit: async (form) => {
+      if (!linesComplete(form)) return false;
       const lines = getLines();
       if (!lines.length) { toast(t('err_NEED_LINES'), true); return false; }
       if (!wCheck()) return false;
@@ -4282,6 +4301,7 @@ async function pageRequestDetail(el, id) {
     const wCheck = bindWarrantyWarn(form, () => unitNow(), () => getLines(), { pr: r.id });
     $$('[data-save]', form).forEach((b) => { b.onclick = async () => {
       if (b.dataset.save === 'send' && !wCheck()) return;
+      if (!linesComplete(form)) return;
       if (!checkPayment(form)) return;
       if (!(await checkInvoiceDup(form, form.supplier_id.value, 'pr', r.id))) return;
       b.disabled = true;
@@ -4418,6 +4438,7 @@ function adminPrForm(r) {
       bindWarrantyWarn(form, () => form.unit_id.value, () => getLines(), { pr: r.id });
     },
     onSubmit: async (form) => {
+      if (!linesComplete(form)) return false;
       const lines = getLines();
       if (!lines.length) { toast(t('err_NEED_LINES'), true); return false; }
       if (!listPriceOk(lines)) return false;
@@ -4569,6 +4590,7 @@ function orderForm(po = null, preset = {}) {
       bindDiscountField(form, () => poTotal(getLines()));
     },
     onSubmit: async (form) => {
+      if (!linesComplete(form)) return false;
       const lines = getLines();
       if (!lines.length) { toast(t('err_required'), true); return false; }
       const disc = readDiscount(form, poTotal(lines));
@@ -4633,8 +4655,9 @@ function pdfFromJpegs(jpegs) {                          // [{ bytes, w, h }] →
   obj(2, () => push(`<< /Type /Pages /Count ${n} /Kids [${jpegs.map((_, i) => `${3 + i * 3} 0 R`).join(' ')}] >>`));
   jpegs.forEach((j, i) => {
     const p = 3 + i * 3;
-    const draw = 'q 595.28 0 0 841.89 0 0 cm /Im0 Do Q';
-    obj(p, () => push(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595.28 841.89] /Resources << /XObject << /Im0 ${p + 1} 0 R >> >> /Contents ${p + 2} 0 R >>`));
+    const [pw, ph] = j.w > j.h ? ['841.89', '595.28'] : ['595.28', '841.89'];
+    const draw = `q ${pw} 0 0 ${ph} 0 0 cm /Im0 Do Q`;
+    obj(p, () => push(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${pw} ${ph}] /Resources << /XObject << /Im0 ${p + 1} 0 R >> >> /Contents ${p + 2} 0 R >>`));
     obj(p + 1, () => { push(`<< /Type /XObject /Subtype /Image /Width ${j.w} /Height ${j.h} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${j.bytes.length} >>\nstream\n`); push(j.bytes); push('\nendstream'); });
     obj(p + 2, () => push(`<< /Length ${draw.length} >>\nstream\n${draw}\nendstream`));
   });
@@ -4689,13 +4712,14 @@ async function renderDocPdf(spec) {
   const FB = rtl ? '"Noto Kufi Arabic", "Tajawal", "Segoe UI", Tahoma, sans-serif' : F;
   try { await Promise.all(['500 20px "Tajawal"', '700 20px "Tajawal"', '700 20px "Noto Kufi Arabic"'].map((f) => document.fonts.load(f))); } catch { /* fonts optional */ }
   const NAVY = '#0b3a75'; const INK = '#1d2433'; const MUTED = '#6b7280'; const LINE = '#d9cdb4'; const SAND = '#f4ede0';
-  const M = 70; const CW = PDF_W - M * 2;
+  const [PW, PH] = spec.landscape ? [PDF_H, PDF_W] : [PDF_W, PDF_H];   // تقرير أعمدته كثيرة: صفحة بالعرض
+  const M = 70; const CW = PW - M * 2;
   const sigs = spec.sigs ?? [];
   const [logo, mark, ...sigImgs] = await Promise.all([loadImg(LOGO.dark), loadImg(LOGO.mark), ...sigs.map((x) => loadImg(x.sig))]);
 
   const pages = [];
   let c; let ctx; let y;
-  const X = (x) => (rtl ? PDF_W - x : x);                // x measured from the reading start
+  const X = (x) => (rtl ? PW - x : x);                // x measured from the reading start
   const text = (s, x, yy, { size = 22, weight = 500, color = INK, align = 'start', font = F, max, dir } = {}) => {
     ctx.font = `${weight} ${size}px ${font}`; ctx.fillStyle = color;
     ctx.direction = dir || (rtl ? 'rtl' : 'ltr'); ctx.textAlign = dir && align !== 'start' && align !== 'end' ? align : (dir ? ({ start: rtl ? 'right' : 'left', end: rtl ? 'left' : 'right' })[align] : align); ctx.textBaseline = 'alphabetic';
@@ -4703,12 +4727,12 @@ async function renderDocPdf(spec) {
     if (max && ctx.measureText(str).width > max) { while (str.length > 1 && ctx.measureText(`${str}…`).width > max) str = str.slice(0, -1); str += '…'; }
     ctx.fillText(str, X(x), yy);
   };
-  const hline = (yy, color = LINE, w = 1.5) => { ctx.strokeStyle = color; ctx.lineWidth = w; ctx.beginPath(); ctx.moveTo(M, yy); ctx.lineTo(PDF_W - M, yy); ctx.stroke(); };
+  const hline = (yy, color = LINE, w = 1.5) => { ctx.strokeStyle = color; ctx.lineWidth = w; ctx.beginPath(); ctx.moveTo(M, yy); ctx.lineTo(PW - M, yy); ctx.stroke(); };
   const newPage = () => {
-    c = document.createElement('canvas'); c.width = PDF_W; c.height = PDF_H; ctx = c.getContext('2d');
-    ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, PDF_W, PDF_H);
-    ['#007a3d', '#ffffff', '#ce1126', '#000000'].forEach((col, i) => { ctx.fillStyle = col; ctx.fillRect(0, i * 4, PDF_W, 4); });   // Kuwait flag stripe
-    if (logo) { const h = 70; const w = h * (logo.width / logo.height || 3.86); ctx.drawImage(logo, rtl ? M : PDF_W - M - w, 40, w, h); }
+    c = document.createElement('canvas'); c.width = PW; c.height = PH; ctx = c.getContext('2d');
+    ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, PW, PH);
+    ['#007a3d', '#ffffff', '#ce1126', '#000000'].forEach((col, i) => { ctx.fillStyle = col; ctx.fillRect(0, i * 4, PW, 4); });   // Kuwait flag stripe
+    if (logo) { const h = 70; const w = h * (logo.width / logo.height || 3.86); ctx.drawImage(logo, rtl ? M : PW - M - w, 40, w, h); }
     text(COMPANY_NAME[state.lang], M, 80, { size: 30, weight: 800, color: NAVY, font: FB });
     text(SYSTEM_NAME[state.lang], M, 112, { size: 19, color: MUTED });
     hline(135, NAVY, 3);
@@ -4718,19 +4742,19 @@ async function renderDocPdf(spec) {
   const footer = () => pages.forEach((pc, i) => {
     c = pc; ctx = pc.getContext('2d');
     if (mark) {                                             // company mark (no name) as a faint watermark in the middle of the page
-      const w = PDF_W * 0.5; const h = w * (mark.height / mark.width || 1.53);
-      ctx.save(); ctx.globalAlpha = 0.07; ctx.drawImage(mark, (PDF_W - w) / 2, (PDF_H - h) / 2, w, h); ctx.restore();
+      const w = PW * 0.5; const h = w * (mark.height / mark.width || 1.53);
+      ctx.save(); ctx.globalAlpha = 0.07; ctx.drawImage(mark, (PW - w) / 2, (PH - h) / 2, w, h); ctx.restore();
     }
-    hline(PDF_H - 70, LINE, 1);
-    text(spec.number ? `${spec.number} — ${today()}` : today(), M, PDF_H - 40, { size: 17, color: MUTED, dir: 'ltr' });
-    text(`${i + 1} / ${pages.length}`, PDF_W - M, PDF_H - 40, { size: 17, color: MUTED, align: 'end', dir: 'ltr' });
+    hline(PH - 70, LINE, 1);
+    text(spec.number ? `${spec.number} — ${today()}` : today(), M, PH - 40, { size: 17, color: MUTED, dir: 'ltr' });
+    text(`${i + 1} / ${pages.length}`, PW - M, PH - 40, { size: 17, color: MUTED, align: 'end', dir: 'ltr' });
   });
-  const LIMIT = PDF_H - 100;
+  const LIMIT = PH - 100;
 
   newPage();
   y += 60;
   text(spec.number ? `${spec.title}  ${spec.number}` : spec.title, M, y, { size: 38, weight: 800, color: NAVY, font: FB });
-  if (spec.status) text(spec.status, PDF_W - M, y, { size: 22, weight: 700, color: MUTED, align: 'end' });
+  if (spec.status) text(spec.status, PW - M, y, { size: 22, weight: 700, color: MUTED, align: 'end' });
   y += 30;
   if (spec.subtitle) { text(spec.subtitle, M, y + 14, { size: 20, color: MUTED, max: CW }); y += 40; }
   const colW = CW / 2;
@@ -4778,7 +4802,7 @@ async function renderDocPdf(spec) {
         if (v !== '' || !spec.fillBlanks) return;
         const x0 = colX[k] + 10; const x1 = colX[k] + cols[k][1] * CW - 10;
         ctx.setLineDash([3, 4]); ctx.strokeStyle = '#b9a77f'; ctx.lineWidth = 1; ctx.beginPath();
-        ctx.moveTo(rtl ? PDF_W - x1 : x0, y + RH - 12); ctx.lineTo(rtl ? PDF_W - x0 : x1, y + RH - 12); ctx.stroke(); ctx.setLineDash([]);
+        ctx.moveTo(rtl ? PW - x1 : x0, y + RH - 12); ctx.lineTo(rtl ? PW - x0 : x1, y + RH - 12); ctx.stroke(); ctx.setLineDash([]);
       });
       y += RH; hline(y, '#ece3d2', 1);
     });
@@ -4793,14 +4817,14 @@ async function renderDocPdf(spec) {
   (spec.subtotals ?? []).forEach((st) => {
     if (y + 50 > LIMIT) { newPage(); y += 30; }
     text(st.label, M + 10, y + 34, { size: 21, weight: 700, color: MUTED, font: FB });
-    text(st.value, PDF_W - M - 10, y + 34, { size: 22, weight: 700, align: 'end', font: FB });
+    text(st.value, PW - M - 10, y + 34, { size: 22, weight: 700, align: 'end', font: FB });
     y += 48;
   });
   if (spec.total) {
     if (y + 60 > LIMIT) { newPage(); y += 30; }
     hline(y, NAVY, 3);
     text(spec.total.label, M + 10, y + 40, { size: 24, weight: 800, font: FB });
-    text(spec.total.value, PDF_W - M - 10, y + 40, { size: 26, weight: 800, color: NAVY, align: 'end', font: FB });
+    text(spec.total.value, PW - M - 10, y + 40, { size: 26, weight: 800, color: NAVY, align: 'end', font: FB });
     y += 70;
   } else y += 20;
   (spec.notes ?? []).filter(Boolean).forEach((n) => {
@@ -4809,20 +4833,24 @@ async function renderDocPdf(spec) {
   });
 
   if (sigs.length) {
-    const SH = 230;
-    if (y + SH + 40 > LIMIT) { newPage(); y += 30; }
+    const SH = 230; const gap = 16;
+    const per = sigs.length > 5 ? 3 : sigs.length;   // ستة توقيعات (الصيانة) في صفّين حتى لا تُقص الأسماء
+    const rowsN = Math.ceil(sigs.length / per);
+    if (y + rowsN * (SH + gap) + 24 > LIMIT) { newPage(); y += 30; }
     y += 20;
     text(spec.sigTitle ?? t('approvals'), M, y + 10, { size: 22, weight: 800, color: NAVY, font: FB });
     y += 30;
-    const gap = 16; const bw = Math.min((CW - gap * (sigs.length - 1)) / sigs.length, CW / 2);
-    sigs.forEach((sg, i) => {
-      const bx = rtl ? PDF_W - M - (i + 1) * bw - i * gap : M + i * (bw + gap);
+    const bw = Math.min((CW - gap * (per - 1)) / per, CW / 2);
+    const top = y;
+    sigs.forEach((sg, n) => {
+      const i = n % per; y = top + Math.floor(n / per) * (SH + gap);
+      const bx = rtl ? PW - M - (i + 1) * bw - i * gap : M + i * (bw + gap);
       ctx.strokeStyle = LINE; ctx.lineWidth = 1.5; ctx.strokeRect(bx, y, bw, SH);
-      const sx = rtl ? PDF_W - (bx + bw - 14) : bx + 14;      // reading-start x inside the box
+      const sx = rtl ? PW - (bx + bw - 14) : bx + 14;      // reading-start x inside the box
       text(sg.label, sx, y + 30, { size: 16, color: MUTED, max: bw - 28 });
       text(sg.name ?? '—', sx, y + 60, { size: 20, weight: 700, max: bw - 28 });
       if (sg.at) text(dt(sg.at, true), sx, y + 86, { size: 15, color: MUTED, max: bw - 28 });
-      const img = sigImgs[i];
+      const img = sigImgs[n];
       if (img) { const mh = 90; const mw = bw - 40; const r = Math.min(mw / img.width, mh / img.height); ctx.drawImage(img, bx + (bw - img.width * r) / 2, y + 100 + (mh - img.height * r) / 2, img.width * r, img.height * r); }
       ctx.setLineDash([4, 4]); ctx.strokeStyle = '#b9a77f'; ctx.beginPath(); ctx.moveTo(bx + 14, y + SH - 30); ctx.lineTo(bx + bw - 14, y + SH - 30); ctx.stroke(); ctx.setLineDash([]);
       text(sg.foot ?? t('signature'), sx, y + SH - 10, { size: 14, color: MUTED });
@@ -4832,7 +4860,7 @@ async function renderDocPdf(spec) {
 
   const jpegs = await Promise.all(pages.map(async (pc) => {
     const blob = await new Promise((res) => pc.toBlob(res, 'image/jpeg', 0.9));
-    return { bytes: new Uint8Array(await blob.arrayBuffer()), w: PDF_W, h: PDF_H };
+    return { bytes: new Uint8Array(await blob.arrayBuffer()), w: PW, h: PH };
   }));
   return new File([pdfFromJpegs(jpegs)], spec.fileName ?? `${spec.number}.pdf`, { type: 'application/pdf' });
 }
@@ -4850,15 +4878,16 @@ function deliveryMeta(rec) {
 
 async function buildPoPdf(po) {
   let sigs;
+  const maint = isMaint(po.request_type);   // نفس توقيعات الشاشة: مسؤول قسم العقار ومسؤول مشتريات الصيانة
   if (po.request_id) {
     const ev = await q(sb.from('purchase_request_events').select('action, created_at, profiles(full_name, signature)').eq('request_id', po.request_id).order('id'));
     const last = (a) => [...ev].reverse().find((e) => e.action === a);
     // only the purchasing manager's signature (final approval; pricing step if there is none);
     // a fully received order carries every signature that was given
     sigs = (po.status === 'received'
-      ? [['sig_requester', last('submit')], ['sig_purchasing', last('price')], ['sig_gm', last('gm_approve')], ['sig_finance', last('fin_approve')], ['sig_final', last('final_approve')]].filter(([, e]) => e)
+      ? [['sig_requester', last('submit')], ['sig_purchasing', last('price')], ...(maint ? [['sig_prop', last('prop_approve')]] : []), ['sig_gm', last('gm_approve')], ['sig_finance', last('fin_approve')], ['sig_final', last('final_approve')]].filter(([, e]) => e)
       : [last('final_approve') ? ['sig_final', last('final_approve')] : ['sig_purchasing', last('price')]])
-      .map(([k, e]) => ({ label: t(k), name: e?.profiles?.full_name, sig: e?.profiles?.signature, at: e?.created_at }));
+      .map(([k, e]) => ({ label: t(maint && ['sig_purchasing', 'sig_final'].includes(k) ? `m${k}` : k), name: e?.profiles?.full_name, sig: e?.profiles?.signature, at: e?.created_at }));
   } else {
     sigs = [{ label: t('sig_created'), name: po.creator?.full_name, sig: po.creator?.signature, at: po.created_at }];
     if (po.status === 'received' && po.approver) sigs.push({ label: t('sig_gm'), name: po.approver.full_name, sig: po.approver.signature });
@@ -5135,7 +5164,8 @@ async function pageOrderDetail(el, id) {
           ls.length > 15 ? `… +${ls.length - 15}` : '', ...poTotalLines(po)];
         const internal = [...head, `${t('wa_link')}: ${appLink(`#/orders/${po.id}`)}`].filter(Boolean).join('\n');
         // same PO PDF as the print layout, sent with the message (share on phone / download / signed link)
-        const roles = ['sent', 'approved', 'partially_received'].includes(s) ? ['storekeeper', 'purchasing'] : ['purchasing'];
+        const buyer = isMaint(po.request_type) ? 'maint_purchasing' : 'purchasing';
+        const roles = ['sent', 'approved', 'partially_received'].includes(s) ? ['storekeeper', buyer] : [buyer];
         const people = (await q(sb.from('profiles').select('id, full_name, role, whatsapp, active').order('full_name')))
           .filter((p) => p.active && p.id !== state.session.user.id);
         const person = (p) => ({ name: p.full_name, sub: t(`role_${p.role}`), phone: p.whatsapp });
@@ -5460,12 +5490,13 @@ async function pageReports(el, tab = 'valuation') {
     try {
       const sub = $('#rep .rep-sub', el)?.textContent.trim();
       const per = $('#per', el)?.value ? `${t('period')}: ${t(`per_${$('#per', el).value}`)} ${$('#pyear', el).value}` : '';
-      const wide = Math.max(...pdfTabs.map((x) => x.cols.length)) > 6;
+      const maxCols = Math.max(...pdfTabs.map((x) => x.cols.length));
+      const wide = maxCols > 6; const many = maxCols > 9 && tab !== 'speed';
       const file = await renderDocPdf({
         number: '', title: csvTitle || t(labels[tab]), fileName: `report_${tab}_${today()}.pdf`,
         subtitle: [per, sub || periodText()].filter(Boolean).join(' · '),
         meta: [[t('date'), dt(today())], ...pdfMeta],
-        tables: pdfTabs, fontSize: tab === 'speed' ? 14 : wide ? 16 : 20,
+        tables: pdfTabs, landscape: many, fontSize: tab === 'speed' ? 14 : wide ? 16 : 20,
       });
       const a = document.createElement('a'); a.href = URL.createObjectURL(file); a.download = file.name;
       document.body.appendChild(a); a.click(); a.remove();
@@ -5530,7 +5561,6 @@ async function pageReports(el, tab = 'valuation') {
     return;
   }
 
-  const first = new Date(); first.setDate(1);
   const preset = ['units', 'suppliers', 'item'].includes(tab) ? (state.repPreset || {}) : {};
   state.repPreset = null;
   // #/reports/suppliers/<id>: opens the statement of that supplier
@@ -5541,7 +5571,7 @@ async function pageReports(el, tab = 'valuation') {
       <select id="unit"></select>` : ''}
     <label>${esc(t('period'))}</label><select id="per">${periodOptions()}</select>
     <select id="pyear">${periodYears().map((y) => `<option value="${y}" ${y === new Date().getFullYear() ? 'selected' : ''}>${y}</option>`).join('')}</select>
-    <label>${esc(t('date_from'))}</label><input type="date" id="from" value="${['units', 'suppliers', 'item'].includes(tab) ? '' : first.toISOString().slice(0, 10)}">
+    <label>${esc(t('date_from'))}</label><input type="date" id="from" value="${['units', 'suppliers', 'item'].includes(tab) ? '' : `${today().slice(0, 8)}01`}">
     <label>${esc(t('date_to'))}</label><input type="date" id="to" value="${today()}">
     ${['movements', 'speed'].includes(tab) ? `<select id="wh">${whOptions({ all: true, empty: `${t(tab === 'speed' ? 'rs_place' : 'warehouse')}: ${t('all')}` })}</select>` : ''}
     ${tab === 'suppliers' ? `<select id="ssup">${options(state.refs.suppliers, { label: (x) => x.name, selected: preset.s, empty: `${t('supplier')}: ${t('all')}` })}</select>` : ''}
@@ -5569,6 +5599,12 @@ async function pageReports(el, tab = 'valuation') {
     csvTitle = ''; pdfTabs = [];
     const from = $('#from', el).value;
     const to = $('#to', el).value;
+    // حركات المخزن ضمن الفترة: يوم الكويت كاملاً، والتاريخ الفارغ = بلا حد من جهته
+    const moveRange = (qry) => {
+      if (from) qry = qry.gte('created_at', `${from}T00:00:00+03:00`);
+      if (to) qry = qry.lte('created_at', `${to}T23:59:59.999+03:00`);
+      return qry;
+    };
     if (tab === 'units') return runUnits(from, to);
     if (tab === 'payments') return runPayments(from, to);
     if (tab === 'suppliers') return runSuppliers(from, to);
@@ -5577,7 +5613,9 @@ async function pageReports(el, tab = 'valuation') {
     if (tab === 'item') return runItem(from, to);
     if (tab === 'returns') {
       let qry = sb.from('purchase_returns').select('id, number, return_date, invoice_no, order_id, supplier_id, purchase_orders(number), suppliers(name), purchase_return_lines(id, quantity, unit_price, unit, items(sku,name_ar,name_en,unit))')
-        .gte('return_date', from).lte('return_date', to).order('return_date').order('id');
+        .order('return_date').order('id');
+      if (from) qry = qry.gte('return_date', from);
+      if (to) qry = qry.lte('return_date', to);
       if ($('#rsup', el).value) qry = qry.eq('supplier_id', $('#rsup', el).value);
       const rets = await q(qry);
       const lines = rets.flatMap((r) => r.purchase_return_lines.sort((a, b) => a.id - b.id).map((x) => ({ r, x })));
@@ -5591,8 +5629,7 @@ async function pageReports(el, tab = 'valuation') {
       return;
     }
     if (tab === 'movements') {
-      let qry = sb.from('stock_movements').select('*, items(sku,name_ar,name_en,unit), warehouses(code), profiles(full_name)')
-        .gte('created_at', from).lt('created_at', new Date(new Date(to).getTime() + 864e5).toISOString()).order('created_at');
+      let qry = moveRange(sb.from('stock_movements').select('*, items(sku,name_ar,name_en,unit), warehouses(code), profiles(full_name)')).order('created_at');
       if ($('#wh', el).value) qry = qry.eq('warehouse_id', $('#wh', el).value);
       const rows = await q(qry);
       $('#rep', el).innerHTML = table([t('date'), t('type'), t('sku'), t('item'), t('warehouse'), t('quantity'), t('note'), t('user')],
@@ -5602,9 +5639,8 @@ async function pageReports(el, tab = 'valuation') {
       // one plot: line per item
       const b = state.refs.buildings.find((x) => String(x.id) === $('#bld', el).value);
       const [rows, bal] = await Promise.all([
-        q(sb.from('stock_movements').select('movement_type, quantity, item_id, unit_cost, items(sku,name_ar,name_en,unit,unit_cost)')
-          .eq('warehouse_id', b.warehouse_id)
-          .gte('created_at', from).lt('created_at', new Date(new Date(to).getTime() + 864e5).toISOString())),
+        q(moveRange(sb.from('stock_movements').select('movement_type, quantity, item_id, unit_cost, items(sku,name_ar,name_en,unit,unit_cost)')
+          .eq('warehouse_id', b.warehouse_id))),
         q(sb.from('stock').select('item_id, quantity').eq('warehouse_id', b.warehouse_id)),
       ]);
       const agg = {};
@@ -5622,15 +5658,14 @@ async function pageReports(el, tab = 'valuation') {
       const balOf = (id) => Number(bal.find((x) => x.item_id === Number(id))?.quantity ?? 0);
       const list = Object.entries(agg).sort((x, y) => y[1].useVal - x[1].useVal);
       csvTitle = `${t('rep_consumption')} — ${b.code} ${nm(b)}`;
-      $('#rep', el).innerHTML = `<div class="rep-sub"><strong>${esc(b.code)} — ${esc(nm(b))}</strong>${b.area ? ` · ${esc(b.area)}` : ''} · ${esc(dt(from))} – ${esc(dt(to))}</div>`
+      $('#rep', el).innerHTML = `<div class="rep-sub"><strong>${esc(b.code)} — ${esc(nm(b))}</strong>${b.area ? ` · ${esc(b.area)}` : ''} · ${esc(from ? dt(from) : '…')} – ${esc(to ? dt(to) : '…')}</div>`
         + table([t('sku'), t('item'), t('unit'), t('qty_supplied'), t('qty_consumed'), t('qty_returned'), t('site_balance'), t('consumed_value')],
           list.map(([id, a]) => [a.it?.sku, nm(a.it), a.it?.unit, N(a.sup, 3), N(a.use, 3), N(a.ret, 3), N(balOf(id), 3), N(a.useVal)]), [3, 4, 5, 6, 7],
           [t('total'), '', '', '', '', '', '', money(list.reduce((s2, [, a]) => s2 + a.useVal, 0))]);
     } else if (tab === 'consumption') {
       const blds = state.refs.buildings;
-      const rows = blds.length ? await q(sb.from('stock_movements').select('movement_type, quantity, warehouse_id, unit_cost, items(unit_cost)')
-        .in('warehouse_id', blds.map((b) => b.warehouse_id))
-        .gte('created_at', from).lt('created_at', new Date(new Date(to).getTime() + 864e5).toISOString())) : [];
+      const rows = blds.length ? await q(moveRange(sb.from('stock_movements').select('movement_type, quantity, warehouse_id, unit_cost, items(unit_cost)')
+        .in('warehouse_id', blds.map((b) => b.warehouse_id)))) : [];
       const direct = await directDeliveries(from, to, blds.map((b) => b.warehouse_id));
       const agg = Object.fromEntries(blds.map((b) => [b.warehouse_id, { b, sup: 0, use: 0, ret: 0 }]));
       rows.forEach((m) => {
@@ -5656,7 +5691,9 @@ async function pageReports(el, tab = 'valuation') {
       const rt = $('#rtype', el).value;
       const sids = pickedSuppliers($('#rep-filters', el));
       let qry = sb.from('purchase_orders').select('id, number, order_date, status, request_type, supplier_id, warehouse_id, unit_id, paid, invoice_no, suppliers(name), warehouses(code,name_ar,name_en), discount, purchase_order_lines(quantity,unit_price), purchase_returns(purchase_return_lines(quantity,unit_price))')
-        .gte('order_date', from).lte('order_date', to).not('status', 'in', '(draft,cancelled)').order('order_date').order('id');
+        .not('status', 'in', '(draft,cancelled)').order('order_date').order('id');
+      if (from) qry = qry.gte('order_date', from);
+      if (to) qry = qry.lte('order_date', to);
       if (rt) qry = qry.eq('request_type', rt);
       if (sids.length) qry = qry.in('supplier_id', sids);
       const rows = (await q(qry)).filter((o) => !rt || o.request_type === rt);
@@ -5676,7 +5713,7 @@ async function pageReports(el, tab = 'valuation') {
       csvTitle = [t('rep_purchases'), rt ? t(`rt_${rt}`) : '', picked.join('، ')].filter(Boolean).join(' — ');
       // summary cards on top, like the supplier statement
       const net = tot('due') - tot('our');
-      const cards = `<div class="rep-sub">${esc(t('po_count'))}: <strong>${num(rows.length, 0)}</strong>${rt ? ` · ${esc(t('req_type'))}: ${rtBadge(rt)}` : ''} · ${esc(dt(from))} – ${esc(dt(to))}</div>
+      const cards = `<div class="rep-sub">${esc(t('po_count'))}: <strong>${num(rows.length, 0)}</strong>${rt ? ` · ${esc(t('req_type'))}: ${rtBadge(rt)}` : ''} · ${esc(from ? dt(from) : '…')} – ${esc(to ? dt(to) : '…')}</div>
         <div class="grid kpis rep-kpis">
           <div class="card kpi"><div class="label">${esc(t('po_total'))}</div><div class="value">${esc(money(tot('val')))}</div></div>
           <div class="card kpi"><div class="label">${esc(t('ss_total_our'))}</div><div class="value pos">${esc(money(tot('our')))}</div></div>
@@ -6169,10 +6206,9 @@ async function pageReports(el, tab = 'valuation') {
     const plotOnly = $('#unit', el).value === 'plot';
     const uid = plotOnly ? 'plot' : $('#unit', el).value ? Number($('#unit', el).value) : null;
     const ids = plotOnly ? [] : uid ? [uid] : units.map((u) => u.id);
-    const end = to ? new Date(new Date(to).getTime() + 864e5).toISOString() : null;
     const range = (qry, col, isDate = false) => {
-      if (from) qry = qry.gte(col, from);
-      if (to) qry = isDate ? qry.lte(col, to) : qry.lt(col, end);
+      if (from) qry = qry.gte(col, isDate ? from : `${from}T00:00:00+03:00`);
+      if (to) qry = qry.lte(col, isDate ? to : `${to}T23:59:59.999+03:00`);
       return qry;
     };
     // documents of the plot: those of the chosen unit(s), and those without a unit
@@ -6194,7 +6230,7 @@ async function pageReports(el, tab = 'valuation') {
     const pos = pos0.filter((r) => mine(r) && ofType(r));
     const poSum = (list, type) => list.filter((o) => o.request_type === type).reduce((s2, o) => s2 + poNet(o), 0);
     const mval = (m) => -Number(m.quantity) * Number(m.unit_cost ?? m.items?.unit_cost ?? 0);
-    const livePo = pos.filter((o) => o.status !== 'cancelled');
+    const livePo = pos.filter(poCounts);
     const livePr = prs.filter((r) => !['cancelled', 'rejected'].includes(r.status));
     const period = (from || to ? ` · ${esc(from ? dt(from) : '…')} – ${esc(to ? dt(to) : '…')}` : '')
       + (rt ? ` · ${esc(t('req_type'))}: ${rtBadge(rt)}` : '');
@@ -6247,7 +6283,7 @@ async function pageReports(el, tab = 'valuation') {
     const R1 = mat.map((a) => [a.it?.sku, nm(a.it), a.it?.unit, N(a.qty, 3), N(a.val)]);
     const rtTxt = (v) => (v ? t(`rt_${v}`) : '—');
     const H2 = [t('number'), t('req_type'), t('date'), t('status'), t('total')];
-    const R2 = prs.map((r) => [r.number, rtTxt(r.request_type), { v: xlDate(r.created_at), d: dt(r.created_at, true) }, t(`pst_${r.status}`), N(prTotal(r.purchase_request_lines))]);
+    const R2 = prs.map((r) => [r.number, rtTxt(r.request_type), { v: xlDate(r.created_at), d: dt(r.created_at, true) }, prStatusTxt(r.status, r.request_type), N(prTotal(r.purchase_request_lines))]);
     const H3 = [t('number'), t('req_type'), t('order_date'), t('supplier'), t('status'), t('total')];
     const R3 = pos.map((o) => [o.number, rtTxt(o.request_type), o.order_date, o.suppliers?.name ?? '', t(`st_${o.status}`), N(poNet(o))]);
     const kpi = (label, value) => `<div class="card kpi"><div class="label">${esc(label)}</div><div class="value">${esc(value)}</div></div>`;
@@ -6765,7 +6801,7 @@ const AUDIT_TABLES = ['purchase_requests', 'purchase_request_lines', 'purchase_o
   'stock_movements', 'items', 'categories', 'warehouses', 'buildings', 'building_budgets', 'building_units', 'unit_warranties', 'unit_items', 'suppliers', 'supplier_items', 'supplier_ledger', 'profiles', 'allowed_domains'];
 const auditTable = (k) => t(`au_t_${k}`);
 const auditBadge = (a) => `<span class="badge ${{ insert: 'ok', update: 'info', delete: 'danger' }[a] ?? ''}">${esc(t(`au_${a}`))}</span>`;
-const auditField = (k) => t(k);
+const auditField = (k) => (dict[state.lang][`au_f_${k}`] ? t(`au_f_${k}`) : t(k));
 const auditVal = (v) => (v == null || v === '' ? '—' : typeof v === 'object' ? JSON.stringify(v) : String(v));
 
 function auditDetails(r) {
