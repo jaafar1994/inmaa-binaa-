@@ -5372,8 +5372,17 @@ async function pageReports(el, tab = 'valuation') {
 
   if (tab === 'valuation' || tab === 'low') {
     pdfTabs = [];
-    let rows = sortSku(await q(sb.from('v_item_totals').select('*').eq('active', true).order('sku')));
-    if (tab === 'low') rows = rows.filter((r) => r.below_reorder && Number(r.reorder_level) > 0);
+    // تحت حد الطلب: only items that have entered a warehouse (a stock row stays at zero once consumed);
+    // items bought straight for a plot or unit are never stocked, so they are not "low"
+    const [totals, stocked] = await Promise.all([
+      q(sb.from('v_item_totals').select('*').eq('active', true).order('sku')),
+      tab === 'low' ? q(sb.from('items').select('id, stock!inner(item_id)').eq('active', true)) : [],
+    ]);
+    let rows = sortSku(totals);
+    if (tab === 'low') {
+      const inStock = new Set(stocked.map((x) => x.id));
+      rows = rows.filter((r) => inStock.has(r.item_id) && r.below_reorder && Number(r.reorder_level) > 0);
+    }
     const total = rows.reduce((s, r) => s + Number(r.total_value || 0), 0);
     $('#rep', el).innerHTML = tab === 'valuation'
       ? table([t('sku'), t('item'), t('unit'), t('quantity'), t('unit_cost'), t('value')],
