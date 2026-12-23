@@ -5358,7 +5358,7 @@ async function pageReports(el, tab = 'valuation') {
         number: '', title: csvTitle || t(labels[tab]), fileName: `report_${tab}_${today()}.pdf`,
         subtitle: [per, sub || periodText()].filter(Boolean).join(' · '),
         meta: [[t('date'), dt(today())]],
-        tables: pdfTabs, fontSize: wide ? 16 : 20,
+        tables: pdfTabs, fontSize: tab === 'speed' ? 14 : wide ? 16 : 20,
       });
       const a = document.createElement('a'); a.href = URL.createObjectURL(file); a.download = file.name;
       document.body.appendChild(a); a.click(); a.remove();
@@ -5787,7 +5787,8 @@ async function pageReports(el, tab = 'valuation') {
     const avg = done.length ? durText(done.reduce((s2, r) => s2 + r.min, 0) / done.length) : '';
     const saved = rows.reduce((s2, r) => s2 + r.saved, 0);
     const kpi = (label, value) => `<div class="card kpi"><div class="label">${esc(label)}</div><div class="value">${esc(value)}</div></div>`;
-    $('#rep', el).innerHTML = `<div class="rep-sub">${esc(t('rs_note'))}</div>
+    $('#rep', el).innerHTML = `<div class="rep-sub">${esc(from ? dt(from) : '…')} – ${esc(to ? dt(to) : '…')}${avg ? ` · ${esc(t('rs_avg'))}: <strong>${esc(avg)}</strong>` : ''}</div>
+      <p class="hint" style="margin:10px 14px 0">${esc(t('rs_note'))}</p>
       ${rows.length ? `<div class="grid kpis rep-kpis">
         ${done.length ? kpi(t('rs_avg'), avg) + kpi(t('rs_fast'), txt(done[0])) + kpi(t('rs_slow'), txt(done[done.length - 1])) : ''}
         ${kpi(t('rs_saved_kpi'), money(saved))}
@@ -5796,7 +5797,7 @@ async function pageReports(el, tab = 'valuation') {
         rows.map((r) => [r.o.purchase_requests?.number ?? r.o.number, r.o.suppliers?.name ?? '', place(r.o),
           { v: xlDate(r.o.created_at), d: dt(r.o.created_at, true) }, r.min == null ? '' : { v: r.o.received_at ? xlDate(r.o.received_at) : r.o.received_date, d: poRecvDt(r.o) },
           txt(r), N(r.saved)]), [6],
-        [t('total'), '', '', '', '', avg ? `${t('rs_avg')}: ${avg}` : '', money(saved)]);
+        [t('total'), '', '', '', '', '', money(saved)]);
     // Excel: the time also in hours, so it can be sorted and averaged
     csv = { headers: [...csv.headers, t('rs_hours')], rows: csv.rows.map((c, i) => [...c, rows[i].min == null ? '' : Number((rows[i].min / 60).toFixed(2))]) };
     $$('#rep tbody tr', el).forEach((tr, i) => { if (!rows[i]) return; tr.style.cursor = 'pointer'; tr.onclick = () => { location.hash = `#/orders/${rows[i].o.id}`; }; });
