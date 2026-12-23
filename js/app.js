@@ -151,7 +151,7 @@ function toast(msg, isError = false) {
 
 function errMsg(e) {
   const m = e?.message || String(e);
-  for (const code of ['INSUFFICIENT_STOCK', 'NOT_ALLOWED', 'OVER_RECEIPT', 'SAME_WAREHOUSE', 'LAST_ADMIN',
+  for (const code of ['INSUFFICIENT_STOCK', 'NOT_ALLOWED', 'OVER_RECEIPT', 'SAME_WAREHOUSE', 'LAST_ADMIN', 'PERM_CHANGED',
     'PR_NOT_APPROVED', 'INVALID_STATUS', 'PO_NOT_RECEIVABLE', 'NEED_SUPPLIER', 'NEED_PRICES', 'NEED_LINES', 'RFQ_EMPTY', 'RFQ_CLOSED', 'RFQ_LINK_EXPIRED', 'RFQ_CHANGED', 'RFQ_HAS_PR', 'NEED_COMMENT', 'NEED_CHEQUE', 'UNIT_MISMATCH', 'DIRECT_NEEDS_UNIT', 'PR_HAS_PO', 'LINE_RECEIVED', 'QTY_BELOW_RECEIVED', 'PO_RECEIVED_WH', 'OVER_RETURN', 'NO_LINES', 'INSUFFICIENT_BALANCE', 'BALANCE_NEED_PO', 'DISCOUNT_OVER_TOTAL', 'DISCOUNT_PAID_BALANCE', 'DISCOUNT_INVALID', 'AMOUNT_POSITIVE', 'MV_LINKED_RETURN', 'MV_BELOW_RETURNED', 'MV_NOT_FOUND', 'OLD_XLS', 'NOT_XLSX', 'NO_HEADER', 'EMAIL_DOMAIN_NOT_ALLOWED', 'REMIND_TOO_SOON']) {
     if (m.includes(code)) return t(`err_${code}`);
   }
@@ -6355,14 +6355,16 @@ const permLabel = (k) => (k.startsWith('view_') ? t(k.slice(5)) : t(`perm_${k}`)
 // مستوى القسم: 0 بدون، 1 مشاهدة، 2 إدخال، 3 تحكم
 const PERM_LEVELS = [['⛔', 'perm_lvl_none'], ['👁', 'perm_lvl_view'], ['✏️', 'perm_lvl_entry'], ['⚙️', 'perm_lvl_control']];
 const permLevel = (ks, on) => (!on(ks[0]) ? 0 : !ks[1] || !on(ks[1]) ? 1 : !ks[2] || !on(ks[2]) ? 2 : 3);
+// Effective value of one permission for a role + its stored overrides (same rule as public.user_perm)
+const permEff = (role, ov, k) => {
+  if (typeof ov?.[k] === 'boolean') return ov[k];
+  const b = k.endsWith('_edit') ? ov?.[k.slice(0, -5)] : undefined;
+  return typeof b === 'boolean' ? b : permDefault(role, k);
+};
 function permissionsDialog(u, role, save = null) {
   const isAdm = role === 'admin';
   const ov = { ...(u.perms || {}) };
-  const eff = (k) => {
-    if (typeof ov[k] === 'boolean') return ov[k];
-    const b = k.endsWith('_edit') ? ov[k.slice(0, -5)] : undefined;
-    return typeof b === 'boolean' ? b : permDefault(role, k);
-  };
+  const eff = (k) => permEff(role, ov, k);
   const isCustom = (k) => !isAdm && eff(k) !== permDefault(role, k);
   const src = (custom) => `<small class="perm-src">${esc(isAdm ? '' : t(custom ? 'perm_custom' : 'perm_default'))}</small>`;
   // كل قسم سطر واحد: اختيار واحد من (بدون / مشاهدة / إدخال / تحكم) بدل ثلاث خانات
@@ -6464,6 +6466,56 @@ function permissionsDialog(u, role, save = null) {
   });
 }
 
+// ---- الصلاحيات المقترحة (table perm_proposals, supabase/perm_proposals.sql) ----
+// A proposal changes nothing until the admin reviews it here and presses «تطبيق»
+const permFullLabel = (k) => (k.startsWith('view_rep_') ? `${t('pp_report')} ${t(k.slice(5))}` : k.startsWith('view_') ? `${t('pp_see')} ${t(k.slice(5))}` : permLabel(k));
+const permSet = (role, perms) => new Set(PERM_KEYS.filter((k) => permEff(role, perms, k)
+  && (!k.startsWith('view_rep_') || permEff(role, perms, 'view_reports'))));   // reports count only while the reports page is open
+function permProposalRow(u, p) {
+  const now = permSet(u.role, u.perms);
+  const next = p ? permSet(p.role, p.perms) : now;
+  const add = [...next].filter((k) => !now.has(k));
+  // closing the whole reports page is one line, not one line per report
+  const stop = [...now].filter((k) => !next.has(k) && !(k.startsWith('view_rep_') && !next.has('view_reports')));
+  const from = u.building_ids ?? []; const plots = p?.building_ids ?? from;   // empty = every plot
+  const plotsChanged = [...from].sort().join() !== [...plots].sort().join();
+  return { u, p, next, add, stop, plots, plotsChanged, changed: !!p && (p.role !== u.role || plotsChanged || add.length + stop.length > 0) };
+}
+async function permProposalsDialog() {
+  const [users, props] = await Promise.all([
+    q(sb.from('profiles').select('id, full_name, email, role, perms, building_ids, active').neq('role', 'admin').order('created_at')),
+    q(sb.from('perm_proposals').select('user_id, role, perms, building_ids, note')),
+  ]);
+  const by = new Map(props.map((p) => [p.user_id, p]));
+  const list = users.map((u) => permProposalRow(u, by.get(u.id))).sort((a, b) => b.changed - a.changed);
+  const some = list.some((r) => r.changed);
+  const chips = (keys, cls, title) => (keys.length ? `<div class="pp-diff ${cls}"><b>${esc(t(title))}</b><ul>${keys.map((k) => `<li>${esc(permFullLabel(k))}</li>`).join('')}</ul></div>` : '');
+  const plotNames = (ids) => (ids.length ? sortCode(state.refs.buildings.filter((b) => ids.includes(b.id))).map((b) => nm(b)).join('، ') : t('pp_all_plots'));
+  const card = ({ u, p, next, add, stop, plots, plotsChanged, changed }) => {
+    const role = t(`role_${u.role}`);
+    return `<div class="pp-card ${changed ? 'changed' : ''}">
+      <label class="pp-head">${changed ? `<input type="checkbox" name="pp_${u.id}" checked>` : ''}
+        <span class="pp-name"><b>${esc(u.full_name || showLogin(u.email))}</b>
+          <small>${esc(changed && p.role !== u.role ? `${role} ← ${t(`role_${p.role}`)}` : role)}${u.active ? '' : ` · ${esc(t('pp_inactive'))}`}</small></span>
+        <span class="badge ${changed ? 'warn' : 'ok'}">${esc(t(changed ? 'pp_changes' : 'pp_same'))}</span></label>
+      ${changed ? `<div class="pp-diffs">${chips(stop, 'stop', 'pp_stop')}${chips(add, 'add', 'pp_add')}</div>${plotsChanged || (p.role === 'property_officer' && !plots.length) ? `<div class="pp-plots ${plots.length ? '' : 'all'}">🏢 <b>${esc(t('pp_plots'))}</b> ${esc(plotNames(plots))}</div>` : ''}${p.note ? `<div class="hint">${esc(p.note)}</div>` : ''}` : ''}
+      <details><summary>${esc(t(changed ? 'pp_all_after' : 'pp_all_now'))} (${next.size})</summary>
+        ${next.size ? `<ul class="pp-all">${[...next].map((k) => `<li>${esc(permFullLabel(k))}</li>`).join('')}</ul>` : `<p class="muted">${esc(t('pp_none'))}</p>`}</details></div>`;
+  };
+  return openModal({
+    title: `✅ ${t('pp_title')}`, wide: true, submitLabel: t('pp_apply'),
+    body: `<div class="notice">${esc(t(some ? 'pp_help' : 'pp_empty'))}</div><div class="pp-list">${list.map(card).join('')}</div>`,
+    onSubmit: some ? async (form) => {
+      const items = list.filter((r) => r.changed && form.elements[`pp_${r.u.id}`].checked)
+        .map(({ u, p }) => ({ user_id: u.id, from_role: u.role, from_perms: u.perms, from_buildings: u.building_ids ?? [], role: p.role, perms: p.perms, building_ids: p.building_ids }));
+      if (!items.length) { toast(t('pp_pick'), true); return false; }
+      const n = await q(sb.rpc('apply_perm_proposals', { p_items: items }));
+      toast(t('pp_done').replace('{n}', n));
+      return true;
+    } : undefined,
+  });
+}
+
 // Allowed e-mail domains (admin): only these can create an account (enforced in the database)
 async function domainsDialog() {
   let list = [];
@@ -6505,7 +6557,8 @@ async function pageUsers(el) {
   const onlineCount = (list) => list.filter((u) => u.active && (u.id === state.session.user.id || (u.last_seen_at && Date.now() - new Date(u.last_seen_at).getTime() < ONLINE_MS))).length;
   el.innerHTML = `
     <div class="page-head"><h1>${esc(t('users'))}</h1><span class="presence on big" id="online-count"><i></i>${esc(t('online_count'))}: ${onlineCount(rows)}</span>
-      ${state.profile.role === 'admin' ? `<button class="btn" id="domains">🌐 ${esc(t('allowed_domains'))}</button>` : ''}</div>
+      ${state.profile.role === 'admin' ? `<button class="btn" id="domains">🌐 ${esc(t('allowed_domains'))}</button>
+        <button class="btn" id="perm-props">✅ ${esc(t('pp_title'))}</button>` : ''}</div>
     <div class="card"><div class="table-wrap"><table class="users-tbl"><thead><tr>
       <th>${esc(t('presence'))}</th><th>${esc(t('full_name'))}</th><th>${esc(t('email'))}</th><th>${esc(t('grg_dir'))}</th><th>${esc(t('whatsapp'))}</th><th>${esc(t('role'))}</th><th>${esc(t('active'))}</th><th>${esc(t('permissions'))}</th><th>${esc(t('signature'))}</th><th>${esc(t('date'))}</th><th></th>
     </tr></thead><tbody>
@@ -6541,6 +6594,9 @@ async function pageUsers(el) {
     grgSyncUsers(el, rows, true);
   }, GRG_REFRESH_MS);
   $('#domains', el)?.addEventListener('click', () => domainsDialog());
+  $('#perm-props', el)?.addEventListener('click', async () => {
+    try { if (await permProposalsDialog()) route(); } catch (e) { toast(errMsg(e), true); }
+  });
   $$('[data-perms]', el).forEach((b) => { b.onclick = async () => {
     const u = rows.find((x) => x.id === b.dataset.perms);
     const tr = b.closest('tr');
