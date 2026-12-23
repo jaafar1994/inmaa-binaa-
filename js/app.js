@@ -3,7 +3,7 @@ import { SUPABASE_URL, SUPABASE_ANON_KEY, COMPANY_NAME, SYSTEM_NAME, LOGO, CURRE
 import { dict } from './i18n.js';
 import { buildXlsx } from './xlsx.js';
 import { itemArt } from './rfq-art.js';
-import { PERM_SECTIONS, PERM_KEYS, permItem, permNeeds, makePerms } from './perms.js';
+import { PERM_SECTIONS, PERM_KEYS, permItem, permOpens, PO_REPORTS, makePerms } from './perms.js';
 import { readSpreadsheet, mapColumns, normalizeHeader } from './import.js';
 
 // =====================================================================
@@ -125,6 +125,8 @@ const canT = (rt, k) => can(prKey(rt, k));
 // الفاتورة والدفع: مستند الصيانة يقبل صلاحية الصيانة أو صلاحية أوامر الشراء (same as public.doc_perm)
 const canDoc = (rt, k) => can(k) || canT(rt, k);
 const canMoveAny = () => ['move_in', 'move_out', 'move_transfer', 'move_adjust'].some((k) => can(k));
+// a viewer account the admin gave nothing extra
+const viewOnly = () => state.profile.role === 'viewer' && !Object.values(state.profile.perms || {}).includes(true);
 // «السعر والمورد في طلبات الصيانة» مخفيان عن الحساب (same rule as public.mprice_hidden in the database)
 const mpriceHidden = () => !['view_mprices', 'mrfq', 'mprice', 'mprop', 'mgm', 'mfinance', 'mprice_final', 'minvoice', 'mpay'].some((k) => can(k));
 const prPage = (rt) => (isMaint(rt) ? 'mrequests' : 'requests');
@@ -137,8 +139,7 @@ const REPORT_TABS = ['valuation', 'low', 'item', 'consumption', 'units', 'moveme
 // supplier statement also needs the supplier-balance permission (it reads the prepayment ledger)
 const canSupStatement = () => can('sup_balance');
 // the receiving-speed report is for accounts that already read purchase orders; it does not open the orders by itself
-// reports made of purchase order rows; consumption and units can also run on totals (view_po_details off)
-const PO_REPORTS = ['item', 'purchases', 'payments', 'returns', 'transport', 'monthly', 'speed'];
+// PO_REPORTS (perms.js) are made of purchase order rows; consumption and units can also run on totals (view_po_details off)
 const reportTabs = () => REPORT_TABS.filter((k) => can(`view_rep_${k}`) && (k !== 'suppliers' || canSupStatement()) && (!PO_REPORTS.includes(k) || canReadPo()) && (k !== 'plots' || !mpriceHidden()));
 // Purchase orders data (same rule as public.can_read_po in the database): the orders page, or work / reports built on it
 const canReadPo = () => ['view_orders', 'po', 'price', 'price_final', 'mprice', 'mprice_final', 'invoice', 'pay', 'minvoice', 'mpay', 'sup_balance'].some((k) => can(k))
@@ -1541,7 +1542,7 @@ async function crudPage(el, cfg) {
       <button class="btn" id="csv">${'⤓ ' + esc(t('export_excel'))}</button>
       ${canWrite ? `<button class="btn primary" id="add">+ ${esc(t('add'))}</button>` : ''}
     </div>
-    ${state.profile.role === 'viewer' ? `<div class="notice">${esc(t('viewer_notice'))}</div>` : ''}
+    ${viewOnly() ? `<div class="notice">${esc(t('viewer_notice'))}</div>` : ''}
     <div class="card">
       <div class="toolbar"><input id="search" placeholder="${esc(t('search'))}"></div>
       <div class="table-wrap"><table class="crud-table">
@@ -3232,7 +3233,7 @@ async function pageDashboard(el) {
       <div class="hero-art">${TOWERS_SVG}</div>
       ${SADU}
     </section>
-    ${state.profile.role === 'viewer' ? `<div class="notice">${esc(t('viewer_notice'))}</div>` : ''}
+    ${viewOnly() ? `<div class="notice">${esc(t('viewer_notice'))}</div>` : ''}
     <div class="grid kpis">
       ${canReadPo() ? kpi('po', t('kpi_open_po'), num(openPO, 0), '#/orders') : ''}
       ${kpi('pr', t('kpi_pending_pr'), num(pendingPR[0] + pendingPR[1], 0), !pendingPR[0] && pendingPR[1] ? '#/mrequests' : '#/requests')}
@@ -5513,6 +5514,7 @@ async function pageReports(el, tab = 'valuation') {
     <div class="tabs no-print">${tabs.map((k) => `<button class="${k === tab ? 'active' : ''}" data-tab="${k}">${esc(t(labels[k]))}</button>`).join('')}</div>
     <div class="card"><div id="rep-filters"></div><div id="rep"></div></div>`;
   $$('[data-tab]', el).forEach((b) => { b.onclick = () => { location.hash = `#/reports/${b.dataset.tab}`; }; });
+  $('.tabs .active', el).scrollIntoView({ block: 'nearest', inline: 'center' });   // the strip scrolls sideways on phones
 
   let csv = { headers: [], rows: [] };
   let csvTitle = '';
@@ -6486,9 +6488,10 @@ function permissionsDialog(u, role, save = null) {
           else PERM_SECTIONS.find((x) => x.id === cur).items.forEach(([key]) => { vals[key] = on; });
         } else if (/^b\d+$/.test(k)) { const id = Number(k.slice(1)); if (!plots.delete(id)) plots.add(id); } else {
           vals[k] = !vals[k];
-          // a button is of no use while its page is closed: open the page with it
-          const page = permNeeds(k);
-          if (vals[k] && page && !vals[page]) { vals[page] = true; toast(t('px_page_on').replace('{p}', pl(permItem(page).title))); }
+          // a button is of no use while what it depends on is closed: open that with it
+          const opens = vals[k] ? permOpens(k, vals) : [];
+          opens.forEach((x) => { vals[x] = true; });
+          if (opens.length) toast(t('px_page_on').replace('{p}', opens.map((x) => pl(permItem(x).title)).join(state.lang === 'ar' ? '، ' : ', ')));
         }
         draw(false);
         $(`[data-sw="${k}"]`, box)?.focus({ preventScroll: true });
