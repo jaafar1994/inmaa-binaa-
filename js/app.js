@@ -122,7 +122,7 @@ const canOpen = (page) => canView(page) || (page === 'requests' && prInboxOnly()
 // ---- نوع الطلب: المقاولات (الصلاحيات الحالية) والصيانة (صلاحيات ومراحل مستقلة) ----
 const isMaint = (rt) => rt === 'maintenance';
 const prKind = (rt) => (isMaint(rt) ? 'maintenance' : 'contracting');
-const M_KEYS = { pr: 'mpr', see_all_pr: 'see_all_mpr', price: 'mprice', gm: 'mgm', finance: 'mfinance' };
+const M_KEYS = { pr: 'mpr', see_all_pr: 'see_all_mpr', price: 'mprice', rfq: 'mprice', gm: 'mgm', finance: 'mfinance' };
 const prKey = (rt, k) => (isMaint(rt) ? M_KEYS[k] ?? k : k);
 const canT = (rt, k) => can(prKey(rt, k));
 const prPage = (rt) => (isMaint(rt) ? 'mrequests' : 'requests');
@@ -139,7 +139,7 @@ const reportTabs = () => REPORT_TABS.filter((k) => can(`view_rep_${k}`) && (k !=
 // Purchase orders data (same rule as public.can_read_po in the database): the orders page, or work / reports built on it
 const canReadPo = () => can('view_orders') || can('price') || can('mprice') || canSupStatement()
   || (can('view_reports') && ['item', 'consumption', 'units', 'purchases', 'payments', 'returns', 'transport', 'monthly'].some((k) => can(`view_rep_${k}`)));
-const canView = (page) => page === 'settings' || (page === 'dashboard' ? can('view_dashboard') : (page === 'audit' ? state.profile?.role === 'admin' : page === 'users' ? can('users') : page === 'reports' ? can('view_reports') && reportTabs().length > 0 : can(`view_${page === 'rfq' ? 'requests' : page === 'returns' ? 'orders' : page}`)));
+const canView = (page) => page === 'settings' || (page === 'dashboard' ? can('view_dashboard') : (page === 'audit' ? state.profile?.role === 'admin' : page === 'users' ? can('users') : page === 'reports' ? can('view_reports') && reportTabs().length > 0 : page === 'rfq' ? can('view_requests') || can('view_mrequests') : can(`view_${page === 'returns' ? 'orders' : page}`)));
 
 function toast(msg, isError = false) {
   const el = document.createElement('div');
@@ -3601,17 +3601,18 @@ function bindSuppliersPicker(form, placeholder = null) {
 const pickedSuppliers = (form) => $$('[name=sup]:checked', form).map((x) => Number(x.value));
 
 // new / edit (the requester: items only; purchasing may also pick suppliers)
-function rfqForm(r = null) {
-  let getLines;
-  const withSup = can('rfq') && !r;
+// kind: مقاولات أو صيانة، من الصفحة التي فُتح منها (أو نوع الطلب نفسه عند التعديل)
+function rfqForm(r = null, kind = prKind(r?.request_type)) {
+  let getLines; let wCheck = () => true;
+  const withSup = canT(kind, 'rfq') && !r;
   return openModal({
     title: r ? `${t('edit')} — ${r.number}` : `📋 ${t('rfq_new')}`, wide: true,
     submitLabel: r ? t('save') : t('submit_request'),
-    body: `<div class="notice">${esc(t('rfq_no_approvals'))}</div>
+    body: `<div class="notice">${esc(t(isMaint(kind) ? 'rfq_no_approvals_m' : 'rfq_no_approvals'))}</div>
       <div class="form-grid">
         <label class="field req"><span>${esc(t('deliver_to'))}</span><select name="warehouse_id" required>${whOptions({ selected: r?.warehouse_id, empty: '—' })}</select></label>
         ${unitFieldHtml()}
-        ${reqTypeField(r?.request_type ?? '', false)}
+        <div class="field"><span>${esc(t('req_type'))}</span><div style="padding:8px 0">${rtBadge(kind)}</div></div>
         <label class="field"><span>${esc(t('rfq_reply_by'))}</span><input type="date" name="needed_by" value="${esc(r?.needed_by ?? '')}"></label>
         <label class="field full"><span>${esc(t('notes'))}</span><input name="notes" value="${esc(r?.notes ?? '')}"></label>
         ${withSup ? rfqSuppliersPicker() : ''}
@@ -3621,6 +3622,8 @@ function rfqForm(r = null) {
       getLines = initLinesEditor(form, false, r?.rfq_lines ?? []);
       bindUnitField(form, 'warehouse_id', r?.unit_id);
       bindSuppliersPicker(form);
+      // الصيانة: تنبيه الكفالة وتكرار الصنف لنفس الوحدة، كما في طلب شراء الصيانة
+      if (isMaint(kind)) wCheck = bindWarrantyWarn(form, () => form.unit_id.value, () => getLines(), {});
     },
     onSubmit: async (form) => {
       // a row with an item but no quantity (or a quantity with no item) is an error, not silently dropped
@@ -3630,9 +3633,10 @@ function rfqForm(r = null) {
       });
       const lines = getLines().map((l) => ({ item_id: l.item_id, quantity: l.quantity, unit: l.unit }));
       if (!lines.length || half) { toast(t('err_RFQ_EMPTY'), true); return false; }
+      if (!wCheck()) return false;
       const head = {
         warehouse_id: Number(form.warehouse_id.value), unit_id: form.unit_id.value ? Number(form.unit_id.value) : null,
-        request_type: form.request_type.value || null, needed_by: form.needed_by.value || null, notes: form.notes.value.trim() || null,
+        request_type: kind, needed_by: form.needed_by.value || null, notes: form.notes.value.trim() || null,
       };
       const sups = withSup ? pickedSuppliers(form) : [];
       const id = await q(sb.rpc('save_rfq', { p_id: r?.id ?? null, p_head: head, p_lines: lines, p_sups: sups }));
@@ -3758,7 +3762,7 @@ async function rfqLinkDialog(r, x) {
 function rfqStepper(r) {
   const anyQuote = r.rfq_suppliers.some((x) => (x.rfq_quotes ?? []).length);
   const st = [['done'], [r.status === 'closed' ? 'done' : 'current']];
-  return `<div class="stepper rfq-stepper">${[[1, 'rfq_step1', 'rfq_step1_who'], [2, 'rfq_step2', 'rfq_step2_who']].map(([n, a, b], i) => `<div class="step ${st[i][0]}">
+  return `<div class="stepper rfq-stepper">${[[1, 'rfq_step1', 'rfq_step1_who'], [2, 'rfq_step2', isMaint(r.request_type) ? 'mstep2_who' : 'rfq_step2_who']].map(([n, a, b], i) => `<div class="step ${st[i][0]}">
     <div class="dot">${st[i][0] === 'done' ? '✓' : n}</div><div class="lbl">${esc(t(a))}<small>${esc(t(b))}</small></div></div>`).join('<div class="bar-line"></div>')}
     <div class="rfq-progress muted">${esc(t('rfq_progress').replace('{s}', r.rfq_suppliers.filter((x) => x.sent_at).length).replace('{q}', r.rfq_suppliers.filter((x) => (x.rfq_quotes ?? []).length).length).replace('{n}', r.rfq_suppliers.length))}${anyQuote ? '' : ''}</div></div>`;
 }
@@ -3770,17 +3774,17 @@ async function pageRfq(el, id) {
   r.rfq_lines.sort((a, b) => a.id - b.id);
   r.rfq_suppliers.sort((a, b) => a.id - b.id);
   const open = r.status === 'open';
-  const canR = can('rfq');
+  const canR = canT(r.request_type, 'rfq'); const canP = canT(r.request_type, 'pr');
   const mine = r.created_by === state.session.user.id;
   const ownerEdit = mine && open && !r.rfq_suppliers.length;
   const u = r.unit_id ? unitById(r.unit_id) : null;
   const chosen = r.rfq_suppliers.find((x) => x.supplier_id === r.chosen_supplier_id);
   el.innerHTML = `
-    <div class="page-head"><a class="btn no-print" href="#/requests" onclick="window.__rfqBack=1">${state.lang === 'ar' ? '→' : '←'} ${esc(t('back'))}</a>
+    <div class="page-head"><a class="btn no-print" href="${prPath(r.request_type)}" onclick="window.__rfqBack=1">${state.lang === 'ar' ? '→' : '←'} ${esc(t('back'))}</a>
       <h1>${esc(t('rfq_doc'))} — ${esc(r.number)} ${rfqBadge(r.status)}</h1>
       <div class="btn-row no-print">
         ${(canR && open) || ownerEdit ? `<button class="btn" data-act="edit">✎ ${esc(t('edit'))}</button>` : ''}
-        ${canR && can('pr') && !r.pr_id ? `<button class="btn ${open ? '' : 'primary'}" data-act="to-pr">⇢ ${esc(t('rfq_to_pr'))}</button>` : ''}
+        ${canR && canP && !r.pr_id ? `<button class="btn ${open ? '' : 'primary'}" data-act="to-pr">⇢ ${esc(t('rfq_to_pr'))}</button>` : ''}
         ${canR && !open ? `<button class="btn" data-act="reopen">${esc(t('rfq_reopen'))}</button>` : ''}
         ${canR || ownerEdit || can('delete') ? `<button class="btn danger" data-act="del">${esc(t('delete'))}</button>` : ''}
         <button class="btn" onclick="window.print()">${esc(t('print'))}</button>
@@ -3794,7 +3798,7 @@ async function pageRfq(el, id) {
       <div><small>${esc(t('req_type'))}</small>${rtBadge(r.request_type) || '—'}</div>
       <div><small>${esc(t('rfq_reply_by'))}</small>${esc(r.needed_by ? dt(r.needed_by) : '—')}</div>
       ${chosen ? `<div><small>${esc(t('rfq_chosen'))}</small><strong>✓ ${esc(chosen.suppliers?.name ?? '')}</strong></div>` : ''}
-      ${r.pr_id ? `<div><small>${esc(t('request_doc'))}</small><a href="#/requests/${r.pr_id}">${esc(t('open_pr'))}</a></div>` : ''}
+      ${r.pr_id ? `<div><small>${esc(t('request_doc'))}</small><a href="${prPath(r.request_type, r.pr_id)}">${esc(t('open_pr'))}</a></div>` : ''}
       ${r.notes ? `<div><small>${esc(t('notes'))}</small>${esc(r.notes)}</div>` : ''}
     </div>
     <div class="card"><div class="table-wrap"><table><thead><tr>
@@ -3813,7 +3817,7 @@ async function pageRfq(el, id) {
           <button class="btn sm" data-send="${x.id}">📄 ${esc(t('rfq_send'))}</button>
           ${open ? `<button class="btn sm" data-quote="${x.id}">💰 ${esc(t('rfq_enter_prices'))}</button>
           <button class="btn sm danger" data-rm="${x.id}">✕</button>` : ''}` : ''}</td></tr>`).join('')
-        || `<tr><td colspan="99" class="empty">${esc(t(canR ? 'rfq_no_suppliers' : 'rfq_wait_purchasing'))}</td></tr>`}
+        || `<tr><td colspan="99" class="empty">${esc(t(canR ? 'rfq_no_suppliers' : isMaint(r.request_type) ? 'rfq_wait_purchasing_m' : 'rfq_wait_purchasing'))}</td></tr>`}
       </tbody></table></div></div>
     <div class="card"><div class="card-pad"><h3 style="margin:0">⚖ ${esc(t('rfq_compare'))}</h3></div>${rfqComparisonHtml(r, canR && open)}</div>`;
   const refresh = () => pageRfq(el, id);
@@ -3847,13 +3851,13 @@ async function pageRfq(el, id) {
     const sid = Number(b.dataset.pick);
     const o = rfqOffers(r).all.find((z) => z.x.supplier_id === sid);
     // له صلاحية طلب الشراء: يختار ويُنشأ الطلب مباشرة. غيره: يعتمد العرض فقط، ويحوّله صاحب الصلاحية
-    if (can('pr') || can('mpr')) {
+    if (canP) {
       const prId = await openModal({
         title: t('rfq_award_confirm').replace('{s}', o.name).replace('{v}', money(o.total)), submitLabel: t('rfq_award_ok'),
         body: `<div class="notice">${esc(t('rfq_award_hint'))}</div>${r.request_type ? '' : reqTypeField('')}`,
         onSubmit: (form) => q(sb.rpc('rfq_award', { p_rfq: r.id, p_supplier: sid, p_total: o.total, p_type: r.request_type || form.request_type.value })),
       });
-      if (prId) { toast(t('saved')); location.hash = `#/requests/${prId}`; } else refresh();
+      if (prId) { toast(t('saved')); location.hash = prPath(r.request_type, prId); } else refresh();
       return;
     }
     if (!(await confirmBox(t('rfq_choose_confirm').replace('{s}', o.name)))) return;
@@ -3880,14 +3884,14 @@ async function pageRfq(el, id) {
     }
     if (act === 'del') {
       if (!(await confirmBox(`${t('delete')} — ${r.number}؟`))) return;
-      await q(sb.from('rfqs').delete().eq('id', r.id)); toast(t('deleted')); location.hash = '#/requests';
+      await q(sb.from('rfqs').delete().eq('id', r.id)); toast(t('deleted')); location.hash = prPath(r.request_type);
     }
     if (act === 'to-pr') {
       const chosenX = chosen;
       const prId = await openModal({
         title: `⇢ ${t('rfq_to_pr')} — ${r.number}`,
         body: `<div class="notice">${esc(t('rfq_to_pr_hint'))}</div>
-          ${reqTypeField(r.request_type ?? '')}
+          ${isMaint(r.request_type) ? '<input type="hidden" name="request_type" value="maintenance">' : reqTypeField(r.request_type ?? '')}
           <label class="field"><span>${esc(t('supplier'))}</span><select name="supplier_id"><option value="">—</option>
             ${r.rfq_suppliers.map((x) => `<option value="${x.supplier_id}" ${x.supplier_id === r.chosen_supplier_id ? 'selected' : ''}>${esc(x.suppliers?.name ?? '')}</option>`).join('')}</select></label>`,
         submitLabel: t('submit_request'),
@@ -3910,7 +3914,7 @@ async function pageRfq(el, id) {
           return pr.id;
         },
       });
-      if (prId) { toast(t('saved')); location.hash = `#/requests/${prId}`; } // يفتح بنوع الطلب نفسه
+      if (prId) { toast(t('saved')); location.hash = prPath(r.request_type, prId); } // يفتح بنوع الطلب نفسه
     }
   }); });
 }
@@ -3923,20 +3927,21 @@ async function pageRequests(el, id, kind = 'contracting') {
   const maint = kind === 'maintenance';
   let prQ = sb.from('purchase_requests').select(`${PR_SELECT}, purchase_request_lines(quantity,unit_price)`).order('created_at', { ascending: false });
   prQ = maint ? prQ.eq('request_type', 'maintenance') : prQ.or('request_type.is.null,request_type.neq.maintenance');
+  const rfqQ = sb.from('rfqs').select('*, warehouses(code,name_ar,name_en,kind), creator:profiles!rfqs_created_by_fkey(full_name), rfq_lines(id), rfq_suppliers(id, sent_at, quoted_at)').order('created_at', { ascending: false });
   const [rows, rfqs] = await Promise.all([
     q(prQ),
-    maint ? Promise.resolve([]) : q(sb.from('rfqs').select('*, warehouses(code,name_ar,name_en,kind), creator:profiles!rfqs_created_by_fkey(full_name), rfq_lines(id), rfq_suppliers(id, sent_at, quoted_at)').order('created_at', { ascending: false })),
+    q(maint ? rfqQ.eq('request_type', 'maintenance') : rfqQ.or('request_type.is.null,request_type.neq.maintenance')),
   ]);
   const inbox = myInbox(kind);
   const only = prInboxOnly(kind); // page hidden for this account: show its approval inbox only
   const drafts = rows.filter((r) => r.status === 'draft');   // مسودات المستخدم (لا يرى غيره مسوداته)
-  let tab = only ? 'inbox' : state.reqTab === 'rfq' && !maint ? 'rfq' : inbox.length ? 'inbox' : 'open';
+  let tab = only ? 'inbox' : state.reqTab === 'rfq' ? 'rfq' : inbox.length ? 'inbox' : 'open';
   state.reqTab = null;
-  if (window.__rfqBack && !maint) { tab = 'rfq'; window.__rfqBack = 0; }
+  if (window.__rfqBack) { tab = 'rfq'; window.__rfqBack = 0; }
   el.innerHTML = `
     <div class="page-head"><h1>${esc(t(maint ? 'mrequests' : 'requests'))}</h1>
       <div class="btn-row">
-        ${!maint && (can('pr') || can('rfq')) && !only ? `<button class="btn" id="add-rfq">📋 ${esc(t('rfq_new'))}</button>` : ''}
+        ${(canT(kind, 'pr') || canT(kind, 'rfq')) && !only ? `<button class="btn" id="add-rfq">📋 ${esc(t('rfq_new'))}</button>` : ''}
         ${can('pr_store') ? `<button class="btn" id="add-store">🛒 ${esc(t('pr_for_store'))}</button>` : ''}
         ${can(maint ? 'mpr' : 'pr') ? `<button class="btn primary" id="add">+ ${esc(t(maint ? 'new_mrequest' : 'new_request'))}</button>` : ''}</div></div>
     <div class="workflow-strip">${prSteps(kind).map(([a, b], i) => `<div><b>${i + 1}</b><span>${esc(a)}</span><small>${esc(b)}</small></div>`).join('<i>›</i>')}</div>
@@ -3945,7 +3950,7 @@ async function pageRequests(el, id, kind = 'contracting') {
       ${only ? '' : `<button data-tab="open">${esc(t('tab_open'))} (${rows.filter((r) => PR_OPEN.includes(r.status)).length})</button>
       ${drafts.length ? `<button data-tab="drafts">📝 ${esc(t('tab_drafts'))} (${drafts.length})</button>` : ''}
       <button data-tab="all">${esc(t('tab_all'))} (${rows.length})</button>
-      ${maint ? '' : `<button data-tab="rfq">📋 ${esc(t('rfqs_tab'))} (${rfqs.length})</button>`}`}
+      <button data-tab="rfq">📋 ${esc(t('rfqs_tab'))} (${rfqs.length})</button>`}
     </div>
     <div class="card"><div class="table-wrap"><table class="rep-modern"><thead><tr>
       <th>${esc(t('number'))}</th><th>${esc(t('req_type'))}</th><th>${esc(t('date'))}</th><th>${esc(t('requested_by'))}</th><th>${esc(t('deliver_to'))}</th>
@@ -3960,7 +3965,7 @@ async function pageRequests(el, id, kind = 'contracting') {
       $('#tbody', el).innerHTML = rfqs.length ? rfqs.map((x) => `<tr style="cursor:pointer" data-rfq="${x.id}">
         <td><strong>${esc(x.number)}</strong></td><td><span class="rm-date">${esc(dt(x.created_at))}</span></td><td>${rmUser(x.creator?.full_name)}</td>
         <td>${x.warehouses ? `<span class="rm-place">${esc(whLabel(x.warehouses))}</span>` : ''}${x.unit_id ? `<br><small class="muted">${esc(t('bunit'))}: ${esc(unitLabel(unitById(x.unit_id)))}</small>` : ''}</td>
-        <td class="num">${x.rfq_lines.length}</td><td>${x.rfq_suppliers.length ? `${x.rfq_suppliers.length} — ${esc(t('rfq_quoted'))}: ${x.rfq_suppliers.filter((s) => s.quoted_at).length}` : `<span class="muted">${esc(t('rfq_wait_purchasing'))}</span>`}</td>
+        <td class="num">${x.rfq_lines.length}</td><td>${x.rfq_suppliers.length ? `${x.rfq_suppliers.length} — ${esc(t('rfq_quoted'))}: ${x.rfq_suppliers.filter((s) => s.quoted_at).length}` : `<span class="muted">${esc(t(maint ? 'rfq_wait_purchasing_m' : 'rfq_wait_purchasing'))}</span>`}</td>
         <td>${rfqBadge(x.status)}</td></tr>`).join('') : `<tr><td colspan="99" class="empty">${esc(t('no_data'))}</td></tr>`;
       return;
     }
@@ -3981,7 +3986,7 @@ async function pageRequests(el, id, kind = 'contracting') {
   };
   $('#add-rfq', el)?.addEventListener('click', async () => {
     await loadRefs();
-    const nid = await rfqForm();
+    const nid = await rfqForm(null, kind);
     if (nid) { toast(t('saved')); location.hash = `#/rfq/${nid}`; }
   });
 
