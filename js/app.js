@@ -31,6 +31,20 @@ const dt = (v, withTime = false) => (v ? new Date(v).toLocaleString(locale(), wi
 const kwDay = (v) => (v ? new Date(v).toLocaleDateString('en-CA', { timeZone: 'Asia/Kuwait' }) : '');
 const poOrderDt = (o) => (o.created_at && kwDay(o.created_at) === o.order_date ? dt(o.created_at, true) : dt(o.order_date));
 const poRecvDt = (o) => (o.received_at ? dt(o.received_at, true) : o.received_date ? dt(o.received_date) : '');
+// a length of time in words, two units at most: "يومان و3 ساعات", "ساعتان و28 دقيقة"
+function durText(minutes, daysOnly = false) {
+  const m = Math.floor(minutes);
+  const unit = (n, k) => {
+    const [one, two, few, many] = t(`dur_${k}`).split('|');
+    if (n === 1) return one;
+    if (n === 2) return two;
+    return `${n} ${n % 100 >= 3 && n % 100 <= 10 ? few : many}`;
+  };
+  const d = Math.floor(m / 1440); const h = Math.floor((m % 1440) / 60); const mi = m % 60;
+  if (daysOnly && !d) return t('dur_same_day');
+  if (m < 1) return t('dur_less');
+  return (d ? [unit(d, 'day'), h && unit(h, 'hour')] : [h && unit(h, 'hour'), mi && unit(mi, 'min')]).filter(Boolean).join(t('dur_and'));
+}
 const nm = (row, base = 'name') => (row ? (state.lang === 'ar' ? row[`${base}_ar`] : row[`${base}_en`] || row[`${base}_ar`]) : '');
 const today = () => new Date().toISOString().slice(0, 10);
 // item codes in number order (1, 2, … 10, 11) instead of text order (1, 10, 11, … 2)
@@ -115,10 +129,11 @@ const prPath = (rt, id) => `#/${prPage(rt)}${id ? `/${id}` : ''}`;
 const prSteps = (rt) => (isMaint(rt) ? [1, 2, 3, 4, 5, 6].map((n) => [t(`mstep${n}`), t(`mstep${n}_who`)])
   : [1, 2, 3, 4, 5].map((n) => [t(`step${n}`), t(`step${n}_who`)]));
 // Each report tab has its own permission (view_rep_<tab>); the reports page shows only when one of them is allowed
-const REPORT_TABS = ['valuation', 'low', 'item', 'consumption', 'units', 'movements', 'purchases', 'payments', 'returns', 'suppliers', 'transport', 'monthly'];
+const REPORT_TABS = ['valuation', 'low', 'item', 'consumption', 'units', 'movements', 'purchases', 'payments', 'returns', 'suppliers', 'transport', 'monthly', 'speed'];
 // supplier statement also needs the supplier-balance permission (it reads the prepayment ledger)
 const canSupStatement = () => can('suppliers') || can('po') || can('finance');
-const reportTabs = () => REPORT_TABS.filter((k) => can(`view_rep_${k}`) && (k !== 'suppliers' || canSupStatement()));
+// the receiving-speed report is for accounts that already read purchase orders; it does not open the orders by itself
+const reportTabs = () => REPORT_TABS.filter((k) => can(`view_rep_${k}`) && (k !== 'suppliers' || canSupStatement()) && (k !== 'speed' || canReadPo()));
 // Purchase orders data (same rule as public.can_read_po in the database): the orders page, or work / reports built on it
 const canReadPo = () => can('view_orders') || can('price') || can('mprice') || canSupStatement()
   || (can('view_reports') && ['item', 'consumption', 'units', 'purchases', 'payments', 'returns', 'transport', 'monthly'].some((k) => can(`view_rep_${k}`)));
@@ -5309,7 +5324,7 @@ async function pageReports(el, tab = 'valuation') {
   const tabs = reportTabs();
   if (!tabs.length) { location.hash = '#/dashboard'; return; }
   if (!tabs.includes(tab)) tab = tabs[0];
-  const labels = { valuation: 'rep_valuation', low: 'rep_low', item: 'rep_item', consumption: 'rep_consumption', units: 'rep_units', movements: 'rep_movements', purchases: 'rep_purchases', payments: 'rep_payments', returns: 'rep_returns', suppliers: 'rep_suppliers', transport: 'rep_transport', monthly: 'rep_monthly' };
+  const labels = { valuation: 'rep_valuation', low: 'rep_low', item: 'rep_item', consumption: 'rep_consumption', units: 'rep_units', movements: 'rep_movements', purchases: 'rep_purchases', payments: 'rep_payments', returns: 'rep_returns', suppliers: 'rep_suppliers', transport: 'rep_transport', monthly: 'rep_monthly', speed: 'rep_speed' };
   el.innerHTML = `
     <div class="page-head"><h1>${esc(t('reports'))}</h1>
       <button class="btn" id="csv">${'⤓ ' + esc(t('export_excel'))}</button><button class="btn" id="pdf">${'⤓ ' + esc(t('export_pdf'))}</button><button class="btn" onclick="window.print()">${esc(t('print'))}</button></div>
@@ -5421,7 +5436,7 @@ async function pageReports(el, tab = 'valuation') {
     <select id="pyear">${periodYears().map((y) => `<option value="${y}" ${y === new Date().getFullYear() ? 'selected' : ''}>${y}</option>`).join('')}</select>
     <label>${esc(t('date_from'))}</label><input type="date" id="from" value="${['units', 'suppliers', 'item'].includes(tab) ? '' : first.toISOString().slice(0, 10)}">
     <label>${esc(t('date_to'))}</label><input type="date" id="to" value="${today()}">
-    ${tab === 'movements' ? `<select id="wh">${whOptions({ all: true, empty: `${t('warehouse')}: ${t('all')}` })}</select>` : ''}
+    ${['movements', 'speed'].includes(tab) ? `<select id="wh">${whOptions({ all: true, empty: `${t(tab === 'speed' ? 'rs_place' : 'warehouse')}: ${t('all')}` })}</select>` : ''}
     ${tab === 'suppliers' ? `<select id="ssup">${options(state.refs.suppliers, { label: (x) => x.name, selected: preset.s, empty: `${t('supplier')}: ${t('all')}` })}</select>` : ''}
     ${tab === 'returns' ? `<select id="rsup">${options(state.refs.suppliers, { label: (x) => x.name, empty: `${t('supplier')}: ${t('all')}` })}</select>` : ''}
     ${tab === 'purchases' ? `<div class="msel rep-msel">
@@ -5451,6 +5466,7 @@ async function pageReports(el, tab = 'valuation') {
     if (tab === 'payments') return runPayments(from, to);
     if (tab === 'suppliers') return runSuppliers(from, to);
     if (tab === 'transport') return runTransport(from, to);
+    if (tab === 'speed') return runSpeed(from, to);
     if (tab === 'item') return runItem(from, to);
     if (tab === 'returns') {
       let qry = sb.from('purchase_returns').select('id, number, return_date, invoice_no, order_id, supplier_id, purchase_orders(number), suppliers(name), purchase_return_lines(id, quantity, unit_price, unit, items(sku,name_ar,name_en,unit))')
@@ -5749,6 +5765,41 @@ async function pageReports(el, tab = 'valuation') {
         list.map((a) => [a.b.code, nm(a.b), a.b.area ?? '', N(a.qty, 3), N(a.pos.size, 0), N(a.val)]), [3, 4, 5],
         [t('total'), '', '', num(list.reduce((s2, a) => s2 + a.qty, 0), 3), num(list.reduce((s2, a) => s2 + a.pos.size, 0), 0), money(total)]);
     $$('#rep tbody tr', el).forEach((tr, i) => { if (!list[i]) return; tr.style.cursor = 'pointer'; tr.onclick = () => { $('#tbld', el).value = String(list[i].b.id); run(); }; });
+  }
+  // ---- Receiving speed (سرعة استلام الطلبات): from the final approval (which issues the order) to its full receipt,
+  // with what was saved on each order (the recorded supplier discount) ----
+  async function runSpeed(from, to) {
+    let qry = sb.from('purchase_orders').select('id, number, status, created_at, received_at, received_date, warehouse_id, unit_id, discount, suppliers(name), warehouses(name_ar,name_en), purchase_requests!purchase_orders_request_id_fkey(number)')
+      .not('request_id', 'is', null).not('status', 'in', '(draft,cancelled)').order('created_at');
+    // the period is the approval day, on Kuwait time
+    if (from) qry = qry.gte('created_at', `${from}T00:00:00+03:00`);
+    if (to) qry = qry.lte('created_at', `${to}T23:59:59.999+03:00`);
+    if ($('#wh', el).value) qry = qry.eq('warehouse_id', $('#wh', el).value);
+    // min: minutes taken, null while not fully received. The first orders have a receiving date without a time: whole days
+    const rows = (await q(qry)).map((o) => {
+      const done = o.status === 'received' && (o.received_at || o.received_date);
+      const ms = !done ? null : o.received_at ? new Date(o.received_at) - new Date(o.created_at) : new Date(o.received_date) - new Date(kwDay(o.created_at));
+      return { o, approx: !o.received_at, min: done ? Math.max(0, ms / 6e4) : null, saved: Number(o.discount || 0) };
+    });
+    const txt = (r) => (r.min == null ? t('rs_waiting') : r.approx ? `${durText(r.min, true)} ${t('rs_approx')}` : durText(r.min));
+    const place = (o) => [nm(o.warehouses), o.unit_id && unitById(o.unit_id) ? `${t('bunit')} ${unitById(o.unit_id).unit_no}` : ''].filter(Boolean).join(' — ');
+    const done = rows.filter((r) => r.min != null).sort((a, b) => a.min - b.min);
+    const avg = done.length ? durText(done.reduce((s2, r) => s2 + r.min, 0) / done.length) : '';
+    const saved = rows.reduce((s2, r) => s2 + r.saved, 0);
+    const kpi = (label, value) => `<div class="card kpi"><div class="label">${esc(label)}</div><div class="value">${esc(value)}</div></div>`;
+    $('#rep', el).innerHTML = `<div class="rep-sub">${esc(t('rs_note'))}</div>
+      ${rows.length ? `<div class="grid kpis rep-kpis">
+        ${done.length ? kpi(t('rs_avg'), avg) + kpi(t('rs_fast'), txt(done[0])) + kpi(t('rs_slow'), txt(done[done.length - 1])) : ''}
+        ${kpi(t('rs_saved_kpi'), money(saved))}
+      </div>` : ''}`
+      + table([t('request_doc'), t('supplier'), t('rs_place'), t('rs_approved'), t('rs_received'), t('rs_time'), t('rs_saved')],
+        rows.map((r) => [r.o.purchase_requests?.number ?? r.o.number, r.o.suppliers?.name ?? '', place(r.o),
+          { v: xlDate(r.o.created_at), d: dt(r.o.created_at, true) }, r.min == null ? '' : { v: r.o.received_at ? xlDate(r.o.received_at) : r.o.received_date, d: poRecvDt(r.o) },
+          txt(r), N(r.saved)]), [6],
+        [t('total'), '', '', '', '', avg ? `${t('rs_avg')}: ${avg}` : '', money(saved)]);
+    // Excel: the time also in hours, so it can be sorted and averaged
+    csv = { headers: [...csv.headers, t('rs_hours')], rows: csv.rows.map((c, i) => [...c, rows[i].min == null ? '' : Number((rows[i].min / 60).toFixed(2))]) };
+    $$('#rep tbody tr', el).forEach((tr, i) => { if (!rows[i]) return; tr.style.cursor = 'pointer'; tr.onclick = () => { location.hash = `#/orders/${rows[i].o.id}`; }; });
   }
   // ---- Monthly spending (الملخص الشهري للمصروف): per plot and per material category, compared with the previous month ----
   // Spending = purchase orders of the month after their discount − returns made in the month. It is read from the orders
