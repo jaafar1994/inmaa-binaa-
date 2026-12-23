@@ -1280,6 +1280,10 @@ function renderLayout() {
         <div class="bg-mark" aria-hidden="true"></div>
         <header class="topbar">
           <button class="btn menu-btn" id="menu-btn">☰</button>
+          <div class="ask-wrap" id="ask-wrap" hidden>
+            <button type="button" class="ask-open" id="ask-open" aria-label="${esc(t('ask_title'))}" aria-expanded="false">${ASK_ICO}<span>${esc(t('ask_open'))}</span></button>
+            <div class="ask-panel" id="ask-panel" role="dialog" aria-label="${esc(t('ask_title'))}" hidden></div>
+          </div>
           <div class="spacer"></div>
           <div class="notif-wrap">
             <button class="btn sm notif-btn" id="notif-btn" aria-label="${esc(t('notifications'))}" title="${esc(t('notifications'))}">
@@ -1305,6 +1309,7 @@ function renderLayout() {
   $('#nav-backdrop').onclick = () => document.body.classList.remove('nav-open');
   setupInstallButton();
   setupNotifications();
+  setupAsk();
   startSideClock();
 }
 
@@ -1319,6 +1324,7 @@ async function route() {
   if (!state.profile) return;
   document.body.classList.remove('nav-open');
   closeNotifPanel();
+  closeAsk();
   $('#modal-root [data-close]')?.click(); // close any open dialog when the page changes (phone back button)
   const [name = 'dashboard', id] = location.hash.replace(/^#\/?/, '').split('/');
   // a page the account can't open → its first allowed page (the dashboard, unless hidden by permissions)
@@ -1430,6 +1436,7 @@ function renderAuth(mode = 'login') {
 
 async function onSession(session) {
   stopNotifications();
+  if (session?.user.id !== state.session?.user.id) ask.log = [];
   state.session = session;
   state.profile = null;
   if (session) {
@@ -6846,6 +6853,112 @@ function setupNotifications() {
   updateBell();
 }
 document.addEventListener('click', () => { if (notif.open) closeNotifPanel(); });
+
+// =====================================================================
+//  «اسأل الموقع»: سؤال بالعربية وجواب من بيانات الموقع حسب صلاحيات الحساب (supabase/functions/ask-site)
+//  قبل إضافة مفتاح الخدمة في الخادم تظهر الخانة لمدير النظام فقط مع تنبيه بأنها غير مفعّلة.
+// =====================================================================
+const ASK_ICO = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 11.5a8.5 8.5 0 0 1-12.3 7.6L3 21l1.9-5.7A8.5 8.5 0 1 1 21 11.5Z"/><path d="M9.8 9.3a2.3 2.3 0 0 1 4.4.9c0 1.5-2.2 1.9-2.2 3.2M12 16.2h0"/></svg>';
+const ask = { log: [], busy: false, ready: null };
+const askSees = {
+  orders: () => can('view_orders') || (can('view_reports') && ['purchases', 'payments', 'monthly'].some((k) => can(`view_rep_${k}`))),
+  requests: () => canOpen('requests') || canOpen('mrequests'),
+};
+const canAsk = () => askSees.orders() || askSees.requests() || ['stock', 'suppliers', 'buildings'].some((k) => can(`view_${k}`));
+// أمثلة من الأقسام المسموحة لهذا الحساب فقط
+function askExamples() {
+  const plot = state.refs.buildings.find((b) => b.active);
+  return [
+    askSees.orders() && plot && t('ask_ex_spent').replace('{plot}', nm(plot)),
+    askSees.orders() && t('ask_ex_cheapest'),
+    askSees.requests() && t('ask_ex_late'),
+    can('view_stock') && t('ask_ex_stock'),
+  ].filter(Boolean).slice(0, 3);
+}
+// نص الجواب: فقرات وقوائم بسيطة، وأرقام المستندات روابط لصفحاتها
+function askHtml(text, refs = {}) {
+  const inline = (v) => {
+    let h = esc(v).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>');
+    const nums = Object.keys(refs).filter((n) => /^[\w-]+$/.test(n) && /^#\/[a-z]+\/\d+$/.test(refs[n])).sort((a, b) => b.length - a.length);
+    if (nums.length) h = h.replace(new RegExp(`(?<![\\w-])(${nums.join('|')})(?![\\w-])`, 'g'), (n) => `<a href="${refs[n]}" dir="ltr">${n}</a>`);
+    return h;
+  };
+  let out = '', list = false;
+  for (const line of String(text).split('\n').map((x) => x.trim()).filter(Boolean)) {
+    const li = line.match(/^[-•*]\s+(.*)/);
+    if (!!li !== list) { out += li ? '<ul>' : '</ul>'; list = !!li; }
+    out += li ? `<li>${inline(li[1])}</li>` : `<p>${inline(line)}</p>`;
+  }
+  return out + (list ? '</ul>' : '');
+}
+function closeAsk() {
+  const panel = $('#ask-panel');
+  if (!panel || panel.hidden) return;
+  panel.hidden = true;
+  $('#ask-open').setAttribute('aria-expanded', 'false');
+}
+function drawAsk() {
+  const box = $('#ask-log');
+  if (!box) return;
+  box.innerHTML = ask.log.length ? ask.log.map((m) => `<div class="ask-q">${esc(m.q)}</div>
+      <div class="ask-a${m.error ? ' error' : ''}">${m.a ? askHtml(m.a, m.refs) : m.error ? esc(m.error)
+        : `<span class="ask-wait" role="status">${esc(t('ask_wait'))}<i></i><i></i><i></i></span>`}</div>`).join('')
+    : `<p class="ask-hint">${esc(t(ask.ready ? 'ask_hint' : 'ask_not_ready'))}</p>
+       ${ask.ready ? `<div class="ask-ex">${askExamples().map((x) => `<button type="button" data-ask-ex>${esc(x)}</button>`).join('')}</div>` : ''}`;
+  $$('[data-ask-ex]', box).forEach((b) => { b.onclick = () => sendAsk(b.textContent); });
+  box.scrollTop = box.scrollHeight;
+  $('#ask-send').disabled = ask.busy || !ask.ready;
+}
+async function sendAsk(text) {
+  const question = text.trim();
+  if (!question || ask.busy || !ask.ready) return;
+  const history = ask.log.filter((m) => m.a).slice(-4).map(({ q: hq, a }) => ({ q: hq, a }));
+  const m = { q: question };
+  const log = ask.log;
+  log.push(m);
+  ask.busy = true;
+  if ($('#ask-in')) $('#ask-in').value = '';
+  drawAsk();
+  let code = '';
+  try {
+    const { data, error } = await sb.functions.invoke('ask-site', { body: { question, history } });
+    code = data?.error || '';
+    if (error) { try { code = (await error.context.json()).error; } catch { code = 'FAILED'; } }
+    if (data?.answer) Object.assign(m, { a: data.answer, refs: data.refs });
+  } catch { code = 'FAILED'; }
+  if (!m.a) m.error = dict.ar[`ask_err_${code}`] ? t(`ask_err_${code}`) : t('ask_err_FAILED');
+  ask.busy = false;
+  drawAsk();
+}
+async function setupAsk() {
+  const wrap = $('#ask-wrap'), btn = $('#ask-open'), panel = $('#ask-panel');
+  if (!canAsk()) return;
+  if (!ask.ready) {
+    const { data } = await sb.functions.invoke('ask-site', { method: 'GET' });
+    ask.ready = data?.ready === true;
+  }
+  if (!wrap.isConnected) return; // أُعيد رسم الصفحة أثناء الانتظار
+  if (!ask.ready && state.profile?.role !== 'admin') return;
+  wrap.hidden = false;
+  panel.innerHTML = `<div class="ask-head"><strong>${esc(t('ask_title'))}</strong>
+      <button type="button" class="icon-btn" id="ask-close" aria-label="${esc(t('close'))}">✕</button></div>
+    <div class="ask-log" id="ask-log" aria-live="polite"></div>
+    <form class="ask-form" id="ask-form"><input id="ask-in" maxlength="500" autocomplete="off" enterkeyhint="send" placeholder="${esc(t('ask_placeholder'))}" aria-label="${esc(t('ask_placeholder'))}">
+      <button class="btn primary" id="ask-send" type="submit">${esc(t('ask_send'))}</button></form>
+    <small class="ask-foot">${esc(t('ask_foot'))}</small>`;
+  btn.onclick = () => {
+    if (!panel.hidden) { closeAsk(); return; }
+    closeNotifPanel();
+    panel.hidden = false;
+    btn.setAttribute('aria-expanded', 'true');
+    drawAsk();
+    $('#ask-in').focus();
+  };
+  $('#ask-close').onclick = closeAsk;
+  $('#ask-form').onsubmit = (e) => { e.preventDefault(); sendAsk($('#ask-in').value); };
+}
+document.addEventListener('click', (e) => { if (e.target.isConnected && !e.target.closest('#ask-wrap')) closeAsk(); });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeAsk(); });
 
 // ---- Web Push: alerts reach this device even when the site is closed ----
 // The database sends every new notification to the registered devices (supabase/push_notifications.sql).
