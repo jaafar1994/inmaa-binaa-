@@ -3897,10 +3897,20 @@ async function pageRequests(el, id, kind = 'contracting') {
   $('#add-store', el)?.addEventListener('click', () => newRequestDialog({ store: true, kind }));
 }
 
+// هل يُكرَّر الطلب كطلب للمخزن؟ (طلب القسيمة الذي حُوّل لمخزنها عند التسعير يُكرَّر كطلب قسيمة عادي)
+const copyIsStore = (r) => r.warehouses?.kind !== 'site' || (!r.direct_unit && !r.unit_id && can('pr_store'));
+const canCopyPr = (r) => r.status !== 'draft' && (copyIsStore(r) ? can('pr_store') : canT(r.request_type, 'pr'));
+
 // طلب شراء جديد: العادي للقسائم (بدون تخزين)، و"طلب شراء للمخزن" للمخازن (يُخزَّن) — نفس المراحل
 // "حفظ الطلب" يحفظه مسودة لا يراها غير صاحبها، ويُعدَّل بنفس النافذة (draft) ثم يُقدَّم
-async function newRequestDialog({ store = false, draft = null, kind = 'contracting' } = {}) {
+// "تكرار الطلب" (copy): طلب جديد معبّأ بأصناف طلب سابق وكمياته ووجهته، يراجعه المستخدم ثم يقدّمه (بدون أسعار أو مورد)
+async function newRequestDialog({ store = false, draft = null, copy = null, kind = 'contracting' } = {}) {
   if (draft) { store = !draft.direct_unit; kind = prKind(draft.request_type); }
+  if (copy) { store = copyIsStore(copy); kind = prKind(copy.request_type); }
+  const from = draft ?? copy;   // مصدر التعبئة
+  // صنف موقوف لا يُطلب من جديد: يُستبعد مع تنبيه باسمه
+  const stopped = copy ? copy.purchase_request_lines.filter((l) => !activeI().some((i) => i.id === l.item_id)) : [];
+  const fromLines = (from?.purchase_request_lines ?? []).filter((l) => !stopped.includes(l));
   const maint = kind === 'maintenance';
   let getLines;
   let wCheck = () => true;
@@ -3929,9 +3939,11 @@ async function newRequestDialog({ store = false, draft = null, kind = 'contracti
   };
   let savedDraft = false;
   const newId = await openModal({
-    title: draft ? `${t('edit_draft')} — ${draft.number}` : `${t(store ? 'pr_for_store' : maint ? 'new_mrequest' : 'new_request')}${store ? ` — ${t(`rt_${kind}`)}` : ''}`, wide: true,
-    body: `<div class="form-grid">
-        <label class="field req"><span>${esc(t(store ? 'warehouse' : 'building'))}</span><select name="warehouse_id" required>${whOptions({ empty: '—', only: store ? undefined : 'site', selected: draft?.warehouse_id })}</select></label>
+    title: draft ? `${t('edit_draft')} — ${draft.number}` : copy ? `${t('repeat_request')} — ${copy.number}` : `${t(store ? 'pr_for_store' : maint ? 'new_mrequest' : 'new_request')}${store ? ` — ${t(`rt_${kind}`)}` : ''}`, wide: true,
+    body: `${copy ? `<div class="notice">${esc(t('repeat_hint'))}</div>` : ''}
+      ${stopped.length ? `<div class="notice danger">${esc(t('repeat_stopped'))}: ${esc(stopped.map((l) => nm(l.items)).join('، '))}</div>` : ''}
+      <div class="form-grid">
+        <label class="field req"><span>${esc(t(store ? 'warehouse' : 'building'))}</span><select name="warehouse_id" required>${whOptions({ empty: '—', only: store ? undefined : 'site', selected: from?.warehouse_id })}</select></label>
         ${store ? '' : unitFieldHtml()}
         <div class="field"><span>${esc(t('req_type'))}</span><div style="padding:8px 0">${rtBadge(kind)}</div></div>
         <label class="field"><span>${esc(t('needed_by'))}</span><input type="date" name="needed_by" value="${esc(draft?.needed_by ?? '')}"></label>
@@ -3939,7 +3951,7 @@ async function newRequestDialog({ store = false, draft = null, kind = 'contracti
       <h3>${esc(t('lines'))}</h3>${linesEditorHtml(false)}`,
     submitLabel: t('submit_request'),
     onOpen: (form, close) => {
-      getLines = initLinesEditor(form, false, (draft?.purchase_request_lines ?? []).map((l) => ({ item_id: l.item_id, quantity: l.quantity, unit: l.unit })));
+      getLines = initLinesEditor(form, false, fromLines.map((l) => ({ item_id: l.item_id, quantity: l.quantity, unit: l.unit })));
       // زر "حفظ الطلب" بجانب "تقديم الطلب": يحفظ بدون تقديم ولا يحتاج كل الحقول
       const sub = $('button[type=submit]', form);
       const keep = document.createElement('button');
@@ -3953,7 +3965,7 @@ async function newRequestDialog({ store = false, draft = null, kind = 'contracti
         try { const id = await save(form, 'draft', getLines()); savedDraft = true; close(id); } catch (e) { toast(errMsg(e), true); keep.disabled = false; }
       };
       if (store) return;
-      bindUnitField(form, 'warehouse_id', draft?.unit_id ?? null);
+      bindUnitField(form, 'warehouse_id', from?.unit_id ?? null);
       wCheck = bindWarrantyWarn(form, () => form.unit_id.value, () => getLines(), draft ? { pr: draft.id } : {});
     },
     onSubmit: async (form) => {
@@ -4046,6 +4058,7 @@ async function pageRequestDetail(el, id) {
           <button class="btn primary" data-act="draft-submit">${esc(t('submit_request'))}</button>
           <button class="btn danger" data-act="draft-del">✕ ${esc(t('delete_draft'))}</button>` : ''}
         ${s === 'submitted' && (mine || can('delete')) ? `<button class="btn danger" data-act="cancel">${esc(t('cancel_request'))}</button>` : ''}
+        ${canCopyPr(r) ? `<button class="btn" data-act="copy">🔁 ${esc(t('repeat_request'))}</button>` : ''}
         ${PR_OPEN.includes(s) ? `<button class="btn" data-act="remind">⏰ ${esc(t('send_reminder'))}</button>` : ''}
         ${s === 'draft' ? '' : `<button class="btn wa-main" data-act="wa">📲 ${esc(t('whatsapp'))}</button>`}
         ${isAdmin() ? `<button class="btn" data-act="admin-edit">✎ ${esc(t('admin_edit'))}</button>
@@ -4212,6 +4225,11 @@ async function pageRequestDetail(el, id) {
   $('[data-act=cancel]', el)?.addEventListener('click', async () => {
     if (!(await confirmBox(`${t('cancel_request')}?`))) return;
     try { await act('cancel'); refresh(); } catch (e) { toast(errMsg(e), true); }
+  });
+  $('[data-act=copy]', el)?.addEventListener('click', async (e) => {
+    const b = e.currentTarget;
+    b.disabled = true;
+    try { await loadRefs(); newRequestDialog({ copy: r }); } catch (err) { toast(errMsg(err), true); } finally { b.disabled = false; }
   });
   // المسودة: تعديل / تقديم / حذف (صاحبها فقط)
   $('[data-act=draft-edit]', el)?.addEventListener('click', async () => {
