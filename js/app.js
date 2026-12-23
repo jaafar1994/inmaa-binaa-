@@ -3519,7 +3519,7 @@ function initLinesEditor(form, withPrice, initial = [], { keepIds = false, lineS
     quantity: Number($('[name=lqty]', tr).value),
     unit: $('[name=lunit]', tr).value || null,
     ...(withPrice ? { unit_price: Number($('[name=lprice]', tr).value || 0) } : {}),
-    // السعر قبل التفاوض (اختياري): منه يُحسب التوفير في تقرير مدة إنجاز الطلبات
+    // السعر قبل التفاوض (اختياري): منه يُحسب التوفير في تقرير أداء المشتريات
     ...(lineSup ? { supplier_id: $('[name=lsup]', tr).value ? Number($('[name=lsup]', tr).value) : null, list_price: Number($('[name=llist]', tr).value) || null } : {}),
   })).filter((l) => l.item_id && l.quantity > 0);
 }
@@ -5334,6 +5334,10 @@ async function directDeliveries(from, to, whIds) {
   return out;
 }
 
+// أداء المشتريات: الهدف بالساعات، وأقل مدة (بالدقائق) تُحسب في تقييم السرعة
+const SPEED_TARGET_H = 24;
+const SPEED_INSTANT_MIN = 10;
+
 async function pageReports(el, tab = 'valuation') {
   const tabs = reportTabs();
   if (!tabs.length) { location.hash = '#/dashboard'; return; }
@@ -5361,6 +5365,7 @@ async function pageReports(el, tab = 'valuation') {
   };
   // PDF: the tables shown on screen, as displayed (same engine as the purchase order PDF)
   let pdfTabs = [];
+  let pdfMeta = [];   // extra lines above the PDF table (name, value)
   $('#pdf', el).onclick = async () => {
     if (!pdfTabs.length) { toast(t('no_data'), true); return; }
     const btn = $('#pdf', el); btn.disabled = true;
@@ -5371,7 +5376,7 @@ async function pageReports(el, tab = 'valuation') {
       const file = await renderDocPdf({
         number: '', title: csvTitle || t(labels[tab]), fileName: `report_${tab}_${today()}.pdf`,
         subtitle: [per, sub || periodText()].filter(Boolean).join(' · '),
-        meta: [[t('date'), dt(today())]],
+        meta: [[t('date'), dt(today())], ...pdfMeta],
         tables: pdfTabs, fontSize: tab === 'speed' ? 14 : wide ? 16 : 20,
       });
       const a = document.createElement('a'); a.href = URL.createObjectURL(file); a.download = file.name;
@@ -5780,8 +5785,11 @@ async function pageReports(el, tab = 'valuation') {
         [t('total'), '', '', num(list.reduce((s2, a) => s2 + a.qty, 0), 3), num(list.reduce((s2, a) => s2 + a.pos.size, 0), 0), money(total)]);
     $$('#rep tbody tr', el).forEach((tr, i) => { if (!list[i]) return; tr.style.cursor = 'pointer'; tr.onclick = () => { $('#tbld', el).value = String(list[i].b.id); run(); }; });
   }
-  // ---- Receiving speed (مدة إنجاز الطلبات): from the final approval (which issues the order) to its full receipt,
-  // with what was saved on each order (negotiated price cuts and the supplier discount) ----
+  // ---- Purchasing performance (أداء المشتريات): the speed and the savings of the requests, each rated as a percentage ----
+  // Speed: share of the rated requests received within SPEED_TARGET_H hours of the final approval (which issues the order).
+  //   Receipts recorded within SPEED_INSTANT_MIN minutes are left out: goods cannot arrive that fast, so the approval was
+  //   most likely recorded after they came. A request still not received counts as late once it is past the target.
+  // Savings: what negotiation and supplier discounts took off, out of the value before them.
   async function runSpeed(from, to) {
     let qry = sb.from('purchase_orders').select('id, number, status, created_at, received_at, received_date, warehouse_id, unit_id, discount, suppliers(name), warehouses(name_ar,name_en), purchase_requests!purchase_orders_request_id_fkey(number), purchase_order_lines(quantity,unit_price,list_price)')
       .not('request_id', 'is', null).not('status', 'in', '(draft,cancelled)').order('created_at');
@@ -5789,32 +5797,61 @@ async function pageReports(el, tab = 'valuation') {
     if (from) qry = qry.gte('created_at', `${from}T00:00:00+03:00`);
     if (to) qry = qry.lte('created_at', `${to}T23:59:59.999+03:00`);
     if ($('#wh', el).value) qry = qry.eq('warehouse_id', $('#wh', el).value);
+    const target = SPEED_TARGET_H * 60;
     // min: minutes taken, null while not fully received. The first orders have a receiving date without a time: whole days
     const rows = (await q(qry)).map((o) => {
       const done = o.status === 'received' && (o.received_at || o.received_date);
       const ms = !done ? null : o.received_at ? new Date(o.received_at) - new Date(o.created_at) : new Date(o.received_date) - new Date(kwDay(o.created_at));
-      return { o, approx: !o.received_at, min: done ? Math.max(0, ms / 6e4) : null, saved: poSaved(o) };
+      const min = done ? Math.max(0, ms / 6e4) : null;
+      const approx = !o.received_at;
+      const rate = min == null ? ((Date.now() - new Date(o.created_at)) / 6e4 > target ? 'late' : 'open')
+        : !approx && min < SPEED_INSTANT_MIN ? 'skip' : min <= target ? 'ok' : 'late';
+      const saved = poSaved(o);
+      return { o, approx, min, rate, saved, before: poNet(o) + saved };
     });
     const txt = (r) => (r.min == null ? t('rs_waiting') : r.approx ? `${durText(r.min, true)} ${t('rs_approx')}` : durText(r.min));
     const place = (o) => [nm(o.warehouses), o.unit_id && unitById(o.unit_id) ? `${t('bunit')} ${unitById(o.unit_id).unit_no}` : ''].filter(Boolean).join(' — ');
-    const done = rows.filter((r) => r.min != null).sort((a, b) => a.min - b.min);
-    const avg = done.length ? durText(done.reduce((s2, r) => s2 + r.min, 0) / done.length) : '';
+    const count = (k) => rows.filter((r) => r.rate === k).length;
+    const rated = count('ok') + count('late');
+    const timed = rows.filter((r) => r.min != null && r.rate !== 'skip').sort((a, b) => a.min - b.min);
+    const avg = timed.length ? durText(timed.reduce((s2, r) => s2 + r.min, 0) / timed.length) : '—';
     const saved = rows.reduce((s2, r) => s2 + r.saved, 0);
-    const kpi = (label, value) => `<div class="card kpi"><div class="label">${esc(label)}</div><div class="value">${esc(value)}</div></div>`;
-    $('#rep', el).innerHTML = `<div class="rep-sub">${esc(from ? dt(from) : '…')} – ${esc(to ? dt(to) : '…')}${avg ? ` · ${esc(t('rs_avg'))}: <strong>${esc(avg)}</strong>` : ''}</div>
-      <p class="hint" style="margin:10px 14px 0">${esc(t('rs_note'))}</p>
-      ${rows.length ? `<div class="grid kpis rep-kpis">
-        ${done.length ? kpi(t('rs_avg'), avg) + kpi(t('rs_fast'), txt(done[0])) + kpi(t('rs_slow'), txt(done[done.length - 1])) : ''}
-        ${kpi(t('rs_saved_kpi'), money(saved))}
-      </div>` : ''}`
-      + table([t('request_doc'), t('supplier'), t('rs_place'), t('rs_approved'), t('rs_received'), t('rs_time'), t('rs_saved')],
-        rows.map((r) => [r.o.purchase_requests?.number ?? r.o.number, r.o.suppliers?.name ?? '', place(r.o),
-          { v: xlDate(r.o.created_at), d: dt(r.o.created_at, true) }, r.min == null ? '' : { v: r.o.received_at ? xlDate(r.o.received_at) : r.o.received_date, d: poRecvDt(r.o) },
-          txt(r), N(r.saved)]), [6],
-        [t('total'), '', '', '', '', '', money(saved)]);
-    // Excel: the time also in hours, so it can be sorted and averaged
-    csv = { headers: [...csv.headers, t('rs_hours')], rows: csv.rows.map((c, i) => [...c, rows[i].min == null ? '' : Number((rows[i].min / 60).toFixed(2))]) };
-    $$('#rep tbody tr', el).forEach((tr, i) => { if (!rows[i]) return; tr.style.cursor = 'pointer'; tr.onclick = () => { location.hash = `#/orders/${rows[i].o.id}`; }; });
+    const before = rows.reduce((s2, r) => s2 + r.before, 0);
+    const pctTxt = (v, d) => (v == null ? '—' : `${num(v, d)}%`);
+    const speed = rated ? (count('ok') / rated) * 100 : null;
+    const save = before > 0 ? (saved / before) * 100 : null;
+    const fill = (k, v) => Object.entries(v).reduce((x, [a, b]) => x.replace(`{${a}}`, b), t(k));
+    const speedRule = fill('rs_speed_rule', { h: num(SPEED_TARGET_H), ok: num(count('ok')), n: num(rated) });
+    const saveRule = fill('rs_save_rule', { s: money(saved), b: money(before) });
+    const skipNote = count('skip') ? fill('rs_skip_note', { n: num(count('skip')), m: num(SPEED_INSTANT_MIN) }) : '';
+    // ring: the filled part is the percentage itself, on a 0–100 scale
+    const card = (cls, title, v, d, rule, facts) => `<section class="perf-card ${cls}">
+      <div class="perf-ring" role="img" aria-label="${esc(`${title}: ${pctTxt(v, d)}`)}">
+        <svg viewBox="0 0 120 120" aria-hidden="true"><circle class="trk" cx="60" cy="60" r="51" pathLength="100"/>
+          ${v > 0 ? `<circle class="val" cx="60" cy="60" r="51" pathLength="100" stroke-dasharray="${Math.min(100, v)} 100"/>` : ''}</svg>
+        <strong dir="ltr">${esc(pctTxt(v, d))}</strong></div>
+      <div class="perf-body"><h3>${esc(title)}</h3><p>${esc(rule)}</p>
+        <dl>${facts.map(([k, x]) => `<div><dt>${esc(k)}</dt><dd>${esc(x)}</dd></div>`).join('')}</dl></div></section>`;
+    const tbl = table([t('request_doc'), t('supplier'), t('rs_place'), t('rs_approved'), t('rs_received'), t('rs_time'), t('rs_rate'), t('rs_saved')],
+      rows.map((r) => [r.o.purchase_requests?.number ?? r.o.number, r.o.suppliers?.name ?? '', place(r.o),
+        { v: xlDate(r.o.created_at), d: dt(r.o.created_at, true) }, r.min == null ? '' : { v: r.o.received_at ? xlDate(r.o.received_at) : r.o.received_date, d: poRecvDt(r.o) },
+        txt(r), t(`rs_r_${r.rate}`), { v: Number(r.saved.toFixed(3)), d: r.saved > 0 ? `${num(r.saved)} (${pctTxt((r.saved / r.before) * 100, 1)})` : '0' }]), [7],
+      [t('total'), '', '', '', '', '', '', money(saved)]);
+    $('#rep', el).innerHTML = `<div class="rep-sub">${esc(from ? dt(from) : '…')} – ${esc(to ? dt(to) : '…')}</div>
+      ${rows.length ? `<div class="perf">
+        ${card('speed', t('rs_speed'), speed, 0, speedRule, [[t('rs_avg'), avg], [t('rs_fast'), timed.length ? txt(timed[0]) : '—'], [t('rs_slow'), timed.length ? txt(timed[timed.length - 1]) : '—']])}
+        ${card('save', t('rs_save'), save, 1, saveRule, [[t('rs_saved_kpi'), money(saved)], [t('rs_saved_n'), `${num(rows.filter((r) => r.saved > 0).length)} / ${num(rows.length)}`]])}
+      </div>${skipNote ? `<p class="perf-note">${esc(skipNote)}</p>` : ''}` : ''}${tbl}`;
+    pdfMeta = rows.length ? [[t('rs_speed'), pctTxt(speed, 0)], [t('rs_save'), pctTxt(save, 1)], [t('rs_avg'), avg]] : [];
+    // Excel: the time also in hours, so it can be sorted and averaged; the two ratings under the table
+    csv = { headers: [...csv.headers, t('rs_hours')], rows: [...csv.rows.map((c, i) => [...c, rows[i].min == null ? '' : Number((rows[i].min / 60).toFixed(2))]),
+      ...(rows.length ? [[''], [t('rs_speed'), pctTxt(speed, 0), speedRule], [t('rs_save'), pctTxt(save, 1), saveRule], ...(skipNote ? [[skipNote]] : [])] : [])] };
+    const cls = { ok: 'our', late: 'due' };
+    $$('#rep tbody tr', el).forEach((tr, i) => {
+      const r = rows[i]; if (!r) return;
+      tr.children[6].innerHTML = `<span class="rm-pill ${cls[r.rate] ?? 'off'}">${{ ok: '✓ ', late: '! ' }[r.rate] ?? ''}${esc(t(`rs_r_${r.rate}`))}</span>`;
+      tr.style.cursor = 'pointer'; tr.onclick = () => { location.hash = `#/orders/${r.o.id}`; };
+    });
   }
   // ---- Monthly spending (الملخص الشهري للمصروف): per plot and per material category, compared with the previous month ----
   // Spending = purchase orders of the month after their discount − returns made in the month. It is read from the orders
