@@ -6549,7 +6549,7 @@ async function permProposalsDialog() {
           <small>${esc(changed && p.role !== u.role ? `${role} ← ${t(`role_${p.role}`)}` : role)}${u.active ? '' : ` · ${esc(t('pp_inactive'))}`}</small></span>
         ${changed && byHand.has(u.id) ? `<span class="badge info">✋ ${esc(t('pp_by_hand'))}</span>` : ''}
         <span class="badge ${changed ? 'warn' : 'ok'}">${esc(t(changed ? 'pp_changes' : 'pp_same'))}</span></label>
-      ${changed ? `<div class="pp-diffs">${chips(stop, 'stop', 'pp_stop')}${chips(add, 'add', 'pp_add', own)}</div>${needPlots ? `<div class="pp-plots all">🏢 ${esc(t('pp_need_plots'))}</div>` : plotsChanged ? `<div class="pp-plots">🏢 <b>${esc(t('pp_plots'))}</b> ${esc(plotNames(plots))}</div>` : ''}${byHand.has(u.id) ? `<div class="hint">${esc(t('pp_by_hand_hint'))}</div>` : ''}${p.note ? `<div class="hint">${esc(p.note)}</div>` : ''}` : ''}
+      ${changed ? `<div class="pp-diffs">${chips(stop, 'stop', 'pp_stop')}${chips(add, 'add', 'pp_add', own)}</div>${needPlots ? `<div class="pp-plots all">🏢 ${esc(t('pp_need_plots'))}</div>` : plotsChanged ? `<div class="pp-plots">🏢 <b>${esc(t('pp_plots'))}</b> ${esc(plotNames(plots))}</div>` : ''}${byHand.has(u.id) ? `<div class="hint" style="margin-top:8px">${esc(t('pp_by_hand_hint'))}</div>` : ''}${p.note ? `<div class="hint">${esc(p.note)}</div>` : ''}` : ''}
       <details><summary>${esc(t(changed ? 'pp_all_after' : 'pp_all_now'))} (${next.size})</summary>
         ${next.size ? `<ul class="pp-all">${[...next].map((k) => `<li>${esc(permFullLabel(k, own))}</li>`).join('')}</ul>` : `<p class="muted">${esc(t('pp_none'))}</p>`}</details></div>`;
   };
