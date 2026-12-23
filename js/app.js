@@ -137,10 +137,12 @@ const REPORT_TABS = ['valuation', 'low', 'item', 'consumption', 'units', 'moveme
 // supplier statement also needs the supplier-balance permission (it reads the prepayment ledger)
 const canSupStatement = () => can('suppliers') || can('po') || can('finance');
 // the receiving-speed report is for accounts that already read purchase orders; it does not open the orders by itself
-const reportTabs = () => REPORT_TABS.filter((k) => can(`view_rep_${k}`) && (k !== 'suppliers' || canSupStatement()) && (k !== 'speed' || canReadPo()) && (k !== 'plots' || !mpriceHidden()));
+// reports made of purchase order rows; consumption and units can also run on totals (view_po_details off)
+const PO_REPORTS = ['item', 'purchases', 'payments', 'returns', 'transport', 'monthly', 'speed'];
+const reportTabs = () => REPORT_TABS.filter((k) => can(`view_rep_${k}`) && (k !== 'suppliers' || canSupStatement()) && (!PO_REPORTS.includes(k) || canReadPo()) && (k !== 'plots' || !mpriceHidden()));
 // Purchase orders data (same rule as public.can_read_po in the database): the orders page, or work / reports built on it
 const canReadPo = () => can('view_orders') || can('price') || can('mprice') || canSupStatement()
-  || (can('view_reports') && ['item', 'consumption', 'units', 'purchases', 'payments', 'returns', 'transport', 'monthly'].some((k) => can(`view_rep_${k}`)));
+  || (can('view_reports') && can('view_po_details') && ['item', 'consumption', 'units', 'purchases', 'payments', 'returns', 'transport', 'monthly'].some((k) => can(`view_rep_${k}`)));
 const canView = (page) => page === 'settings' || (page === 'dashboard' ? can('view_dashboard') : (page === 'audit' ? state.profile?.role === 'admin' : page === 'users' ? can('users') : page === 'reports' ? can('view_reports') && reportTabs().length > 0 : page === 'rfq' ? can('view_requests') || can('view_mrequests') : can(`view_${page === 'returns' ? 'orders' : page}`)));
 
 function toast(msg, isError = false) {
@@ -5419,6 +5421,11 @@ async function supplierEntries(sids = null) {
 // Dated by the receiving date (order date while only partly received); values are net of the order's discount.
 async function directDeliveries(from, to, whIds) {
   if (!whIds.length) return [];
+  // orders are closed to this account: quantities and values per item only
+  if (!canReadPo()) {
+    const rows = await q(sb.rpc('report_direct_deliveries', { p_from: from || null, p_to: to || null, p_wh: whIds }));
+    return rows.map((x) => ({ ...x, sup: Number(x.sup), supVal: Number(x.supVal), ret: Number(x.ret), retVal: Number(x.retVal) }));
+  }
   // an empty from / to means no limit on that side
   const range = (col) => [from && `${col}.gte.${from}`, to && `${col}.lte.${to}`].filter(Boolean);
   let pq = sb.from('purchase_orders').select('id, warehouse_id, unit_id, discount, purchase_order_lines(item_id,quantity,received_qty,unit_price)')
@@ -6240,13 +6247,18 @@ async function pageReports(el, tab = 'valuation') {
     };
     // documents of the plot: those of the chosen unit(s), and those without a unit
     const mine = (r) => (r.unit_id ? ids.includes(r.unit_id) : !uid || plotOnly);
+    const seePo = canReadPo();
+    const poCount = (list) => list.reduce((s2, o) => s2 + (o.n ?? 1), 0);
     const [moves0, prs0, pos0, direct0] = await Promise.all([
       ids.length ? q(range(sb.from('stock_movements').select('movement_type, unit_id, quantity, unit_cost, created_at, note, item_id, items(sku,name_ar,name_en,unit,unit_cost)')
         .eq('movement_type', 'issue').in('unit_id', ids), 'created_at')) : [],
       q(range(sb.from('purchase_requests').select('id, number, status, created_at, unit_id, request_type, purchase_request_lines(quantity,unit_price)')
         .eq('warehouse_id', b.warehouse_id).neq('status', 'draft'), 'created_at').order('created_at')),
-      q(range(sb.from('purchase_orders').select('id, number, status, order_date, unit_id, request_type, suppliers(name), discount, purchase_order_lines(quantity,unit_price)')
-        .eq('warehouse_id', b.warehouse_id), 'order_date', true).order('order_date')),
+      seePo ? q(range(sb.from('purchase_orders').select('id, number, status, order_date, unit_id, request_type, suppliers(name), discount, purchase_order_lines(quantity,unit_price)')
+        .eq('warehouse_id', b.warehouse_id), 'order_date', true).order('order_date'))
+        // maintenance orders without the supplier; the other orders as a count and a total per unit
+        : q(sb.rpc('report_unit_orders', { p_wh: b.warehouse_id, p_from: from || null, p_to: to || null }))
+          .then((rows) => rows.map((o) => ({ ...o, n: Number(o.n), purchase_order_lines: [{ quantity: 1, unit_price: Number(o.total) }] }))),
       directDeliveries(from, to, [b.warehouse_id]),
     ]);
     const direct = direct0.filter(mine);
@@ -6272,7 +6284,7 @@ async function pageReports(el, tab = 'valuation') {
         const po = livePo.filter((o) => o.unit_id === u.id);
         return [u.unit_no, u.id ? utLabel(u.unit_type) : '', u.floor ?? '', N(mv.reduce((s2, m) => s2 + mval(m), 0) + direct.filter((d) => d.unit_id === u.id).reduce((s2, d) => s2 + d.supVal - d.retVal, 0)),
           N(pr.length, 0), N(pr.reduce((s2, r) => s2 + prTotal(r.purchase_request_lines), 0)),
-          N(po.length, 0), ...(rt ? [] : [N(poSum(po, 'maintenance')), N(poSum(po, 'contracting'))]),
+          N(poCount(po), 0), ...(rt ? [] : [N(poSum(po, 'maintenance')), N(poSum(po, 'contracting'))]),
           N(po.reduce((s2, o) => s2 + poNet(o), 0))];
       });
       const sum = (i, d = 3) => num(rows.reduce((s2, r) => s2 + r[i].v, 0), d);
@@ -6311,36 +6323,38 @@ async function pageReports(el, tab = 'valuation') {
     const rtTxt = (v) => (v ? t(`rt_${v}`) : '—');
     const H2 = [t('number'), t('req_type'), t('date'), t('status'), t('total')];
     const R2 = prs.map((r) => [r.number, rtTxt(r.request_type), { v: xlDate(r.created_at), d: dt(r.created_at, true) }, prStatusTxt(r.status, r.request_type), N(prTotal(r.purchase_request_lines))]);
-    const H3 = [t('number'), t('req_type'), t('order_date'), t('supplier'), t('status'), t('total')];
-    const R3 = pos.map((o) => [o.number, rtTxt(o.request_type), o.order_date, o.suppliers?.name ?? '', t(`st_${o.status}`), N(poNet(o))]);
+    const poRows = seePo ? pos : pos.filter((o) => o.number);
+    const H3 = [t('number'), t('req_type'), t('order_date'), ...(seePo ? [t('supplier')] : []), t('status'), t('total')];
+    const R3 = poRows.map((o) => [o.number, rtTxt(o.request_type), o.order_date, ...(seePo ? [o.suppliers?.name ?? ''] : []), t(`st_${o.status}`), N(poNet(o))]);
+    const poTitle = seePo ? t('orders') : `${t('orders')} — ${t('rt_maintenance')}`;
     const kpi = (label, value) => `<div class="card kpi"><div class="label">${esc(label)}</div><div class="value">${esc(value)}</div></div>`;
     const sec = (title, html) => `<h3 class="rep-h">${esc(title)}</h3>${html}`;
     const t1 = table(H1, R1, [3, 4], [t('total'), '', '', '', money(matTotal)]);
     const t2 = table(H2, R2, [4], [t('total'), '', '', '', money(livePr.reduce((s2, r) => s2 + prTotal(r.purchase_request_lines), 0))]);
-    const t3 = table(H3, R3, [5], [t('total'), '', '', '', '', money(livePo.reduce((s2, o) => s2 + poNet(o), 0))]);
-    [rt ? `${matTitle} (${t('all_types')})` : matTitle, t('pr_all'), t('orders')].forEach((x, i) => { if (pdfTabs[i]) pdfTabs[i].title = x; });
+    const t3 = table(H3, R3, [H3.length - 1], [t('total'), ...H3.slice(2).map(() => ''), money(poRows.filter(poCounts).reduce((s2, o) => s2 + poNet(o), 0))]);
+    [rt ? `${matTitle} (${t('all_types')})` : matTitle, t('pr_all'), poTitle].forEach((x, i) => { if (pdfTabs[i]) pdfTabs[i].title = x; });
     $('#rep', el).innerHTML = `<div class="rep-sub"><strong>${esc(b.code)} — ${esc(nm(b))}</strong> · ${plotOnly ? '' : `${esc(t('bunit'))}: `}<strong>${esc(uName)}</strong>${period}</div>
       <div class="grid kpis rep-kpis">
         ${kpi(t('consumed_value'), money(matTotal))}
         ${kpi(t('pr_count'), num(livePr.length, 0))}
-        ${kpi(t('po_count'), num(livePo.length, 0))}
+        ${kpi(t('po_count'), num(poCount(livePo), 0))}
         ${rt ? kpi(t('po_value'), money(livePo.reduce((s2, o) => s2 + poNet(o), 0)))
     : `${kpi(`${t('po_value')} — ${t('rt_maintenance')}`, money(poSum(livePo, 'maintenance')))}${kpi(`${t('po_value')} — ${t('rt_contracting')}`, money(poSum(livePo, 'contracting')))}`}
       </div>
-      ${sec(rt ? `${matTitle} (${t('all_types')})` : matTitle, t1)}${sec(t('pr_all'), t2)}${sec(t('orders'), t3)}`;
+      ${sec(rt ? `${matTitle} (${t('all_types')})` : matTitle, t1)}${sec(t('pr_all'), t2)}${sec(poTitle, t3)}`;
     // links to documents
     const links = (sel, list, path) => $$(`${sel} tbody tr`, el).forEach((tr, i) => { tr.style.cursor = 'pointer'; tr.onclick = () => { location.hash = `#/${path}/${list[i].id}`; }; });
     const h3s = $$('#rep h3.rep-h', el);
     h3s.forEach((h, i) => { const w = h.nextElementSibling; if (w?.classList.contains('table-wrap')) w.dataset.sec = String(i); });
     if (R2.length) links('#rep .table-wrap[data-sec="1"]', prs, 'requests');
-    if (R3.length) links('#rep .table-wrap[data-sec="2"]', pos, 'orders');
+    if (R3.length && seePo) links('#rep .table-wrap[data-sec="2"]', pos, 'orders');
     // Excel: the three sections in one sheet
     const flat = (r) => r.map((c) => (typeof c === 'object' && c ? c.v : c));
     const blank = [''];
     csv = { headers: H1, rows: [
       ...R1.map(flat), [t('total'), '', '', '', matTotal], blank,
       [`— ${t('pr_all')} —`], H2, ...R2.map(flat), blank,
-      [`— ${t('orders')} —`], H3, ...R3.map(flat),
+      [`— ${poTitle} —`], H3, ...R3.map(flat),
     ] };
     csvTitle = `${t('rep_units')} — ${b.code} ${nm(b)} — ${plotOnly ? '' : `${t('bunit')} `}${u.unit_no}`;
   }
@@ -6407,7 +6421,7 @@ const PERM_MATRIX = [
 const isViewKey = (k) => k.startsWith('view_') || k.startsWith('see_all_');
 const PERM_VIEW_GROUPS = [
   { title: 'perm_see_others', keys: ['see_all_pr', 'see_all_mpr'] },
-  { title: 'perm_prices', keys: ['view_mprices'] },
+  { title: 'perm_prices', keys: ['view_mprices', 'view_po_details'] },
   { title: 'perm_reports', keys: REPORT_TABS.map((k) => `view_rep_${k}`) },
 ];
 const PERM_ENTRY_GROUPS = [
@@ -6540,7 +6554,8 @@ const permFullLabel = (k, own = false) => (own && k.startsWith('see_all_') ? t(`
   : k.startsWith('view_rep_') ? `${t('pp_report')} ${t(k.slice(5))}` : k.startsWith('view_') ? `${t('pp_see')} ${t(k.slice(5))}` : permLabel(k));
 const permSet = (role, perms) => new Set(PERM_KEYS.filter((k) => permEff(role, perms, k)
   && (!k.startsWith('view_rep_') || permEff(role, perms, 'view_reports'))
-  && (k !== 'view_mprices' || permEff(role, perms, 'view_mrequests'))));   // reports count only while the reports page is open
+  && (k !== 'view_mprices' || permEff(role, perms, 'view_mrequests'))
+  && (k !== 'view_po_details' || permEff(role, perms, 'view_reports'))));   // reports count only while the reports page is open
 function permProposalRow(u, p) {
   const now = permSet(u.role, u.perms);
   const next = p ? permSet(p.role, p.perms) : now;
