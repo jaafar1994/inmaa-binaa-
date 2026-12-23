@@ -2,8 +2,9 @@
 // Site files: network first (always fresh when online), cache as offline fallback.
 // Libraries & fonts from CDNs: served from cache, refreshed in the background.
 // Supabase data requests are never cached.
-const CACHE = 'inv-v196';
-const SHELL = ['./', 'index.html', 'css/styles.css', 'js/app.js', 'js/i18n.js', 'js/config.js', 'js/xlsx.js', 'js/import.js',
+const CACHE = 'inv-v197';
+const SHELL = ['./', 'index.html', 'css/styles.css', 'js/app.js', 'js/i18n.js', 'js/config.js', 'js/xlsx.js', 'js/import.js', 'js/rfq-art.js',
+  'quote.html', 'css/quote.css', 'js/quote.js',
   'assets/logo.svg', 'assets/logo-light.svg', 'assets/logo-mark.svg', 'assets/icon-192.png', 'manifest.webmanifest'];
 
 self.addEventListener('install', (e) => {

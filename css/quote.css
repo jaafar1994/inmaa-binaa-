@@ -1,0 +1,39 @@
+/* صفحة المورد: كتابة أسعار طلب عرض السعر من الجوال */
+.quote-page { min-height: 100vh; margin: 0; background: var(--lattice), var(--bg); }
+#quote { max-width: 520px; margin: 0 auto; padding-bottom: calc(28px + env(safe-area-inset-bottom)); }
+.q-head { position: relative; padding: calc(22px + env(safe-area-inset-top)) 22px 34px; color: #fff; background: linear-gradient(150deg, #0d4a92, #03234a 65%); }
+.q-head img { display: block; height: 42px; margin: 0 auto 18px; }
+.q-head h1 { margin: 0; font: 700 22px/1.6 var(--head-font); overflow-wrap: anywhere; }
+.q-head p { margin: 2px 0 0; color: #c9dbf0; font-size: 16px; }
+.q-head .sadu { position: absolute; inset-inline: 0; bottom: 0; height: 14px; background-size: auto 14px; }
+.q-lang { position: absolute; top: calc(14px + env(safe-area-inset-top)); inset-inline-end: 14px; padding: 6px 12px; border: 1px solid rgba(255,255,255,.25); border-radius: 99px; background: rgba(255,255,255,.1); color: #fff; font: 500 13px Tajawal, sans-serif; cursor: pointer; }
+.q-body { padding: 18px 14px 0; }
+.q-item { display: flex; align-items: center; gap: 12px; margin-bottom: 11px; padding: 14px 12px; border: 1px solid var(--border); border-radius: 20px; background: var(--surface); box-shadow: 0 6px 14px -8px rgba(60,40,10,.25); }
+.q-item .item-art { width: 44px; height: 44px; }
+.q-item div { flex: 1; min-width: 0; }
+.q-item h2 { margin: 0; font: 700 15.5px/1.6 var(--head-font); overflow-wrap: anywhere; }
+.q-item small { color: var(--muted); font-size: 15px; }
+.q-item input { flex: none; width: 118px; height: 52px; padding: 4px 6px 0; border: 1.5px solid #d9ccb2; border-radius: 14px; background: #fff; color: var(--primary); font: 700 21px Tajawal, sans-serif; text-align: center; }
+.q-item input::placeholder { color: #c9bfa9; font-weight: 500; }
+.q-item input:focus, .q-field:focus { outline: none; border-color: #0071d9; box-shadow: 0 0 0 4px rgba(0,113,217,.14); }
+.q-item.bad input { border-color: var(--kw-red); }
+.q-total { display: flex; justify-content: space-between; align-items: center; margin: 20px 8px 16px; font-size: 18px; font-weight: 700; }
+.q-total strong { font-size: 27px; color: var(--primary); }
+.q-label { margin: 0 8px 8px; font-size: 17px; font-weight: 700; }
+.q-days { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 4px 16px; }
+.q-days button, .q-days input { min-height: 44px; padding: 6px 16px 4px; border: 1.5px solid #d9ccb2; border-radius: 99px; background: #fff; color: var(--text); font: 500 16px Tajawal, sans-serif; cursor: pointer; }
+.q-days button.on { border-color: var(--primary); background: var(--primary); color: #fff; }
+.q-days input { width: 120px; cursor: text; text-align: center; }
+.q-field { box-sizing: border-box; width: 100%; padding: 12px 14px; border: 1.5px solid #d9ccb2; border-radius: 14px; background: #fff; color: var(--text); font: 500 16px Tajawal, sans-serif; }
+.q-send { display: block; width: 100%; margin-top: 18px; padding: 17px; border: 0; border-radius: 20px; background: linear-gradient(#0d9450, #007a3d); box-shadow: 0 12px 22px -10px #007a3d; color: #fff; font: 700 19px var(--head-font); cursor: pointer; }
+.q-send:disabled { opacity: .6; }
+.q-send.alt { background: #fff; color: var(--primary); border: 1.5px solid #c9d8ef; box-shadow: none; }
+.q-msg { margin: 14px 4px 0; padding: 12px 16px; border-radius: 14px; background: #fff3d3; color: #6d4b0c; font-size: 16px; line-height: 1.6; }
+.q-msg.err { background: #fdecee; color: #9b0c1d; }
+.q-lock, .q-wait { margin: 16px 0 0; text-align: center; color: var(--muted); font-size: 15px; }
+.q-done { margin-top: 12px; padding: 38px 22px 26px; border: 1px solid var(--border); border-radius: 26px; background: var(--surface); text-align: center; box-shadow: var(--shadow); }
+.q-done i { display: grid; place-items: center; width: 76px; height: 76px; margin: 0 auto 14px; border-radius: 50%; background: linear-gradient(#0d9450, #007a3d); color: #fff; font: 700 38px sans-serif; box-shadow: 0 0 0 10px rgba(0,122,61,.1); }
+.q-done i.off { background: linear-gradient(#a59a86, #7d725f); box-shadow: 0 0 0 10px rgba(111,102,86,.1); }
+.q-done h2 { margin: 0 0 4px; font: 800 22px/1.6 var(--head-font); color: var(--brand-navy); }
+.q-done p { margin: 0; color: var(--muted); font-size: 17px; line-height: 1.7; }
+.q-done strong { display: block; margin: 12px 0 0; font-size: 28px; color: var(--primary); }

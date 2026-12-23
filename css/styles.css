@@ -686,7 +686,42 @@ td.ln { text-align: center !important; font-weight: 700; color: var(--primary); 
 .rfq-progress { width: 100%; text-align: center; font-size: calc(13px * var(--fs, 1)); margin-top: 6px; }
 .rfq-sec-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .rfq-sec-head h3 { margin: 0; }
-.cmp-table td.best { background: #e7f6ec; color: #166534; font-weight: 700; }
+.item-art { width: 34px; height: 34px; flex: none; }
+.cmp-item { display: flex; align-items: center; gap: 10px; }
+.cmp-table .low { display: inline-block; padding: 4px 14px 2px; border-radius: 999px; background: #dff3e6; color: #005c2e; font-weight: 700; box-shadow: inset 0 0 0 1.5px #7cc79a; }
+/* منصة الفوز: أرخص ثلاثة عروض مكتملة */
+.podium { position: relative; overflow: hidden; color: #fff; padding: 14px 18px 32px; background: radial-gradient(60% 90% at 50% 25%, #14569f, transparent), linear-gradient(#021730, #06305f); }
+.podium::before { content: ''; position: absolute; left: 50%; top: -30px; bottom: 30px; width: min(440px, 70%); transform: translateX(-50%); background: radial-gradient(50% 100% at 50% 0, rgba(255,233,176,.34), rgba(255,233,176,0)); }
+.podium > .sadu { position: absolute; inset-inline: 0; bottom: 0; }
+.pod-top { position: relative; display: flex; justify-content: flex-end; }
+.pod-top span { padding: 5px 16px 3px; border: 1px solid rgba(255,255,255,.16); border-radius: 999px; background: rgba(255,255,255,.08); color: #d5e6f8; font-size: calc(13.5px * var(--fs, 1)); }
+.pod-towers { position: absolute; inset-inline-start: 6px; bottom: 18px; width: 130px; height: 190px; color: #fff; opacity: .16; }
+.pod-row { position: relative; display: flex; justify-content: center; align-items: flex-end; gap: clamp(8px, 3vw, 34px); max-width: 860px; margin: 0 auto; min-height: 290px; }
+.pod-col { flex: 1 1 0; min-width: 0; max-width: 270px; text-align: center; }
+.pod-col.p1 { flex-grow: 1.2; max-width: 310px; }
+.pod-col h4 { margin: 0; font-family: var(--head-font); font-size: calc(16px * var(--fs, 1)); line-height: 1.6; overflow-wrap: anywhere; }
+.pod-col > strong { display: block; font-size: calc(21px * var(--fs, 1)); line-height: 1.35; }
+.pod-col > small { color: #c4d8ee; font-size: calc(13.5px * var(--fs, 1)); }
+.pod-col.p1 h4 { font-size: calc(20px * var(--fs, 1)); }
+.pod-col.p1 > strong { font-size: calc(30px * var(--fs, 1)); color: #ffe2a0; }
+.pod-badge { display: inline-block; margin-bottom: 6px; padding: 4px 16px; border-radius: 999px; font: 800 calc(13.5px * var(--fs, 1)) var(--head-font); color: #4a3205; background: linear-gradient(#ffe6a8, #dcae4c); box-shadow: 0 0 24px rgba(255,215,122,.5); }
+.pod-block { position: relative; display: grid; place-items: center; margin-top: 26px; height: 74px; background: linear-gradient(#2f7fd0, #0b3a75); border-top: 3px solid #9fd6ff; filter: drop-shadow(0 12px 12px rgba(0,0,0,.4)); }
+.pod-block::before { content: ''; position: absolute; inset-inline: 0; bottom: calc(100% + 3px); height: 15px; background: #7fc0f5; clip-path: polygon(16px 0, calc(100% - 16px) 0, 100% 100%, 0 100%); }
+.pod-block span { font: 800 calc(34px * var(--fs, 1)) var(--head-font); line-height: 1; color: rgba(255,255,255,.3); }
+.p1 .pod-block { height: 122px; background: linear-gradient(#e9c878, #9a7228); border-color: #fff3cf; } .p1 .pod-block::before { background: #fff0c4; } .p1 .pod-block span { font-size: calc(56px * var(--fs, 1)); color: rgba(255,255,255,.6); }
+.p3 .pod-block { height: 48px; } .p3 .pod-block span { font-size: calc(26px * var(--fs, 1)); }
+@media (prefers-reduced-motion: no-preference) { .pod-block { animation: pod-up .7s cubic-bezier(.2,.8,.2,1) both; transform-origin: bottom; } .p1 .pod-block { animation-delay: .15s; } @keyframes pod-up { from { transform: scaleY(0); } } }
+.rfq-win { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin: 14px 16px 16px; padding: 14px 20px; border: 1px solid #e3c47c; border-radius: 18px; background: linear-gradient(100deg, #fff3d3, #fbe4ae); color: #6d4b0c; }
+.rfq-win strong { display: block; font: 800 calc(22px * var(--fs, 1))/1.5 var(--head-font); } .rfq-win small { color: #86672a; font-size: calc(14px * var(--fs, 1)); }
+.btn.rfq-win-btn { padding: 12px 26px; border: 0; border-radius: 14px; font: 700 calc(16px * var(--fs, 1)) var(--head-font); color: #fff; background: linear-gradient(#0d9450, #007a3d); box-shadow: 0 10px 18px -10px #007a3d; white-space: normal; }
+@media (max-width: 620px) {
+  .podium { padding-inline: 8px; } .pod-towers { display: none; } .pod-row { gap: 6px; min-height: 250px; }
+  .pod-col h4 { font-size: calc(12.5px * var(--fs, 1)); } .pod-col > strong { font-size: calc(14px * var(--fs, 1)); } .pod-col > small { font-size: calc(11.5px * var(--fs, 1)); }
+  .pod-col.p1 h4 { font-size: calc(14.5px * var(--fs, 1)); } .pod-col.p1 > strong { font-size: calc(18.5px * var(--fs, 1)); }
+  table.rt td.rfq-acts { flex-wrap: wrap; justify-content: flex-start; gap: 6px; white-space: normal; }
+  .btn.rfq-win-btn { width: 100%; justify-content: center; }
+}
+@media print { .podium { display: none; } }
 .cmp-table th.chosen, .cmp-table td.chosen { box-shadow: inset 0 0 0 2px var(--primary); }
 .row-chosen td { background: #eef3fb; }
 /* multi-select dropdown (suppliers) */
@@ -815,7 +850,8 @@ td.ln { text-align: center !important; font-weight: 700; color: var(--primary); 
   html[data-theme="dark"] .perm-seg button.lv2.on { color: #4ade80; }
   html[data-theme="dark"] .perm-seg button.lv3.on { color: #fbbf24; }
   html[data-theme="dark"] .perm-item.custom .perm-src { color: #f2c27a; }
-  html[data-theme="dark"] .cmp-table td.best { background: #143322; color: #7ee2a2; }
+  html[data-theme="dark"] .cmp-table .low { background: #143322; color: #7ee2a2; box-shadow: inset 0 0 0 1.5px #2f6b48; }
+  html[data-theme="dark"] .rfq-win { background: linear-gradient(100deg, #3a2f16, #2c2412); border-color: #6b5524; color: #f0d08a; } html[data-theme="dark"] .rfq-win small { color: #cdb27a; }
   html[data-theme="dark"] .presence.big { background: #12301f; border-color: #1f5534; }
   html[data-theme="dark"] .pdf-state { background: #1f2a38; }
   html[data-theme="dark"] .qty-hi { background: #143322; color: #7ee2a2; }

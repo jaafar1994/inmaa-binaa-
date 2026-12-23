@@ -2,6 +2,7 @@ import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js
 import { SUPABASE_URL, SUPABASE_ANON_KEY, COMPANY_NAME, SYSTEM_NAME, LOGO, CURRENCY } from './config.js';
 import { dict } from './i18n.js';
 import { buildXlsx } from './xlsx.js';
+import { itemArt } from './rfq-art.js';
 import { readSpreadsheet, mapColumns, normalizeHeader } from './import.js';
 
 // =====================================================================
@@ -25,6 +26,7 @@ const locale = () => (state.lang === 'ar' ? 'ar-KW-u-nu-latn' : 'en-US');
 const num = (v, d = 3) => (v == null || v === '' ? '' : new Intl.NumberFormat(locale(), { maximumFractionDigits: d }).format(Number(v)));
 const money = (v) => `${new Intl.NumberFormat(locale(), { minimumFractionDigits: 3, maximumFractionDigits: 3 }).format(Number(v || 0))} ${CURRENCY[state.lang]}`;
 // dates and times always shown on Kuwait time, whatever the device's own time zone
+const fils = (v) => new Intl.NumberFormat(locale(), { minimumFractionDigits: 3, maximumFractionDigits: 3 }).format(Number(v || 0)); // 3 خانات دائماً
 const dt = (v, withTime = false) => (v ? new Date(v).toLocaleString(locale(), withTime
   ? { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Kuwait' } : { dateStyle: 'medium', timeZone: 'Asia/Kuwait' }) : '');
 // أمر الشراء: تاريخ الأمر مع وقت إنشائه (إذا كان الإنشاء في نفس اليوم)، وتاريخ الاستلام مع وقته إن وُجد
@@ -150,7 +152,7 @@ function toast(msg, isError = false) {
 function errMsg(e) {
   const m = e?.message || String(e);
   for (const code of ['INSUFFICIENT_STOCK', 'NOT_ALLOWED', 'OVER_RECEIPT', 'SAME_WAREHOUSE', 'LAST_ADMIN',
-    'PR_NOT_APPROVED', 'INVALID_STATUS', 'PO_NOT_RECEIVABLE', 'NEED_SUPPLIER', 'NEED_PRICES', 'NEED_LINES', 'RFQ_EMPTY', 'NEED_COMMENT', 'NEED_CHEQUE', 'UNIT_MISMATCH', 'DIRECT_NEEDS_UNIT', 'PR_HAS_PO', 'LINE_RECEIVED', 'QTY_BELOW_RECEIVED', 'PO_RECEIVED_WH', 'OVER_RETURN', 'NO_LINES', 'INSUFFICIENT_BALANCE', 'BALANCE_NEED_PO', 'DISCOUNT_OVER_TOTAL', 'DISCOUNT_PAID_BALANCE', 'DISCOUNT_INVALID', 'AMOUNT_POSITIVE', 'MV_LINKED_RETURN', 'MV_BELOW_RETURNED', 'MV_NOT_FOUND', 'OLD_XLS', 'NOT_XLSX', 'NO_HEADER', 'EMAIL_DOMAIN_NOT_ALLOWED', 'REMIND_TOO_SOON']) {
+    'PR_NOT_APPROVED', 'INVALID_STATUS', 'PO_NOT_RECEIVABLE', 'NEED_SUPPLIER', 'NEED_PRICES', 'NEED_LINES', 'RFQ_EMPTY', 'RFQ_CLOSED', 'RFQ_LINK_EXPIRED', 'RFQ_CHANGED', 'RFQ_HAS_PR', 'NEED_COMMENT', 'NEED_CHEQUE', 'UNIT_MISMATCH', 'DIRECT_NEEDS_UNIT', 'PR_HAS_PO', 'LINE_RECEIVED', 'QTY_BELOW_RECEIVED', 'PO_RECEIVED_WH', 'OVER_RETURN', 'NO_LINES', 'INSUFFICIENT_BALANCE', 'BALANCE_NEED_PO', 'DISCOUNT_OVER_TOTAL', 'DISCOUNT_PAID_BALANCE', 'DISCOUNT_INVALID', 'AMOUNT_POSITIVE', 'MV_LINKED_RETURN', 'MV_BELOW_RETURNED', 'MV_NOT_FOUND', 'OLD_XLS', 'NOT_XLSX', 'NO_HEADER', 'EMAIL_DOMAIN_NOT_ALLOWED', 'REMIND_TOO_SOON']) {
     if (m.includes(code)) return t(`err_${code}`);
   }
   const dupInv = m.match(/DUP_INVOICE:(\S*)/);
@@ -3680,30 +3682,77 @@ function rfqQuoteForm(r, x) {
   });
 }
 
-// price comparison: one column per supplier that quoted, cheapest per line highlighted
+// offers with their totals; complete = the supplier priced every line
+function rfqOffers(r) {
+  const price = (x, l) => { const v = x.rfq_quotes.find((qq) => qq.rfq_line_id === l.id)?.unit_price; return v == null ? null : Number(v); };
+  const all = r.rfq_suppliers.filter((x) => (x.rfq_quotes ?? []).length).map((x) => ({
+    x, name: x.suppliers?.name ?? '', prices: r.rfq_lines.map((l) => price(x, l)),
+    total: Math.round(r.rfq_lines.reduce((s, l) => s + (price(x, l) ?? 0) * Number(l.quantity), 0) * 1e6) / 1e6,
+    complete: r.rfq_lines.every((l) => price(x, l) != null),
+  }));
+  const ranked = all.filter((o) => o.complete).sort((a, b) => a.total - b.total || (a.x.delivery_days ?? 999) - (b.x.delivery_days ?? 999));
+  return { all, ranked, best: ranked[0] ?? null, max: ranked.length > 1 ? ranked[ranked.length - 1].total : null };
+}
+const rfqDays = (d) => (d == null ? '—' : d === 0 ? t('dur_same_day') : durText(d * 1440));
+
+// price comparison: winners' podium (complete offers), unit prices with the cheapest per line highlighted, then the saving
 function rfqComparisonHtml(r, canPick) {
-  const sups = r.rfq_suppliers.filter((x) => (x.rfq_quotes ?? []).length);
-  if (!sups.length) return `<div class="empty">${esc(t('rfq_no_quotes'))}</div>`;
-  const price = (x, l) => (x.rfq_quotes.find((qq) => qq.rfq_line_id === l.id)?.unit_price ?? null);
-  const totals = sups.map((x) => r.rfq_lines.reduce((s, l) => s + (price(x, l) == null ? 0 : Number(price(x, l)) * Number(l.quantity)), 0));
-  const complete = sups.map((x) => r.rfq_lines.every((l) => price(x, l) != null));
-  const bestTotal = Math.min(...totals.filter((v, i) => complete[i] && v > 0));
-  return `<div class="table-wrap"><table class="cmp-table"><thead><tr><th class="ln">#</th><th>${esc(t('item'))}</th><th class="num">${esc(t('quantity'))}</th>
-      ${sups.map((x) => `<th class="num ${r.chosen_supplier_id === x.supplier_id ? 'chosen' : ''}">${r.chosen_supplier_id === x.supplier_id ? '✓ ' : ''}${esc(x.suppliers?.name ?? '')}</th>`).join('')}</tr></thead><tbody>
-    ${r.rfq_lines.map((l, i) => {
-      const ps = sups.map((x) => price(x, l));
-      const min = Math.min(...ps.filter((v) => v != null).map(Number));
-      return `<tr><td class="ln">${i + 1}</td><td>${esc(nm(l.items))}</td><td class="num">${num(l.quantity, 3)} ${esc(l.unit || '')}</td>
-        ${ps.map((v, k) => `<td class="num ${v != null && Number(v) === min && ps.filter((z) => z != null).length > 1 ? 'best' : ''} ${r.chosen_supplier_id === sups[k].supplier_id ? 'chosen' : ''}">
-          ${v == null ? '<span class="muted">—</span>' : `${num(v)}<br><small class="muted">${num(Number(v) * Number(l.quantity))}</small>`}</td>`).join('')}</tr>`;
-    }).join('')}</tbody>
+  const { all, ranked, best, max } = rfqOffers(r);
+  if (!all.length) return `<div class="empty">${esc(t('rfq_no_quotes'))}</div>`;
+  const isChosen = (o) => r.chosen_supplier_id === o.x.supplier_id;
+  const place = (o, i) => (o ? `<div class="pod-col p${i + 1}">
+      ${best && o.total === best.total ? `<b class="pod-badge">★ ${esc(t('rfq_lowest'))}</b>` : ''}
+      <h4>${isChosen(o) ? '✓ ' : ''}${esc(o.name)}</h4><strong>${money(o.total)}</strong><small>${esc(t('rfq_deliver'))}: ${esc(rfqDays(o.x.delivery_days))}</small>
+      <div class="pod-block" aria-hidden="true"><span>${i + 1}</span></div></div>` : '');
+  const target = all.find(isChosen) ?? best;
+  const diff = target?.complete && max != null ? max - target.total : null;
+  const bar = target ? `<div class="rfq-win"><div>${diff > 0 ? `<strong>${esc(t('rfq_saved').replace('{v}', money(diff)))}</strong><small>${esc(t(target === best ? 'rfq_saved_best' : 'rfq_saved_sub'))}</small>`
+      : `<small>${esc(t(max == null ? 'rfq_one_offer' : 'rfq_same_price'))}</small>`}</div>
+      ${canPick && target === best ? `<button class="btn rfq-win-btn no-print" data-pick="${best.x.supplier_id}">${esc(t('rfq_pick').replace('{s}', best.name))}</button>` : isChosen(target) ? `<b>✓ ${esc(target.name)}</b>` : ''}</div>` : '';
+  const lowest = r.rfq_lines.map((l, i) => { const ps = all.map((o) => o.prices[i]).filter((v) => v != null); return ps.length > 1 ? Math.min(...ps) : null; });
+  const ch = (o) => (isChosen(o) ? 'chosen' : '');
+  return `${ranked.length ? `<div class="podium"><div class="pod-top"><span>${esc(t('rfq_got').replace('{q}', all.length).replace('{n}', r.rfq_suppliers.length))}</span></div>
+      <div class="pod-towers">${TOWERS_SVG}</div><div class="pod-row">${place(ranked[1], 1)}${place(ranked[0], 0)}${place(ranked[2], 2)}</div>${SADU}</div>` : ''}
+    <div class="table-wrap"><table class="cmp-table"><thead><tr><th>${esc(t('rfq_unit_price'))}</th>${all.map((o) => `<th class="num ${ch(o)}">${isChosen(o) ? '✓ ' : ''}${esc(o.name)}</th>`).join('')}</tr></thead><tbody>
+    ${r.rfq_lines.map((l, i) => `<tr><td data-label=""><div class="cmp-item">${itemArt(l.items?.name_ar, l.items?.name_en)}<span><strong>${esc(nm(l.items))}</strong> <small class="muted">${num(l.quantity, 3)} ${esc(l.unit || l.items?.unit || '')}</small></span></div></td>
+        ${all.map((o) => `<td class="num ${ch(o)}">${o.prices[i] == null ? '<span class="muted">—</span>' : `<span class="${o.prices[i] === lowest[i] ? 'low' : ''}">${fils(o.prices[i])}</span>`}</td>`).join('')}</tr>`).join('')}</tbody>
     <tfoot>
-      <tr><td colspan="3"><strong>${esc(t('total'))}</strong></td>${totals.map((v, k) => `<td class="num ${complete[k] && v === bestTotal ? 'best' : ''} ${r.chosen_supplier_id === sups[k].supplier_id ? 'chosen' : ''}">
-        <strong>${money(v)}</strong>${complete[k] ? '' : `<br><small class="muted">${esc(t('rfq_incomplete'))}</small>`}${complete[k] && v === bestTotal ? `<br><span class="badge ok">${esc(t('rfq_lowest'))}</span>` : ''}</td>`).join('')}</tr>
-      <tr><td colspan="3">${esc(t('rfq_delivery_days'))}</td>${sups.map((x) => `<td class="num">${x.delivery_days ?? '—'}</td>`).join('')}</tr>
-      ${sups.some((x) => x.quote_notes) ? `<tr><td colspan="3">${esc(t('notes'))}</td>${sups.map((x) => `<td><small>${esc(x.quote_notes ?? '')}</small></td>`).join('')}</tr>` : ''}
-      ${canPick ? `<tr class="no-print"><td colspan="3"></td>${sups.map((x) => `<td class="num"><button class="btn sm primary" data-pick="${x.supplier_id}">✓ ${esc(t('rfq_choose'))}</button></td>`).join('')}</tr>` : ''}
-    </tfoot></table></div>`;
+      <tr><td data-label=""><strong>${esc(t('total'))}</strong></td>${all.map((o) => `<td class="num ${ch(o)}"><strong>${money(o.total)}</strong>${o.complete ? '' : `<br><small class="muted">${esc(t('rfq_incomplete'))}</small>`}</td>`).join('')}</tr>
+      <tr><td data-label=""><strong>${esc(t('rfq_deliver'))}</strong></td>${all.map((o) => `<td class="num ${ch(o)}">${esc(rfqDays(o.x.delivery_days))}</td>`).join('')}</tr>
+      ${all.some((o) => o.x.quote_notes) ? `<tr><td data-label="">${esc(t('notes'))}</td>${all.map((o) => `<td class="${ch(o)}"><small>${esc(o.x.quote_notes ?? '')}</small></td>`).join('')}</tr>` : ''}
+      ${canPick ? `<tr class="no-print"><td data-label=""></td>${all.map((o) => `<td class="num"><button class="btn sm" data-pick="${o.x.supplier_id}">✓ ${esc(t('rfq_choose'))}</button></td>`).join('')}</tr>` : ''}
+    </tfoot></table></div>${bar}`;
+}
+
+// the supplier's own pricing link: WhatsApp or copy
+async function rfqLinkDialog(r, x) {
+  const token = await q(sb.rpc('rfq_link_make', { p_rfq_supplier: x.id }));
+  const link = new URL(`quote.html#${token}`, location.href).href;
+  const message = t('rfq_link_msg').replace('{num}', r.number).replace('{link}', link).replace('{company}', COMPANY_NAME[state.lang])
+    + (r.needed_by ? `\n${t('rfq_reply_by')}: ${dt(r.needed_by)}` : '');
+  const sent = () => { if (!x.sent_at) { x.sent_at = new Date().toISOString(); sb.from('rfq_suppliers').update({ sent_at: x.sent_at }).eq('id', x.id).then(() => {}); } };
+  const phone = waNumber(x.suppliers?.phone);
+  return openModal({
+    title: `🔗 ${t('rfq_link_title')} — ${x.suppliers?.name ?? ''}`,
+    body: `<div class="notice">${esc(t('rfq_link_note'))}</div>
+      <label class="field"><span>${esc(t('wa_message'))}</span><textarea name="msg" rows="7">${esc(message)}</textarea></label>
+      <div class="wa-row"><strong>${esc(x.suppliers?.name ?? '')}</strong>
+        ${phone ? `<button type="button" class="btn sm wa-btn" data-wa="${esc(phone)}">📲 ${esc(x.suppliers.phone)}</button>` : `<small class="muted">${esc(t('wa_no_number'))}</small>`}</div>
+      <div class="wa-row"><input name="wa_free" type="tel" dir="ltr" placeholder="9xxxxxxx"><button type="button" class="btn sm wa-btn" data-wa-free>📲 ${esc(t('send'))}</button></div>
+      <div class="wa-row"><input name="link" dir="ltr" readonly value="${esc(link)}"><button type="button" class="btn sm" data-copy>⧉ ${esc(t('rfq_link_copy'))}</button></div>`,
+    onOpen: (form) => {
+      const go = (n) => { window.open(waLink(n, form.msg.value), '_blank'); sent(); };
+      const b = $('[data-wa]', form); if (b) b.onclick = () => go(b.dataset.wa);
+      $('[data-wa-free]', form).onclick = () => {
+        if (!waNumber(form.wa_free.value)) { toast(t('wa_bad_number'), true); form.wa_free.focus(); return; }
+        go(form.wa_free.value);
+      };
+      $('[data-copy]', form).onclick = async () => {
+        try { await navigator.clipboard.writeText(link); } catch { form.link.select(); document.execCommand('copy'); }
+        toast(t('rfq_link_copied')); sent();
+      };
+    },
+  });
 }
 
 function rfqStepper(r) {
@@ -3760,8 +3809,9 @@ async function pageRfq(el, id) {
       ${r.rfq_suppliers.map((x) => `<tr class="${x.supplier_id === r.chosen_supplier_id ? 'row-chosen' : ''}"><td><strong>${x.supplier_id === r.chosen_supplier_id ? '✓ ' : ''}${esc(x.suppliers?.name ?? '')}</strong></td><td dir="ltr">${esc(x.suppliers?.phone ?? '—')}</td>
         <td>${x.sent_at ? `<span class="badge ok" style="white-space:nowrap">✓ ${esc(t('rfq_sent'))}</span> <small class="muted">${esc(dt(x.sent_at, true))}</small>` : `<span class="badge">${esc(t('rfq_not_sent'))}</span>`}</td>
         <td>${(x.rfq_quotes ?? []).length ? `<span class="badge ok" style="white-space:nowrap">✓ ${esc(t('rfq_quoted'))}</span>` : `<span class="badge">${esc(t('rfq_waiting'))}</span>`}</td>
-        <td class="actions no-print">${canR ? `<button class="btn sm" data-send="${x.id}">📄 ${esc(t('rfq_send'))}</button>
-          ${open ? `<button class="btn sm primary" data-quote="${x.id}">💰 ${esc(t('rfq_enter_prices'))}</button>
+        <td class="actions rfq-acts no-print">${canR ? `${open ? `<button class="btn sm primary" data-link="${x.id}">🔗 ${esc(t('rfq_link'))}</button>` : ''}
+          <button class="btn sm" data-send="${x.id}">📄 ${esc(t('rfq_send'))}</button>
+          ${open ? `<button class="btn sm" data-quote="${x.id}">💰 ${esc(t('rfq_enter_prices'))}</button>
           <button class="btn sm danger" data-rm="${x.id}">✕</button>` : ''}` : ''}</td></tr>`).join('')
         || `<tr><td colspan="99" class="empty">${esc(t(canR ? 'rfq_no_suppliers' : 'rfq_wait_purchasing'))}</td></tr>`}
       </tbody></table></div></div>
@@ -3782,6 +3832,9 @@ async function pageRfq(el, id) {
     });
     refresh();
   }); });
+  $$('[data-link]', el).forEach((b) => { b.onclick = wrap(async () => {
+    await rfqLinkDialog(r, r.rfq_suppliers.find((s) => s.id === Number(b.dataset.link))); refresh();
+  }); });
   $$('[data-quote]', el).forEach((b) => { b.onclick = wrap(async () => {
     const x = r.rfq_suppliers.find((s) => s.id === Number(b.dataset.quote));
     if (await rfqQuoteForm(r, x)) { toast(t('saved')); refresh(); }
@@ -3792,8 +3845,18 @@ async function pageRfq(el, id) {
   }); });
   $$('[data-pick]', el).forEach((b) => { b.onclick = wrap(async () => {
     const sid = Number(b.dataset.pick);
-    const name = r.rfq_suppliers.find((x) => x.supplier_id === sid)?.suppliers?.name ?? '';
-    if (!(await confirmBox(t('rfq_choose_confirm').replace('{s}', name)))) return;
+    const o = rfqOffers(r).all.find((z) => z.x.supplier_id === sid);
+    // له صلاحية طلب الشراء: يختار ويُنشأ الطلب مباشرة. غيره: يعتمد العرض فقط، ويحوّله صاحب الصلاحية
+    if (can('pr') || can('mpr')) {
+      const prId = await openModal({
+        title: t('rfq_award_confirm').replace('{s}', o.name).replace('{v}', money(o.total)), submitLabel: t('rfq_award_ok'),
+        body: `<div class="notice">${esc(t('rfq_award_hint'))}</div>${r.request_type ? '' : reqTypeField('')}`,
+        onSubmit: (form) => q(sb.rpc('rfq_award', { p_rfq: r.id, p_supplier: sid, p_total: o.total, p_type: r.request_type || form.request_type.value })),
+      });
+      if (prId) { toast(t('saved')); location.hash = `#/requests/${prId}`; } else refresh();
+      return;
+    }
+    if (!(await confirmBox(t('rfq_choose_confirm').replace('{s}', o.name)))) return;
     await q(sb.from('rfqs').update({ status: 'closed', chosen_supplier_id: sid, closed_at: new Date().toISOString() }).eq('id', r.id));
     toast(t('saved')); refresh();
   }); });
@@ -3830,6 +3893,8 @@ async function pageRfq(el, id) {
         submitLabel: t('submit_request'),
         onSubmit: async (form) => {
           const sid = form.supplier_id.value ? Number(form.supplier_id.value) : null;
+          const offer = rfqOffers(r).all.find((o) => o.x.supplier_id === sid);
+          if (offer) return q(sb.rpc('rfq_award', { p_rfq: r.id, p_supplier: sid, p_total: offer.total, p_type: form.request_type.value }));
           const sx = r.rfq_suppliers.find((x) => x.supplier_id === sid) ?? chosenX;
           const priceOf = (l) => (sx?.rfq_quotes ?? []).find((qq) => qq.rfq_line_id === l.id)?.unit_price ?? null;
           const pr = await q(sb.from('purchase_requests').insert({
@@ -5872,11 +5937,11 @@ async function pageReports(el, tab = 'valuation') {
       ${rows.length ? `<div class="perf">
         ${card('speed', t('rs_speed'), [pctTxt(share('fast'), 0), t('rs_r_fast')], CATS.map((k) => [k, share(k)]), t('rs_speed_rule'), [...CATS.map((k) => [t(`rs_r_${k}`), `${num(count(k))} (${pctTxt(share(k), 0)})`, k]), [t('rs_avg'), avg]])}
         ${card('save', t('rs_save'), [pctTxt(save, 1)], [['', save]], saveRule, [[t('rs_saved_kpi'), money(saved)], [t('rs_saved_n'), `${num(rows.filter((r) => r.saved > 0).length)} / ${num(rows.length)}`]])}
-      </div><div class="perf-note"><p>${esc(dayRule)}</p>${skipNote ? `<p>${esc(skipNote)}</p>` : ''}</div>` : ''}${tbl}`;
+      </div><div class="perf-note"><p>${esc(dayRule)}</p><p>${esc(t('rs_save_src'))}</p>${skipNote ? `<p>${esc(skipNote)}</p>` : ''}</div>` : ''}${tbl}`;
     pdfMeta = rows.length ? [[t('rs_speed'), speedTxt], [t('rs_save'), pctTxt(save, 1)], [t('rs_avg'), avg]] : [];
     // Excel: the time also in hours, so it can be sorted and averaged; the two ratings under the table
     csv = { headers: [...csv.headers, t('rs_hours')], rows: [...csv.rows.map((c, i) => [...c, rows[i].min == null ? '' : Number((rows[i].min / 60).toFixed(2))]),
-      ...(rows.length ? [[''], [t('rs_speed'), speedTxt, t('rs_speed_rule')], [dayRule], [t('rs_save'), pctTxt(save, 1), saveRule], ...(skipNote ? [[skipNote]] : [])] : [])] };
+      ...(rows.length ? [[''], [t('rs_speed'), speedTxt, t('rs_speed_rule')], [dayRule], [t('rs_save'), pctTxt(save, 1), saveRule], [t('rs_save_src')], ...(skipNote ? [[skipNote]] : [])] : [])] };
     const cls = { fast: 'our', mid: 'mid', slow: 'due' };
     $$('#rep tbody tr', el).forEach((tr, i) => {
       const r = rows[i]; if (!r) return;
@@ -6883,7 +6948,7 @@ function signatureDialog(profile) {
 //  Notifications (الإشعارات): bell, live updates, device alerts
 // =====================================================================
 const notif = { list: [], unread: 0, channel: null, timer: null, open: false };
-const NOTIF_ICON = { pr_submitted: '📝', pr_priced: '⏳', pr_approved: '✅', pr_returned: '↩️', pr_rejected: '⛔', po_issued: '🧾', po_received: '📦', po_shortage: '⚠️', low_stock: '⚠️', pr_remind: '⏰', budget_near: '💰', budget_over: '⚠️', budget_pr: '⚠️', invoice_due: '💳' };
+const NOTIF_ICON = { pr_submitted: '📝', pr_priced: '⏳', pr_approved: '✅', pr_returned: '↩️', pr_rejected: '⛔', po_issued: '🧾', po_received: '📦', po_shortage: '⚠️', rfq_quote: '💰', low_stock: '⚠️', pr_remind: '⏰', budget_near: '💰', budget_over: '⚠️', budget_pr: '⚠️', invoice_due: '💳' };
 const nTitle = (n) => (state.lang === 'ar' ? n.title_ar : n.title_en || n.title_ar);
 function timeAgo(v) {
   const sec = Math.round((Date.now() - new Date(v).getTime()) / 1000);
@@ -7025,12 +7090,15 @@ async function showDeviceNotification(n) {
   } catch { /* not supported */ }
 }
 
+// عرض سعر جديد وصفحة الطلب مفتوحة: تظهر الأسعار فوراً (إذا لم تكن نافذة مفتوحة فوقها)
+const rfqLive = (n) => { if (n.kind === 'rfq_quote' && location.hash === n.link && !$('.modal-back')) route(); };
 function onNewNotification(n) {
   if (notif.list.some((x) => x.id === n.id)) return;
   notif.list.unshift(n);
   notif.list = notif.list.slice(0, 40);
   if (!n.read_at) notif.unread += 1;
   updateBell();
+  rfqLive(n);
   if (document.hidden) showDeviceNotification(n);
   else toast(`${NOTIF_ICON[n.kind] || '🔔'} ${nTitle(n)}${n.body ? ` — ${n.body}` : ''}`);
 }
@@ -7054,7 +7122,7 @@ function startNotifications() {
         const before = new Set(notif.list.map((x) => x.id));
         await loadNotifications();
         notif.list.filter((x) => !before.has(x.id) && !x.read_at).slice(0, 3).reverse()
-          .forEach((x) => { if (document.hidden) showDeviceNotification(x); });
+          .forEach((x) => { rfqLive(x); if (document.hidden) showDeviceNotification(x); });
       }
     } catch { /* offline */ }
   }, 60000);
