@@ -6439,10 +6439,13 @@ const pl = (pair) => pair[state.lang === 'ar' ? 0 : 1];
 function permissionsDialog(u, role, save = null) {
   const isAdm = role === 'admin';
   let vals = perms.values(role, u.perms);
-  const plots = new Set((u.building_ids || []).map(Number));
+  // بدون قائمة محددة = كل القسائم (ومعها ما يُضاف لاحقاً والمخزن الرئيسي): تظهر كلها مشغّلة
   const blds = sortCode([...state.refs.buildings]);
+  const plots = new Set(u.building_ids?.length ? u.building_ids.map(Number) : blds.map((b) => b.id));
+  const allPlots = () => blds.every((b) => plots.has(b.id));
   const sw = (key, on, title, desc) => `<button type="button" class="px-item ${on ? 'on' : ''}" role="switch" aria-checked="${on}" data-sw="${esc(key)}">
     <span class="px-txt"><strong>${esc(title)}</strong>${desc ? `<small>${esc(desc)}</small>` : ''}</span><span class="px-sw" aria-hidden="true"><i></i></span></button>`;
+  const allSw = (on) => sw('all', on, t('px_all')).replace('px-item', 'px-item px-all');
   const secRow = (id, ico, title, sub, on) => `<button type="button" class="px-sec ${on ? 'on' : ''}" data-sec="${id}">
     <span class="px-ico" aria-hidden="true">${ico}</span><span class="px-txt"><strong>${esc(title)}</strong><small>${esc(sub)}</small></span><span class="px-go" aria-hidden="true">${state.lang === 'ar' ? '‹' : '›'}</span></button>`;
   const summary = (s) => {
@@ -6452,14 +6455,14 @@ function permissionsDialog(u, role, save = null) {
     const sep = state.lang === 'ar' ? '، ' : ', ';
     return on.length <= 4 ? on.join(sep) : `${on.slice(0, 3).join(sep)} ${t('px_more').replace('{n}', on.length - 3)}`;
   };
-  const plotsText = () => (plots.size ? blds.filter((b) => plots.has(b.id)).map((b) => nm(b)).join(state.lang === 'ar' ? '، ' : ', ') : t('pp_all_plots'));
+  const plotsText = () => (allPlots() ? t('pp_all_plots') : !plots.size ? t('px_no_plots') : blds.filter((b) => plots.has(b.id)).map((b) => nm(b)).join(state.lang === 'ar' ? '، ' : ', '));
   const home = () => `${PERM_SECTIONS.map((s) => { const x = summary(s); return secRow(s.id, s.ico, pl(s.title), x || t('px_closed'), !!x); }).join('')}
-    ${secRow('plots', '📍', t('px_plots'), plotsText(), true)}
+    ${secRow('plots', '📍', t('px_plots'), plotsText(), plots.size > 0)}
     <button type="button" class="btn sm px-reset" data-reset>↺ ${esc(t('perm_reset'))} (${esc(t(`role_${role}`))})</button>`;
   const back = (title) => `<button type="button" class="px-back" data-back><span aria-hidden="true">${state.lang === 'ar' ? '→' : '←'}</span> ${esc(title)}</button>`;
-  const section = (s) => back(`${s.ico} ${pl(s.title)}`) + s.items.map(([k, title, desc]) => sw(k, vals[k], pl(title), pl(desc))).join('');
+  const section = (s) => back(`${s.ico} ${pl(s.title)}`) + allSw(s.items.every(([k]) => vals[k])) + s.items.map(([k, title, desc]) => sw(k, vals[k], pl(title), pl(desc))).join('');
   const plotsPage = () => `${back(`📍 ${t('px_plots')}`)}<p class="px-note">${esc(t('px_plots_help'))}</p>
-    ${blds.map((b) => sw(`b${b.id}`, plots.has(b.id), nm(b), b.code)).join('')}`;
+    ${allSw(allPlots())}${blds.map((b) => sw(`b${b.id}`, plots.has(b.id), nm(b), b.code)).join('')}`;
   return openModal({
     title: `🔐 ${t('permissions')} — ${u.full_name || showLogin(u.email)}`, submitLabel: t('save'),
     body: isAdm ? `<div class="notice">${esc(t('perm_admin_all'))}</div>` : '<div class="px"></div>',
@@ -6476,7 +6479,12 @@ function permissionsDialog(u, role, save = null) {
         if ('back' in b.dataset) { const was = cur; cur = null; draw(false); $('.modal-body', form).scrollTop = at; $(`[data-sec="${was}"]`, box)?.focus({ preventScroll: true }); return; }
         if ('reset' in b.dataset) { vals = perms.values(role, {}); draw(false); toast(t('px_reset_done')); return; }
         const k = b.dataset.sw;
-        if (/^b\d+$/.test(k)) { const id = Number(k.slice(1)); if (!plots.delete(id)) plots.add(id); } else {
+        if (k === 'all') {
+          // «تحديد الكل»: يشغّل كل البنود، أو يوقفها إذا كانت كلها مشغّلة
+          const on = b.getAttribute('aria-checked') !== 'true';
+          if (cur === 'plots') blds.forEach((x) => (on ? plots.add(x.id) : plots.delete(x.id)));
+          else PERM_SECTIONS.find((x) => x.id === cur).items.forEach(([key]) => { vals[key] = on; });
+        } else if (/^b\d+$/.test(k)) { const id = Number(k.slice(1)); if (!plots.delete(id)) plots.add(id); } else {
           vals[k] = !vals[k];
           // a button is of no use while its page is closed: open the page with it
           const page = permNeeds(k);
@@ -6489,7 +6497,8 @@ function permissionsDialog(u, role, save = null) {
     },
     onSubmit: async () => {
       if (isAdm) { if (save) await save({ perms: {}, building_ids: [] }); return true; }
-      const out = { perms: perms.build(role, vals), building_ids: blds.filter((b) => plots.has(b.id)).map((b) => b.id) };
+      if (blds.length && !plots.size) { toast(t('px_need_plot'), true); return false; }
+      const out = { perms: perms.build(role, vals), building_ids: allPlots() ? [] : blds.filter((b) => plots.has(b.id)).map((b) => b.id) };
       if (save) await save(out);
       else await q(sb.from('profiles').update(out).eq('id', u.id));
       toast(t('saved'));
@@ -6519,8 +6528,12 @@ function permProposalRow(u, p) {
 async function permProposalsDialog() {
   const [users, props] = await Promise.all([
     q(sb.from('profiles').select('id, full_name, email, role, perms, building_ids, active').neq('role', 'admin').order('created_at')),
-    q(sb.from('perm_proposals').select('user_id, role, perms, building_ids, note')),
+    q(sb.from('perm_proposals').select('user_id, role, perms, building_ids, note, created_at')),
   ]);
+  // حساب عدّله المدير بيده بعد إنشاء اقتراحه: لا يُحدَّد تلقائياً، حتى لا يستبدل الاقتراح تعديله
+  const edits = props.length ? await q(sb.from('audit_log').select('record_id, created_at, changed').eq('table_name', 'profiles').eq('action', 'update')
+    .in('record_id', props.map((p) => p.user_id)).overlaps('changed', ['perms', 'building_ids', 'role'])) : [];
+  const byHand = new Set(props.filter((p) => edits.some((e) => e.record_id === p.user_id && new Date(e.created_at) > new Date(p.created_at))).map((p) => p.user_id));
   const by = new Map(props.map((p) => [p.user_id, p]));
   const list = users.map((u) => permProposalRow(u, by.get(u.id))).sort((a, b) => b.changed - a.changed);
   const some = list.some((r) => r.changed);
@@ -6531,11 +6544,12 @@ async function permProposalsDialog() {
     const own = plots.length > 0 || needPlots;
     const role = t(`role_${u.role}`);
     return `<div class="pp-card ${changed ? 'changed' : ''}">
-      <label class="pp-head">${changed ? `<input type="checkbox" name="pp_${u.id}" ${needPlots ? 'disabled' : 'checked'}>` : ''}
+      <label class="pp-head">${changed ? `<input type="checkbox" name="pp_${u.id}" ${needPlots ? 'disabled' : byHand.has(u.id) ? '' : 'checked'}>` : ''}
         <span class="pp-name"><b>${esc(u.full_name || showLogin(u.email))}</b>
           <small>${esc(changed && p.role !== u.role ? `${role} ← ${t(`role_${p.role}`)}` : role)}${u.active ? '' : ` · ${esc(t('pp_inactive'))}`}</small></span>
+        ${changed && byHand.has(u.id) ? `<span class="badge info">✋ ${esc(t('pp_by_hand'))}</span>` : ''}
         <span class="badge ${changed ? 'warn' : 'ok'}">${esc(t(changed ? 'pp_changes' : 'pp_same'))}</span></label>
-      ${changed ? `<div class="pp-diffs">${chips(stop, 'stop', 'pp_stop')}${chips(add, 'add', 'pp_add', own)}</div>${needPlots ? `<div class="pp-plots all">🏢 ${esc(t('pp_need_plots'))}</div>` : plotsChanged ? `<div class="pp-plots">🏢 <b>${esc(t('pp_plots'))}</b> ${esc(plotNames(plots))}</div>` : ''}${p.note ? `<div class="hint">${esc(p.note)}</div>` : ''}` : ''}
+      ${changed ? `<div class="pp-diffs">${chips(stop, 'stop', 'pp_stop')}${chips(add, 'add', 'pp_add', own)}</div>${needPlots ? `<div class="pp-plots all">🏢 ${esc(t('pp_need_plots'))}</div>` : plotsChanged ? `<div class="pp-plots">🏢 <b>${esc(t('pp_plots'))}</b> ${esc(plotNames(plots))}</div>` : ''}${byHand.has(u.id) ? `<div class="hint" style="margin-top:8px">${esc(t('pp_by_hand_hint'))}</div>` : ''}${p.note ? `<div class="hint">${esc(p.note)}</div>` : ''}` : ''}
       <details><summary>${esc(t(changed ? 'pp_all_after' : 'pp_all_now'))} (${next.size})</summary>
         ${next.size ? `<ul class="pp-all">${[...next].map((k) => `<li>${esc(permFullLabel(k, own))}</li>`).join('')}</ul>` : `<p class="muted">${esc(t('pp_none'))}</p>`}</details></div>`;
   };

@@ -652,6 +652,7 @@ td.ln { text-align: center !important; font-weight: 700; color: var(--primary); 
 .px-go { font-size: 22px; color: var(--muted); }
 .px-sw { flex: none; position: relative; width: 52px; height: 30px; border-radius: 99px; background: #c9c0ae; transition: background .15s; }
 .px-sw i { position: absolute; top: 3px; inset-inline-start: 3px; width: 24px; height: 24px; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px rgba(0, 0, 0, .3); transition: inset-inline-start .15s; }
+.px-all { margin-bottom: 4px; padding-inline: 10px 6px; background: var(--sand-soft); border-bottom: 2px solid var(--border); }
 .px-item.on .px-sw { background: #0a8a48; }
 .px-item.on .px-sw i { inset-inline-start: 25px; }
 .px-back { position: sticky; top: -1px; z-index: 1; display: block; width: 100%; padding: 12px 6px; border: 0; border-bottom: 2px solid var(--border); background: var(--surface, #fff); color: var(--primary); font-weight: 700; font-size: calc(17px * var(--fs, 1)); text-align: start; cursor: pointer; }
