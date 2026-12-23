@@ -3427,11 +3427,12 @@ function movementForm(kind, preset = {}) {
 function linesEditorHtml(withPrice, { lineSup = false } = {}) {
   return `
     <div class="table-wrap"><table class="lines-table"><thead><tr>
-      <th class="ln-col">${esc(t('line_no'))}</th><th style="min-width:240px">${esc(t('item'))}</th>
-      ${lineSup ? `<th style="min-width:170px">${esc(t('line_supplier'))}</th>` : ''}<th style="width:120px">${esc(t('quantity'))}</th><th style="width:110px">${esc(t('unit'))}</th>
+      <th class="ln-col">${esc(t('line_no'))}</th><th style="min-width:${lineSup ? 210 : 240}px">${esc(t('item'))}</th>
+      ${lineSup ? `<th style="min-width:150px">${esc(t('line_supplier'))}</th>` : ''}<th style="width:120px">${esc(t('quantity'))}</th><th style="width:110px">${esc(t('unit'))}</th>
+      ${lineSup ? `<th style="width:130px" title="${esc(t('list_price_hint'))}">${esc(t('list_price'))}</th>` : ''}
       ${withPrice ? `<th style="width:130px">${esc(t('unit_price'))}</th><th>${esc(t('price_history'))}</th><th class="num" style="width:110px">${esc(t('total'))}</th>` : ''}<th></th>
     </tr></thead><tbody id="lines"></tbody>
-    ${withPrice ? `<tfoot id="lfoot"><tr><td colspan="${lineSup ? 7 : 6}">${esc(t('total'))}</td><td class="num" id="grand"></td><td></td></tr></tfoot>` : ''}
+    ${withPrice ? `<tfoot id="lfoot"><tr><td colspan="${lineSup ? 8 : 6}">${esc(t('total'))}</td><td class="num" id="grand"></td><td></td></tr></tfoot>` : ''}
     </table></div>
     <button type="button" class="btn sm" id="add-line" style="margin-top:8px">+ ${esc(t('add_line'))}</button>`;
 }
@@ -3462,7 +3463,7 @@ function initLinesEditor(form, withPrice, initial = [], { keepIds = false, lineS
         sums.set(sid, (sums.get(sid) ?? 0) + v);
       });
       $$('#lfoot .sup-sum', form).forEach((x) => x.remove());
-      if (sums.size > 1) $('#lfoot', form).insertAdjacentHTML('afterbegin', [...sums].map(([sid, v]) => `<tr class="sup-sum"><td colspan="7">${esc(t('total'))} — ${esc(supNameOf(sid) || t('no_supplier'))}</td><td class="num">${esc(money(v))}</td><td></td></tr>`).join(''));
+      if (sums.size > 1) $('#lfoot', form).insertAdjacentHTML('afterbegin', [...sums].map(([sid, v]) => `<tr class="sup-sum"><td colspan="8">${esc(t('total'))} — ${esc(supNameOf(sid) || t('no_supplier'))}</td><td class="num">${esc(money(v))}</td><td></td></tr>`).join(''));
     }
   };
   const add = (l = {}) => {
@@ -3473,6 +3474,7 @@ function initLinesEditor(form, withPrice, initial = [], { keepIds = false, lineS
       ${lineSup ? `<td class="lsup"><select name="lsup">${options(activeS().some((x) => x.id === l.supplier_id) || !l.supplier_id ? activeS() : [...activeS(), ...state.refs.suppliers.filter((x) => x.id === l.supplier_id)], { label: (x) => x.name, selected: l.supplier_id, empty: t('sup_same_as_pr') })}</select></td>` : ''}
       <td><input name="lqty" type="number" step="any" min="0" placeholder="${esc(t('quantity'))}" value="${esc(l.quantity ?? '')}"></td>
       <td class="lunit"><select name="lunit">${lineUnitOptions(l.unit || state.refs.items.find((i) => i.id === l.item_id)?.unit)}</select></td>
+      ${lineSup ? `<td class="llist" data-label="${esc(t('list_price'))}"><input name="llist" type="number" step="0.001" min="0" placeholder="${esc(t('comment_optional'))}" value="${esc(l.list_price ?? '')}"></td>` : ''}
       ${withPrice ? `<td><input name="lprice" type="number" step="0.001" min="0" placeholder="${esc(t('unit_price'))}" value="${esc(l.unit_price ?? '')}"></td><td class="lhist"></td><td class="num ltotal"></td>` : ''}
       <td><button type="button" class="btn sm danger" data-rm>✕</button></td>`;
     body.appendChild(tr);
@@ -3517,9 +3519,19 @@ function initLinesEditor(form, withPrice, initial = [], { keepIds = false, lineS
     quantity: Number($('[name=lqty]', tr).value),
     unit: $('[name=lunit]', tr).value || null,
     ...(withPrice ? { unit_price: Number($('[name=lprice]', tr).value || 0) } : {}),
-    ...(lineSup ? { supplier_id: $('[name=lsup]', tr).value ? Number($('[name=lsup]', tr).value) : null } : {}),
+    // السعر قبل التفاوض (اختياري): منه يُحسب التوفير في تقرير سرعة الاستلام
+    ...(lineSup ? { supplier_id: $('[name=lsup]', tr).value ? Number($('[name=lsup]', tr).value) : null, list_price: Number($('[name=llist]', tr).value) || null } : {}),
   })).filter((l) => l.item_id && l.quantity > 0);
 }
+
+// the price before negotiation cannot be lower than the agreed price
+const listPriceOk = (lines) => {
+  const bad = lines.find((l) => l.list_price != null && l.list_price < l.unit_price);
+  if (bad) toast(`${t('err_list_price')}: ${nm(itemById(bad.item_id))}`, true);
+  return !bad;
+};
+// saved on an order: what negotiation took off the prices + the supplier discount
+const poSaved = (o) => (o.purchase_order_lines || []).reduce((s2, l) => s2 + (l.list_price == null ? 0 : Math.max(0, Number(l.list_price) - Number(l.unit_price)) * Number(l.quantity)), 0) + Number(o.discount || 0);
 
 // =====================================================================
 //  Purchase requests — approval workflow
@@ -4204,6 +4216,7 @@ async function pageRequestDetail(el, id) {
       try {
         const newLines = getLines();
         if (!newLines.length) throw new Error('NEED_LINES');
+        if (!listPriceOk(newLines)) { b.disabled = false; return; }
         const disc = readDiscount(form, mainTotal());
         if (disc === false) { b.disabled = false; return; }
         const inv = readInvoice(form);
@@ -4335,6 +4348,7 @@ function adminPrForm(r) {
     onSubmit: async (form) => {
       const lines = getLines();
       if (!lines.length) { toast(t('err_NEED_LINES'), true); return false; }
+      if (!listPriceOk(lines)) return false;
       if (!checkPayment(form)) return false;
       if (!(await checkInvoiceDup(form, form.supplier_id.value, 'pr', r.id))) return false;
       await q(sb.rpc('admin_update_pr', {
@@ -5767,9 +5781,9 @@ async function pageReports(el, tab = 'valuation') {
     $$('#rep tbody tr', el).forEach((tr, i) => { if (!list[i]) return; tr.style.cursor = 'pointer'; tr.onclick = () => { $('#tbld', el).value = String(list[i].b.id); run(); }; });
   }
   // ---- Receiving speed (سرعة استلام الطلبات): from the final approval (which issues the order) to its full receipt,
-  // with what was saved on each order (the recorded supplier discount) ----
+  // with what was saved on each order (negotiated price cuts and the supplier discount) ----
   async function runSpeed(from, to) {
-    let qry = sb.from('purchase_orders').select('id, number, status, created_at, received_at, received_date, warehouse_id, unit_id, discount, suppliers(name), warehouses(name_ar,name_en), purchase_requests!purchase_orders_request_id_fkey(number)')
+    let qry = sb.from('purchase_orders').select('id, number, status, created_at, received_at, received_date, warehouse_id, unit_id, discount, suppliers(name), warehouses(name_ar,name_en), purchase_requests!purchase_orders_request_id_fkey(number), purchase_order_lines(quantity,unit_price,list_price)')
       .not('request_id', 'is', null).not('status', 'in', '(draft,cancelled)').order('created_at');
     // the period is the approval day, on Kuwait time
     if (from) qry = qry.gte('created_at', `${from}T00:00:00+03:00`);
@@ -5779,7 +5793,7 @@ async function pageReports(el, tab = 'valuation') {
     const rows = (await q(qry)).map((o) => {
       const done = o.status === 'received' && (o.received_at || o.received_date);
       const ms = !done ? null : o.received_at ? new Date(o.received_at) - new Date(o.created_at) : new Date(o.received_date) - new Date(kwDay(o.created_at));
-      return { o, approx: !o.received_at, min: done ? Math.max(0, ms / 6e4) : null, saved: Number(o.discount || 0) };
+      return { o, approx: !o.received_at, min: done ? Math.max(0, ms / 6e4) : null, saved: poSaved(o) };
     });
     const txt = (r) => (r.min == null ? t('rs_waiting') : r.approx ? `${durText(r.min, true)} ${t('rs_approx')}` : durText(r.min));
     const place = (o) => [nm(o.warehouses), o.unit_id && unitById(o.unit_id) ? `${t('bunit')} ${unitById(o.unit_id).unit_no}` : ''].filter(Boolean).join(' — ');
