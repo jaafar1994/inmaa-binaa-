@@ -3,7 +3,7 @@ import { SUPABASE_URL, SUPABASE_ANON_KEY, COMPANY_NAME, SYSTEM_NAME, LOGO, CURRE
 import { dict } from './i18n.js';
 import { buildXlsx } from './xlsx.js';
 import { itemArt } from './rfq-art.js';
-import { PERM_SECTIONS, PERM_KEYS, permItem, permNeeds, makePerms } from './perms.js';
+import { PERM_SECTIONS, PERM_KEYS, permItem, permOpens, PO_REPORTS, makePerms } from './perms.js';
 import { readSpreadsheet, mapColumns, normalizeHeader } from './import.js';
 
 // =====================================================================
@@ -125,8 +125,10 @@ const canT = (rt, k) => can(prKey(rt, k));
 // الفاتورة والدفع: مستند الصيانة يقبل صلاحية الصيانة أو صلاحية أوامر الشراء (same as public.doc_perm)
 const canDoc = (rt, k) => can(k) || canT(rt, k);
 const canMoveAny = () => ['move_in', 'move_out', 'move_transfer', 'move_adjust'].some((k) => can(k));
+// a viewer account the admin gave nothing extra
+const viewOnly = () => state.profile.role === 'viewer' && !Object.values(state.profile.perms || {}).includes(true);
 // «السعر والمورد في طلبات الصيانة» مخفيان عن الحساب (same rule as public.mprice_hidden in the database)
-const mpriceHidden = () => !['view_mprices', 'mrfq', 'mprice', 'mprop', 'mgm', 'mfinance', 'mprice_final', 'minvoice', 'mpay'].some((k) => can(k));
+const mpriceHidden = () => !['view_mprices', 'mprice', 'mprop', 'mgm', 'mfinance', 'mprice_final', 'minvoice', 'mpay'].some((k) => can(k));
 const prPage = (rt) => (isMaint(rt) ? 'mrequests' : 'requests');
 const prPath = (rt, id) => `#/${prPage(rt)}${id ? `/${id}` : ''}`;
 // مراحل الطلب: [العنوان، المسؤول] — المقاولات 5 مراحل، والصيانة 6 (مسؤول قسم العقار بعد التسعير)
@@ -137,9 +139,8 @@ const REPORT_TABS = ['valuation', 'low', 'item', 'consumption', 'units', 'moveme
 // supplier statement also needs the supplier-balance permission (it reads the prepayment ledger)
 const canSupStatement = () => can('sup_balance');
 // the receiving-speed report is for accounts that already read purchase orders; it does not open the orders by itself
-// reports made of purchase order rows; consumption and units can also run on totals (view_po_details off)
-const PO_REPORTS = ['item', 'purchases', 'payments', 'returns', 'transport', 'monthly', 'speed'];
-const reportTabs = () => REPORT_TABS.filter((k) => can(`view_rep_${k}`) && (k !== 'suppliers' || canSupStatement()) && (!PO_REPORTS.includes(k) || canReadPo()) && (k !== 'plots' || !mpriceHidden()));
+// PO_REPORTS (perms.js) are made of purchase order rows; consumption and units can also run on totals (view_po_details off)
+const reportTabs = () => REPORT_TABS.filter((k) => can(`view_rep_${k}`) && (k !== 'suppliers' || canSupStatement()) && (!PO_REPORTS.includes(k) || canReadPo()) && (!['plots', 'valuation'].includes(k) || !mpriceHidden()));
 // Purchase orders data (same rule as public.can_read_po in the database): the orders page, or work / reports built on it
 const canReadPo = () => ['view_orders', 'po', 'price', 'price_final', 'mprice', 'mprice_final', 'invoice', 'pay', 'minvoice', 'mpay', 'sup_balance'].some((k) => can(k))
   || (can('view_reports') && can('view_po_details') && ['item', 'consumption', 'units', 'purchases', 'payments', 'returns', 'transport', 'monthly'].some((k) => can(`view_rep_${k}`)));
@@ -916,11 +917,18 @@ async function qAll(make, size = 1000) {
     if (part.length < size) return out;
   }
 }
+// تكلفة الصنف لا تُقرأ من جدول الأصناف مباشرة، بل من item_costs() التي لا تعطيها لمن أُخفي عنه السعر
+const ITEM_COLS = 'id, sku, name_ar, name_en, category_id, unit, reorder_level, active, created_at';
+async function withCosts(rows) {
+  if (mpriceHidden()) return rows;
+  const costs = new Map((await qAll(() => sb.rpc('item_costs').order('item_id'))).map((c) => [c.item_id, c.unit_cost]));
+  return rows.map((r) => ({ ...r, unit_cost: costs.get(r.id) }));
+}
 async function loadRefs() {
   const [warehouses, categories, items, suppliers, buildings, priceRows, bunits, warranties, supplierItems, munits, unitItems, utypes, budgets] = await Promise.all([
     q(sb.from('warehouses').select('*').order('code')),
     q(sb.from('categories').select('*').order('name_ar')),
-    qAll(() => sb.from('items').select('*').order('id')).then(sortSku),
+    qAll(() => sb.from('items').select(ITEM_COLS).order('id')).then(withCosts).then(sortSku),
     qAll(() => sb.from('suppliers').select('*').order('name').order('id')),
     q(sb.from('buildings').select('*').order('code')).then(sortCode),
     qAll(() => sb.from('v_item_price_stats').select('*').order('item_id')),
@@ -1532,7 +1540,7 @@ async function crudPage(el, cfg) {
   const canWrite = can(cfg.perm);
   const canEdit = can(`${cfg.perm}_edit`);
   const canDel = can(`del_${cfg.perm}`);
-  const fetchRows = () => { const qb = sb.from(cfg.table).select(cfg.select || '*').order(cfg.order || 'id'); return q(cfg.filter ? cfg.filter(qb) : qb).then((r) => (cfg.order === 'sku' ? sortSku(r) : r)); };
+  const fetchRows = () => { const qb = sb.from(cfg.table).select(cfg.select || '*').order(cfg.order || 'id'); return q(cfg.filter ? cfg.filter(qb) : qb).then(cfg.load ?? ((r) => r)).then((r) => (cfg.order === 'sku' ? sortSku(r) : r)); };
   let rows = await fetchRows();
   let term = '';
 
@@ -1541,7 +1549,7 @@ async function crudPage(el, cfg) {
       <button class="btn" id="csv">${'⤓ ' + esc(t('export_excel'))}</button>
       ${canWrite ? `<button class="btn primary" id="add">+ ${esc(t('add'))}</button>` : ''}
     </div>
-    ${state.profile.role === 'viewer' ? `<div class="notice">${esc(t('viewer_notice'))}</div>` : ''}
+    ${viewOnly() ? `<div class="notice">${esc(t('viewer_notice'))}</div>` : ''}
     <div class="card">
       <div class="toolbar"><input id="search" placeholder="${esc(t('search'))}"></div>
       <div class="table-wrap"><table class="crud-table">
@@ -1863,24 +1871,24 @@ async function pageItems(el) {
     b.textContent = onlyDups ? `✕ ${t('dup_show_all')}` : `⚠ ${t('dup_items')} (${dups.size})`;
   };
   const api = await crudPage(el, {
-    table: 'items', title: 'items', perm: 'items', order: 'sku',
+    table: 'items', title: 'items', perm: 'items', order: 'sku', select: ITEM_COLS, load: withCosts,
     rowFilter: (r) => !onlyDups || dups.has(r.id),
     validate: (data, row) => { if (row && normName(row.name_ar) === normName(data.name_ar)) return null; const d = dupNameItem(data.name_ar, row?.id); return d ? `${t('dup_name_err')}: ${d.sku} — ${d.name_ar}` : null; },
     onReload: async () => { dups = dupNameIds(); dupBtn(); qty = await loadQty(); api.draw(); },
     columns: [{ k: 'sku' }, { k: 'name_ar', render: (r) => `${esc(r.name_ar)}${dups.has(r.id) ? ` <span class="badge danger" title="${esc(t('dup_name_err'))}">${esc(t('dup_badge'))}</span>` : ''}`, text: (r) => r.name_ar }, { k: 'name_en' }, { k: 'category', render: (r) => esc(catName(r)), text: catName },
       { k: 'unit' }, { k: 'quantity', num: true, render: (r) => `<span class="qty ${qtyCls(qtyOf(r), r.reorder_level)}">${num(qtyOf(r), 3)}</span>`, text: qtyOf },
       { k: 'reorder_level', num: true, render: (r) => num(r.reorder_level, 3) },
-      { k: 'unit_cost', num: true, render: (r) => num(r.unit_cost) },
+      ...(mpriceHidden() ? [] : [{ k: 'unit_cost', num: true, render: (r) => num(r.unit_cost) },
       { k: 'last_price', num: true, render: (r) => (pstat(r.id) ? `<span title="${esc(`${pstat(r.id).last_supplier ?? ''} — ${dt(pstat(r.id).last_date)}`)}">${num(pstat(r.id).last_price)}</span>` : '—'), text: (r) => pstat(r.id)?.last_price ?? '' },
       { k: 'max_price', num: true, render: (r) => (pstat(r.id) ? num(pstat(r.id).max_price) : '—'), text: (r) => pstat(r.id)?.max_price ?? '' },
       { k: 'min_price', num: true, render: (r) => (pstat(r.id) ? num(pstat(r.id).min_price) : '—'), text: (r) => pstat(r.id)?.min_price ?? '' },
-      { k: 'avg_price', num: true, render: (r) => (pstat(r.id) ? num(pstat(r.id).avg_price) : '—'), text: (r) => pstat(r.id)?.avg_price ?? '' },
+      { k: 'avg_price', num: true, render: (r) => (pstat(r.id) ? num(pstat(r.id).avg_price) : '—'), text: (r) => pstat(r.id)?.avg_price ?? '' }]),
       { k: 'active', render: (r) => yesNo(r.active), text: (r) => (r.active ? t('yes') : t('no')) }],
     fields: [{ k: 'sku', req: true, default: nextSku }, { k: 'unit', req: true, type: 'select', numeric: false, options: unitOptions },
       { k: 'name_ar', req: true }, { k: 'name_en' },
       { k: 'category_id', label: 'category', type: 'select', options: (v) => options(state.refs.categories, { label: nm, selected: v, empty: '—' }) },
       { k: 'reorder_level', type: 'number', step: 'any', default: QTY_LIMIT },
-      { k: 'unit_cost', type: 'number', step: '0.001', default: 0 }, { k: 'active', type: 'checkbox' }],
+      ...(mpriceHidden() ? [] : [{ k: 'unit_cost', type: 'number', step: '0.001', default: 0 }]), { k: 'active', type: 'checkbox' }],
   });
   $('.page-head h1', el).insertAdjacentHTML('afterend', '<button class="btn" id="dups" hidden></button>');
   $('#dups', el).onclick = () => { onlyDups = !onlyDups; dupBtn(); api.draw(); };
@@ -2559,12 +2567,12 @@ function importItems() {
               category_id: d.cat ? cats.get(normalizeHeader(d.cat))?.id ?? null : ex.category_id ?? null,
               unit: d.unit || ex.unit || unitDefault,
               reorder_level: d.reorder ?? ex.reorder_level ?? QTY_LIMIT,
-              unit_cost: d.cost ?? ex.unit_cost ?? 0,
+              unit_cost: d.cost,
               active: ex.active ?? true,
             };
           });
           for (let i = 0; i < payload.length; i += 500) {
-            await q(sb.from('items').upsert(payload.slice(i, i + 500), { onConflict: 'sku' }));
+            await q(sb.rpc('items_import', { p_rows: payload.slice(i, i + 500) }));
           }
           return payload.length;
         },
@@ -2944,7 +2952,7 @@ function importStock() {
           if (toCreate.length) {
             const created = await q(sb.from('items').insert(toCreate.map((l) => ({
               sku: l.sku, name_ar: l.name, unit: 'حبة', unit_cost: l.cost ?? 0,
-            }))).select());
+            }))).select(ITEM_COLS));
             created.forEach((it) => items.set(it.sku.toLowerCase(), it));
           }
           // update item cost when the file gives one
@@ -3232,7 +3240,7 @@ async function pageDashboard(el) {
       <div class="hero-art">${TOWERS_SVG}</div>
       ${SADU}
     </section>
-    ${state.profile.role === 'viewer' ? `<div class="notice">${esc(t('viewer_notice'))}</div>` : ''}
+    ${viewOnly() ? `<div class="notice">${esc(t('viewer_notice'))}</div>` : ''}
     <div class="grid kpis">
       ${canReadPo() ? kpi('po', t('kpi_open_po'), num(openPO, 0), '#/orders') : ''}
       ${kpi('pr', t('kpi_pending_pr'), num(pendingPR[0] + pendingPR[1], 0), !pendingPR[0] && pendingPR[1] ? '#/mrequests' : '#/requests')}
@@ -3309,6 +3317,7 @@ function movementEditForm(m) {
 //  Stock
 // =====================================================================
 async function pageStock(el) {
+  const cost = !mpriceHidden();
   const rows = sortSku(await q(sb.from('v_stock').select('*').order('sku')));
   el.innerHTML = `
     <div class="page-head"><h1>${esc(t('stock'))}</h1>
@@ -3321,7 +3330,7 @@ async function pageStock(el) {
       </div>
       <div class="table-wrap"><table><thead><tr>
         <th>${esc(t('sku'))}</th><th>${esc(t('item'))}</th><th>${esc(t('category'))}</th><th>${esc(t('warehouse'))}</th>
-        <th class="num">${esc(t('quantity'))}</th><th>${esc(t('unit'))}</th><th class="num">${esc(t('unit_cost'))}</th><th class="num">${esc(t('value'))}</th>
+        <th class="num">${esc(t('quantity'))}</th><th>${esc(t('unit'))}</th>${cost ? `<th class="num">${esc(t('unit_cost'))}</th><th class="num">${esc(t('value'))}</th>` : ''}
       </tr></thead><tbody id="tbody"></tbody><tfoot id="tfoot"></tfoot></table></div>
     </div>`;
   let list = rows;
@@ -3335,16 +3344,16 @@ async function pageStock(el) {
     $('#tbody', el).innerHTML = list.length ? list.map((r) => `<tr>
       <td>${esc(r.sku)}</td><td>${esc(nm(r, 'item_name'))}</td><td>${esc(nm(r, 'category_name'))}</td><td>${esc(nm(r, 'warehouse_name'))}</td>
       <td class="num"><span class="qty ${qtyCls(r.quantity, r.reorder_level)}">${num(r.quantity, 3)}</span></td><td>${esc(r.unit)}</td>
-      <td class="num">${num(r.unit_cost)}</td><td class="num">${num(r.stock_value)}</td></tr>`).join('')
+      ${cost ? `<td class="num">${num(r.unit_cost)}</td><td class="num">${num(r.stock_value)}</td>` : ''}</tr>`).join('')
       : `<tr><td colspan="99" class="empty">${esc(t('no_data'))}</td></tr>`;
-    $('#tfoot', el).innerHTML = `<tr><td colspan="7">${esc(t('total'))}</td><td class="num">${esc(money(list.reduce((s, r) => s + Number(r.stock_value || 0), 0)))}</td></tr>`;
+    if (cost) $('#tfoot', el).innerHTML = `<tr><td colspan="7">${esc(t('total'))}</td><td class="num">${esc(money(list.reduce((s, r) => s + Number(r.stock_value || 0), 0)))}</td></tr>`;
   };
   draw();
   $('#search', el).oninput = draw; $('#wh', el).onchange = draw; $('#low', el).onchange = draw;
   $('#xl-import', el)?.addEventListener('click', async () => { if (await importStock()) route(); });
   $('#csv', el).onclick = () => downloadExcel('stock',
-    [t('sku'), t('item'), t('wh_code'), t('warehouse'), t('quantity'), t('unit'), t('unit_cost'), t('value')],
-    list.map((r) => [r.sku, nm(r, 'item_name'), r.warehouse_code, nm(r, 'warehouse_name'), r.quantity, r.unit, r.unit_cost, r.stock_value]), t('stock'));
+    [t('sku'), t('item'), t('wh_code'), t('warehouse'), t('quantity'), t('unit'), ...(cost ? [t('unit_cost'), t('value')] : [])],
+    list.map((r) => [r.sku, nm(r, 'item_name'), r.warehouse_code, nm(r, 'warehouse_name'), r.quantity, r.unit, ...(cost ? [r.unit_cost, r.stock_value] : [])]), t('stock'));
 }
 
 // =====================================================================
@@ -3419,7 +3428,7 @@ function movementForm(kind, preset = {}) {
       <label class="field req"><span>${esc(t(isTransfer ? 'from_wh' : 'warehouse'))}</span><select name="wh" required>${whOptions({ empty: '—', selected: preset.wh })}</select></label>
       ${isTransfer ? `<label class="field req"><span>${esc(t('to_wh'))}</span><select name="to" required>${whOptions({ empty: '—', selected: preset.to })}</select></label>` : ''}
       <label class="field req"><span>${esc(t('quantity'))}</span><input name="qty" type="number" step="any" ${kind === 'adjustment' ? '' : 'min="0"'} required></label>
-      ${kind === 'receipt' ? `<label class="field"><span>${esc(t('unit_cost'))}</span><input name="cost" type="number" step="0.001" min="0"></label>` : ''}
+      ${kind === 'receipt' && !mpriceHidden() ? `<label class="field"><span>${esc(t('unit_cost'))}</span><input name="cost" type="number" step="0.001" min="0"></label>` : ''}
       ${kind === 'issue' ? unitFieldHtml() : ''}
     </div>
     ${kind === 'adjustment' ? `<div class="hint">${esc(t('adj_hint'))}</div>` : ''}
@@ -3452,7 +3461,7 @@ function movementForm(kind, preset = {}) {
         await q(sb.rpc('transfer_stock', { p_item: item, p_from: wh, p_to: Number(form.to.value), p_qty: qty, p_note: note }));
       } else {
         const signed = kind === 'issue' ? -Math.abs(qty) : qty;
-        const unit_cost = kind === 'receipt' && form.cost.value !== '' ? Number(form.cost.value) : null;
+        const unit_cost = form.cost && form.cost.value !== '' ? Number(form.cost.value) : null;
         await q(sb.from('stock_movements').insert({
           movement_type: kind, item_id: item, warehouse_id: wh, quantity: signed, unit_cost,
           ref_type: 'manual', note, created_by: state.session.user.id,
@@ -3807,12 +3816,12 @@ async function rfqLinkDialog(r, x) {
   });
 }
 
+const rfqQuoted = (x) => !!x.quoted_at || (x.rfq_quotes ?? []).length > 0;
 function rfqStepper(r) {
-  const anyQuote = r.rfq_suppliers.some((x) => (x.rfq_quotes ?? []).length);
   const st = [['done'], [r.status === 'closed' ? 'done' : 'current']];
   return `<div class="stepper rfq-stepper">${[[1, 'rfq_step1', 'rfq_step1_who'], [2, 'rfq_step2', isMaint(r.request_type) ? 'mstep2_who' : 'rfq_step2_who']].map(([n, a, b], i) => `<div class="step ${st[i][0]}">
     <div class="dot">${st[i][0] === 'done' ? '✓' : n}</div><div class="lbl">${esc(t(a))}<small>${esc(t(b))}</small></div></div>`).join('<div class="bar-line"></div>')}
-    <div class="rfq-progress muted">${esc(t('rfq_progress').replace('{s}', r.rfq_suppliers.filter((x) => x.sent_at).length).replace('{q}', r.rfq_suppliers.filter((x) => (x.rfq_quotes ?? []).length).length).replace('{n}', r.rfq_suppliers.length))}${anyQuote ? '' : ''}</div></div>`;
+    <div class="rfq-progress muted">${esc(t('rfq_progress').replace('{s}', r.rfq_suppliers.filter((x) => x.sent_at).length).replace('{q}', r.rfq_suppliers.filter(rfqQuoted).length).replace('{n}', r.rfq_suppliers.length))}</div></div>`;
 }
 
 async function pageRfq(el, id) {
@@ -3827,6 +3836,8 @@ async function pageRfq(el, id) {
   const ownerEdit = mine && open && !r.rfq_suppliers.length;
   const u = r.unit_id ? unitById(r.unit_id) : null;
   const chosen = r.rfq_suppliers.find((x) => x.supplier_id === r.chosen_supplier_id);
+  // يطلب عروض الأسعار والسعر مخفي عنه: يختار الموردين ويرسل لهم، ولا تظهر له الأسعار ولا المقارنة
+  const noPrice = isMaint(r.request_type) && mpriceHidden();
   el.innerHTML = `
     <div class="page-head"><a class="btn no-print" href="${prPath(r.request_type)}" onclick="window.__rfqBack=1">${state.lang === 'ar' ? '→' : '←'} ${esc(t('back'))}</a>
       <h1>${esc(t('rfq_doc'))} — ${esc(r.number)} ${rfqBadge(r.status)}</h1>
@@ -3854,20 +3865,20 @@ async function pageRfq(el, id) {
       ${r.rfq_lines.map((l, i) => `<tr><td class="ln">${i + 1}</td><td>${esc(`${l.items?.sku ?? ''} — ${nm(l.items)}`)}</td>
         <td class="num">${num(l.quantity, 3)}</td><td>${esc(l.unit || l.items?.unit || '')}</td></tr>`).join('')}
     </tbody></table></div></div>
-    ${isMaint(r.request_type) && mpriceHidden() ? '' : `<div class="card"><div class="card-pad rfq-sec-head"><h3>${esc(t('rfq_suppliers'))}</h3>
+    ${noPrice && !canR ? '' : `<div class="card"><div class="card-pad rfq-sec-head"><h3>${esc(t('rfq_suppliers'))}</h3>
       ${canR && open ? `<button class="btn sm primary no-print" data-act="add-sup">+ ${esc(t('rfq_add_suppliers'))}</button>` : ''}</div>
       ${canR && open ? `<p class="hint no-print" style="margin:0 16px 8px">${esc(t('rfq_send_hint'))}</p>` : ''}
       <div class="table-wrap"><table><thead><tr><th>${esc(t('supplier'))}</th><th>${esc(t('phone'))}</th><th>${esc(t('rfq_sent_col'))}</th><th>${esc(t('rfq_quote_col'))}</th><th class="no-print"></th></tr></thead><tbody>
       ${r.rfq_suppliers.map((x) => `<tr class="${x.supplier_id === r.chosen_supplier_id ? 'row-chosen' : ''}"><td><strong>${x.supplier_id === r.chosen_supplier_id ? '✓ ' : ''}${esc(x.suppliers?.name ?? '')}</strong></td><td dir="ltr">${esc(x.suppliers?.phone ?? '—')}</td>
         <td>${x.sent_at ? `<span class="badge ok" style="white-space:nowrap">✓ ${esc(t('rfq_sent'))}</span> <small class="muted">${esc(dt(x.sent_at, true))}</small>` : `<span class="badge">${esc(t('rfq_not_sent'))}</span>`}</td>
-        <td>${(x.rfq_quotes ?? []).length ? `<span class="badge ok" style="white-space:nowrap">✓ ${esc(t('rfq_quoted'))}</span>` : `<span class="badge">${esc(t('rfq_waiting'))}</span>`}</td>
+        <td>${rfqQuoted(x) ? `<span class="badge ok" style="white-space:nowrap">✓ ${esc(t('rfq_quoted'))}</span>` : `<span class="badge">${esc(t('rfq_waiting'))}</span>`}</td>
         <td class="actions rfq-acts no-print">${canR ? `${open ? `<button class="btn sm primary" data-link="${x.id}">🔗 ${esc(t('rfq_link'))}</button>` : ''}
           <button class="btn sm" data-send="${x.id}">📄 ${esc(t('rfq_send'))}</button>
-          ${open ? `<button class="btn sm" data-quote="${x.id}">💰 ${esc(t('rfq_enter_prices'))}</button>
+          ${open ? `${noPrice ? '' : `<button class="btn sm" data-quote="${x.id}">💰 ${esc(t('rfq_enter_prices'))}</button>`}
           <button class="btn sm danger" data-rm="${x.id}">✕</button>` : ''}` : ''}</td></tr>`).join('')
         || `<tr><td colspan="99" class="empty">${esc(t(canR ? 'rfq_no_suppliers' : isMaint(r.request_type) ? 'rfq_wait_purchasing_m' : 'rfq_wait_purchasing'))}</td></tr>`}
       </tbody></table></div></div>
-    <div class="card"><div class="card-pad"><h3 style="margin:0">⚖ ${esc(t('rfq_compare'))}</h3></div>${rfqComparisonHtml(r, canR && open)}</div>`}`;
+    ${noPrice ? '' : `<div class="card"><div class="card-pad"><h3 style="margin:0">⚖ ${esc(t('rfq_compare'))}</h3></div>${rfqComparisonHtml(r, canR && open)}</div>`}`}`;
   const refresh = () => pageRfq(el, id);
   const wrap = (fn) => async () => { try { await fn(); } catch (e) { toast(errMsg(e), true); } };
 
@@ -3940,8 +3951,8 @@ async function pageRfq(el, id) {
         title: `⇢ ${t('rfq_to_pr')} — ${r.number}`,
         body: `<div class="notice">${esc(t('rfq_to_pr_hint'))}</div>
           ${isMaint(r.request_type) ? '<input type="hidden" name="request_type" value="maintenance">' : reqTypeField(r.request_type ?? '')}
-          <label class="field"><span>${esc(t('supplier'))}</span><select name="supplier_id"><option value="">—</option>
-            ${r.rfq_suppliers.map((x) => `<option value="${x.supplier_id}" ${x.supplier_id === r.chosen_supplier_id ? 'selected' : ''}>${esc(x.suppliers?.name ?? '')}</option>`).join('')}</select></label>`,
+          <label class="field" ${noPrice ? 'hidden' : ''}><span>${esc(t('supplier'))}</span><select name="supplier_id"><option value="">—</option>
+            ${(noPrice ? [] : r.rfq_suppliers).map((x) => `<option value="${x.supplier_id}" ${x.supplier_id === r.chosen_supplier_id ? 'selected' : ''}>${esc(x.suppliers?.name ?? '')}</option>`).join('')}</select></label>`,
         submitLabel: t('submit_request'),
         onSubmit: async (form) => {
           const sid = form.supplier_id.value ? Number(form.supplier_id.value) : null;
@@ -4151,7 +4162,7 @@ async function pageRequestDetail(el, id) {
   // بدون السعر والمورد: قاعدة البيانات ترسل الطلب من غيرهما
   const masked = mpriceHidden() ? (await q(sb.rpc('maint_requests_masked', { p_id: id })))[0] : null;
   const r = masked ?? await q(sb.from('purchase_requests')
-    .select(`${PR_SELECT}, purchase_request_lines(*, items(sku,name_ar,name_en,unit,unit_cost)), purchase_request_events(*, profiles(full_name, role))`)
+    .select(`${PR_SELECT}, purchase_request_lines(*, items(sku,name_ar,name_en,unit)), purchase_request_events(*, profiles(full_name, role))`)
     .eq('id', id).single());
   r.purchase_request_lines.sort((a, b) => a.id - b.id);
   r.purchase_request_events.sort((a, b) => a.id - b.id);
@@ -5513,6 +5524,7 @@ async function pageReports(el, tab = 'valuation') {
     <div class="tabs no-print">${tabs.map((k) => `<button class="${k === tab ? 'active' : ''}" data-tab="${k}">${esc(t(labels[k]))}</button>`).join('')}</div>
     <div class="card"><div id="rep-filters"></div><div id="rep"></div></div>`;
   $$('[data-tab]', el).forEach((b) => { b.onclick = () => { location.hash = `#/reports/${b.dataset.tab}`; }; });
+  $('.tabs .active', el).scrollIntoView({ block: 'nearest', inline: 'center' });   // the strip scrolls sideways on phones
 
   let csv = { headers: [], rows: [] };
   let csvTitle = '';
@@ -5686,7 +5698,7 @@ async function pageReports(el, tab = 'valuation') {
       // one plot: line per item
       const b = state.refs.buildings.find((x) => String(x.id) === $('#bld', el).value);
       const [rows, bal] = await Promise.all([
-        q(moveRange(sb.from('stock_movements').select('movement_type, quantity, item_id, unit_cost, items(sku,name_ar,name_en,unit,unit_cost)')
+        q(moveRange(sb.from('stock_movements').select('movement_type, quantity, item_id, unit_cost, items(sku,name_ar,name_en,unit)')
           .eq('warehouse_id', b.warehouse_id))),
         q(sb.from('stock').select('item_id, quantity').eq('warehouse_id', b.warehouse_id)),
       ]);
@@ -5694,7 +5706,7 @@ async function pageReports(el, tab = 'valuation') {
       rows.forEach((m) => {
         const a = agg[m.item_id] ??= { it: m.items, sup: 0, use: 0, ret: 0, useVal: 0 };
         const qn = Number(m.quantity);
-        if (m.movement_type === 'issue') { a.use += -qn; a.useVal += -qn * Number(m.unit_cost ?? m.items?.unit_cost ?? 0); }
+        if (m.movement_type === 'issue') { a.use += -qn; a.useVal += -qn * Number(m.unit_cost ?? itemById(m.item_id)?.unit_cost ?? 0); }
         else if (m.movement_type === 'transfer_out') a.ret += -qn;
         else if (m.movement_type !== 'adjustment') a.sup += qn;
       });
@@ -5711,14 +5723,14 @@ async function pageReports(el, tab = 'valuation') {
           [t('total'), '', '', '', '', '', '', money(list.reduce((s2, [, a]) => s2 + a.useVal, 0))]);
     } else if (tab === 'consumption') {
       const blds = state.refs.buildings;
-      const rows = blds.length ? await q(moveRange(sb.from('stock_movements').select('movement_type, quantity, warehouse_id, unit_cost, items(unit_cost)')
+      const rows = blds.length ? await q(moveRange(sb.from('stock_movements').select('movement_type, quantity, warehouse_id, unit_cost, item_id')
         .in('warehouse_id', blds.map((b) => b.warehouse_id)))) : [];
       const direct = await directDeliveries(from, to, blds.map((b) => b.warehouse_id));
       const agg = Object.fromEntries(blds.map((b) => [b.warehouse_id, { b, sup: 0, use: 0, ret: 0 }]));
       rows.forEach((m) => {
         const a = agg[m.warehouse_id];
         if (!a) return;
-        const v = Number(m.quantity) * Number(m.unit_cost ?? m.items?.unit_cost ?? 0);
+        const v = Number(m.quantity) * Number(m.unit_cost ?? itemById(m.item_id)?.unit_cost ?? 0);
         if (m.movement_type === 'issue') a.use += -v;
         else if (m.movement_type === 'transfer_out') a.ret += -v;
         else if (m.movement_type !== 'adjustment') a.sup += v;
@@ -6282,7 +6294,7 @@ async function pageReports(el, tab = 'valuation') {
     const seePo = canReadPo();
     const poCount = (list) => list.reduce((s2, o) => s2 + (o.n ?? 1), 0);
     const [moves0, prs0, pos0, direct0] = await Promise.all([
-      ids.length ? q(range(sb.from('stock_movements').select('movement_type, unit_id, quantity, unit_cost, created_at, note, item_id, items(sku,name_ar,name_en,unit,unit_cost)')
+      ids.length ? q(range(sb.from('stock_movements').select('movement_type, unit_id, quantity, unit_cost, created_at, note, item_id, items(sku,name_ar,name_en,unit)')
         .eq('movement_type', 'issue').in('unit_id', ids), 'created_at')) : [],
       q(range(sb.from('purchase_requests').select('id, number, status, created_at, unit_id, request_type, purchase_request_lines(quantity,unit_price)')
         .eq('warehouse_id', b.warehouse_id).neq('status', 'draft'), 'created_at').order('created_at')),
@@ -6300,7 +6312,7 @@ async function pageReports(el, tab = 'valuation') {
     const prs = prs0.filter((r) => mine(r) && ofType(r));
     const pos = pos0.filter((r) => mine(r) && ofType(r));
     const poSum = (list, type) => list.filter((o) => o.request_type === type).reduce((s2, o) => s2 + poNet(o), 0);
-    const mval = (m) => -Number(m.quantity) * Number(m.unit_cost ?? m.items?.unit_cost ?? 0);
+    const mval = (m) => -Number(m.quantity) * Number(m.unit_cost ?? itemById(m.item_id)?.unit_cost ?? 0);
     const livePo = pos.filter(poCounts);
     const livePr = prs.filter((r) => !['cancelled', 'rejected'].includes(r.status));
     const period = (from || to ? ` · ${esc(from ? dt(from) : '…')} – ${esc(to ? dt(to) : '…')}` : '')
@@ -6486,9 +6498,10 @@ function permissionsDialog(u, role, save = null) {
           else PERM_SECTIONS.find((x) => x.id === cur).items.forEach(([key]) => { vals[key] = on; });
         } else if (/^b\d+$/.test(k)) { const id = Number(k.slice(1)); if (!plots.delete(id)) plots.add(id); } else {
           vals[k] = !vals[k];
-          // a button is of no use while its page is closed: open the page with it
-          const page = permNeeds(k);
-          if (vals[k] && page && !vals[page]) { vals[page] = true; toast(t('px_page_on').replace('{p}', pl(permItem(page).title))); }
+          // a button is of no use while what it depends on is closed: open that with it
+          const opens = vals[k] ? permOpens(k, vals) : [];
+          opens.forEach((x) => { vals[x] = true; });
+          if (opens.length) toast(t('px_page_on').replace('{p}', opens.map((x) => pl(permItem(x).title)).join(state.lang === 'ar' ? '، ' : ', ')));
         }
         draw(false);
         $(`[data-sw="${k}"]`, box)?.focus({ preventScroll: true });

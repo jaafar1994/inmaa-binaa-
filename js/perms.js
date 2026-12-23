@@ -134,6 +134,20 @@ export const permNeeds = (k) => {
   const p = ITEM.get(k)?.page;
   return p && p !== k && !k.startsWith('view_rep_') && k !== 'view_movements' ? p : null;
 };
+// Acting on others' requests is impossible without seeing them
+const SEE_ALL = {
+  see_all_mpr: ['mprice', 'mprop', 'mgm', 'mfinance', 'mprice_final', 'minvoice', 'mpay', 'del_mpr'],
+  see_all_pr: ['price', 'gm', 'finance', 'price_final', 'del_pr'],
+};
+// Reports made of purchase orders: they need the orders page or «يرى المورد وأوامر المقاولات»
+export const PO_REPORTS = ['item', 'purchases', 'payments', 'returns', 'transport', 'monthly', 'speed'];
+// Every other switch to turn on together with k, so that k works (vals: the switches as they are now)
+export const permOpens = (k, vals) => {
+  const need = [permNeeds(k), ...Object.keys(SEE_ALL).filter((s) => SEE_ALL[s].includes(k))];
+  if (k === 'sup_pay' || k === 'view_rep_suppliers') need.push('sup_balance');
+  if (k.startsWith('view_rep_') && PO_REPORTS.includes(k.slice(9)) && !vals.view_orders) need.push('view_po_details');
+  return need.filter((x) => x && !vals[x]);
+};
 // Shown as on only while the page that carries it is open
 const carrier = (k) => (k.startsWith('view_rep_') || k === 'view_po_details' ? 'view_reports' : ['see_all_pr', 'see_all_mpr', 'view_mprices'].includes(k) ? permNeeds(k) : null);
 
