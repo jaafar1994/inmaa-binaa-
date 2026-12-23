@@ -3,7 +3,6 @@
 --  • طلب الشراء (صيانة أو مقاولات): لا يُقدَّم ولا يُنقل إلا لمخزن قسيمة من قسائمه.
 --    كان هذا الشرط موجوداً في building_scope.sql وسقط عند إضافة المسودات.
 --  • طلب عرض السعر: لا يُنقل بالتعديل إلى قسيمة ليست له.
---  • الإشعارات: لا تصله إشعارات طلبات الصيانة لغير قسائمه (مطابقة للدالة المنشورة).
 --  • سجل طلبات الصنف للوحدة: لقسائمه فقط.
 --  الحساب غير المربوط بقسائم لا يتأثر. لا يحذف أي بيانات، ويمكن تشغيله أكثر من مرة.
 -- =====================================================================
@@ -54,25 +53,3 @@ language sql stable security definer set search_path = public as $$
 $$;
 revoke execute on function public.unit_item_history(bigint, bigint[], int, bigint, bigint) from anon, public;
 grant execute on function public.unit_item_history(bigint, bigint[], int, bigint, bigint) to authenticated;
-
-create or replace function public.notification_scope()
-returns trigger language plpgsql security definer set search_path = public as $$
-declare doc_id bigint; wh bigint; found_doc boolean := true;
-begin
-  if public.user_buildings(new.user_id) is null or new.link is null then return new; end if;
-  if new.link like '#/reports/low%' then return null; end if;  -- حد الطلب يخص المخزون كله
-  doc_id := nullif(substring(new.link from '^#/(?:m?requests|orders|rfq)/(\d+)'), '')::bigint;
-  if doc_id is null then return new; end if;
-  if new.link ~ '^#/m?requests/' then
-    select warehouse_id into wh from purchase_requests where id = doc_id and requested_by is distinct from new.user_id;
-    found_doc := found;
-  elsif new.link like '#/orders/%' then
-    select warehouse_id into wh from purchase_orders where id = doc_id;
-    found_doc := found;
-  else
-    select warehouse_id into wh from rfqs where id = doc_id and created_by is distinct from new.user_id;
-    found_doc := found;
-  end if;
-  if found_doc and not public.user_wh_ok(new.user_id, wh) then return null; end if;
-  return new;
-end $$;
