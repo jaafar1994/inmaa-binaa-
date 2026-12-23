@@ -1273,3 +1273,39 @@ html[data-theme="dark"] .dash .dv-ring::before { background: radial-gradient(cir
   .dash .tilt { transform: none !important; } .dash .tilt::after, .dash .dv-ring::before { display: none; }
   .val-cols .vc-bar { box-shadow: none; animation: none; }
 }
+
+table.rep-modern .rm-pill.mid { background: #fdf1d6; color: #7a5208; }
+html[data-theme="dark"] table.rep-modern .rm-pill.mid { background: #3d2f10; color: #f0c56a; }
+table.rep-modern .rm-pill.off { background: var(--sand-soft); color: var(--muted); }
+/* ---- أداء المشتريات: بطاقتا تقييم السرعة والتوفير ---- */
+.perf { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; padding: 18px 14px 14px; }
+.perf-card { --c: var(--primary); display: flex; align-items: center; gap: 18px; padding: 20px 18px; border: 1px solid var(--border); border-radius: 18px;
+  background: linear-gradient(135deg, color-mix(in srgb, var(--c) 9%, transparent), transparent 62%); }
+.perf-card.save { --c: var(--gold); }
+.perf-ring { position: relative; flex: 0 0 auto; width: 124px; height: 124px; display: grid; place-items: center; }
+.perf-ring svg { position: absolute; inset: 0; transform: rotate(-90deg); }
+.perf-ring circle { fill: none; stroke-width: 10; }
+.perf-ring .trk { stroke: color-mix(in srgb, var(--c) 16%, transparent); }
+.perf-ring .val { stroke: var(--c); }
+.perf-card.speed { --fast: #16864c; --mid: #d99a1c; --slow: #ce1126; }
+.perf-ring .fast { stroke: var(--fast); } .perf-ring .mid { stroke: var(--mid); } .perf-ring .slow { stroke: var(--slow); }
+.perf-ring > div { position: relative; text-align: center; line-height: 1.15; }
+.perf-ring small { display: block; color: var(--muted); font-size: calc(13px * var(--fs, 1)); }
+.perf-body dt i { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-inline-end: 6px; }
+.perf-body dt i.fast { background: var(--fast); } .perf-body dt i.mid { background: var(--mid); } .perf-body dt i.slow { background: var(--slow); }
+.perf-ring strong { font-family: var(--head-font); font-size: calc(30px * var(--fs, 1)); font-weight: 800; }
+.perf-body { flex: 1; min-width: 0; }
+.perf-body h3 { margin: 0 0 6px; padding: 0; border: 0; font-size: calc(18px * var(--fs, 1)); }
+.perf-body h3::before { display: none; }
+.perf-body p { margin: 0 0 14px; color: var(--muted); font-size: calc(13.5px * var(--fs, 1)); line-height: 1.7; }
+.perf-body dl { display: flex; flex-wrap: wrap; gap: 10px 18px; margin: 0; }
+.perf-body dt { color: var(--muted); font-size: calc(12px * var(--fs, 1)); }
+.perf-body dd { margin: 2px 0 0; font-weight: 700; font-size: calc(15px * var(--fs, 1)); }
+.perf-note { margin: 0 14px 12px; padding: 10px 14px; border-radius: 12px; background: var(--sand-soft); color: var(--muted); font-size: calc(13px * var(--fs, 1)); line-height: 1.7; }
+.perf-note p { margin: 0; } .perf-note p + p { margin-top: 6px; }
+@media screen and (max-width: 1100px) { .perf { grid-template-columns: 1fr; } }
+@media screen and (max-width: 560px) {
+  .perf-card { flex-direction: column; text-align: center; padding: 18px 14px; }
+  .perf-body dl, .perf-body h3 { justify-content: center; }
+}
+@media print { .perf-card { break-inside: avoid; } .perf-ring circle { print-color-adjust: exact; -webkit-print-color-adjust: exact; } }
