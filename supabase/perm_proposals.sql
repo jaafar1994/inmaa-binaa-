@@ -45,6 +45,10 @@ begin
     -- تغيّرت صلاحيات الموظف بعد فتح الشاشة
     if not found then raise exception 'PERM_CHANGED'; end if;
     delete from perm_proposals p where p.user_id = i.user_id;
+    -- مسؤول العقار بدون قسائم يرى كل القسائم: لا يُطبَّق حتى تُحدَّد قسائمه
+    if exists (select 1 from profiles f where f.id = i.user_id and f.role::text = 'property_officer' and cardinality(f.building_ids) = 0) then
+      raise exception 'NEED_PLOTS';
+    end if;
     n := n + 1;
   end loop;
   return n;

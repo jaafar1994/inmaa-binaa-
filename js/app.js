@@ -151,7 +151,7 @@ function toast(msg, isError = false) {
 
 function errMsg(e) {
   const m = e?.message || String(e);
-  for (const code of ['INSUFFICIENT_STOCK', 'NOT_ALLOWED', 'OVER_RECEIPT', 'SAME_WAREHOUSE', 'LAST_ADMIN', 'PERM_CHANGED',
+  for (const code of ['INSUFFICIENT_STOCK', 'NOT_ALLOWED', 'OVER_RECEIPT', 'SAME_WAREHOUSE', 'LAST_ADMIN', 'PERM_CHANGED', 'NEED_PLOTS',
     'PR_NOT_APPROVED', 'INVALID_STATUS', 'PO_NOT_RECEIVABLE', 'NEED_SUPPLIER', 'NEED_PRICES', 'NEED_LINES', 'RFQ_EMPTY', 'RFQ_CLOSED', 'RFQ_LINK_EXPIRED', 'RFQ_CHANGED', 'RFQ_HAS_PR', 'NEED_COMMENT', 'NEED_CHEQUE', 'UNIT_MISMATCH', 'DIRECT_NEEDS_UNIT', 'PR_HAS_PO', 'LINE_RECEIVED', 'QTY_BELOW_RECEIVED', 'PO_RECEIVED_WH', 'OVER_RETURN', 'NO_LINES', 'INSUFFICIENT_BALANCE', 'BALANCE_NEED_PO', 'DISCOUNT_OVER_TOTAL', 'DISCOUNT_PAID_BALANCE', 'DISCOUNT_INVALID', 'AMOUNT_POSITIVE', 'MV_LINKED_RETURN', 'MV_BELOW_RETURNED', 'MV_NOT_FOUND', 'OLD_XLS', 'NOT_XLSX', 'NO_HEADER', 'EMAIL_DOMAIN_NOT_ALLOWED', 'REMIND_TOO_SOON']) {
     if (m.includes(code)) return t(`err_${code}`);
   }
@@ -771,6 +771,8 @@ function priceHistoryHtml(itemId, price = null) {
     <span><small>${esc(t('ph_last'))}</small>${num(p.last_price)}</span><span><small>${esc(t('ph_min'))}</small>${num(p.min_price)}</span>
     <span><small>${esc(t('ph_max'))}</small>${num(p.max_price)}</span><span><small>${esc(t('ph_avg'))}</small>${num(p.avg_price)}</span>${flag}</div>`;
 }
+// the account is tied to certain plots: its requests go to those plots only, not to the main warehouses
+const plotScoped = () => state.profile?.role !== 'admin' && (state.profile?.building_ids ?? []).length > 0;
 const whLabel = (w) => (w.kind === 'site' ? `${nm(w)} (${w.code.replace(/^SITE-/, '')})` : `${w.code} — ${nm(w)}`);
 // Warehouse <select> options grouped: main warehouses / building (plot) warehouses
 function whOptions({ selected, empty, all = false, only } = {}) {
@@ -3610,7 +3612,7 @@ function rfqForm(r = null, kind = prKind(r?.request_type)) {
     submitLabel: r ? t('save') : t('submit_request'),
     body: `<div class="notice">${esc(t(isMaint(kind) ? 'rfq_no_approvals_m' : 'rfq_no_approvals'))}</div>
       <div class="form-grid">
-        <label class="field req"><span>${esc(t('deliver_to'))}</span><select name="warehouse_id" required>${whOptions({ selected: r?.warehouse_id, empty: '—' })}</select></label>
+        <label class="field req"><span>${esc(t('deliver_to'))}</span><select name="warehouse_id" required>${whOptions({ selected: r?.warehouse_id, empty: '—', only: plotScoped() ? 'site' : undefined })}</select></label>
         ${unitFieldHtml()}
         <div class="field"><span>${esc(t('req_type'))}</span><div style="padding:8px 0">${rtBadge(kind)}</div></div>
         <label class="field"><span>${esc(t('rfq_reply_by'))}</span><input type="date" name="needed_by" value="${esc(r?.needed_by ?? '')}"></label>
@@ -6468,7 +6470,10 @@ function permissionsDialog(u, role, save = null) {
 
 // ---- الصلاحيات المقترحة (table perm_proposals, supabase/perm_proposals.sql) ----
 // A proposal changes nothing until the admin reviews it here and presses «تطبيق»
-const permFullLabel = (k) => (k.startsWith('view_rep_') ? `${t('pp_report')} ${t(k.slice(5))}` : k.startsWith('view_') ? `${t('pp_see')} ${t(k.slice(5))}` : permLabel(k));
+// own: an account tied to plots — every one of these is limited to its plots by the database
+const PLOT_KEYS = ['view_buildings', 'view_stock', 'view_movements', 'view_requests', 'view_mrequests', 'view_orders', 'pr', 'mpr', 'move', 'receive'];
+const permFullLabel = (k, own = false) => (own && k.startsWith('see_all_') ? t(`pp_own_${k}`) : own && PLOT_KEYS.includes(k) ? `${permFullLabel(k)} ${t('pp_own')}`
+  : k.startsWith('view_rep_') ? `${t('pp_report')} ${t(k.slice(5))}` : k.startsWith('view_') ? `${t('pp_see')} ${t(k.slice(5))}` : permLabel(k));
 const permSet = (role, perms) => new Set(PERM_KEYS.filter((k) => permEff(role, perms, k)
   && (!k.startsWith('view_rep_') || permEff(role, perms, 'view_reports'))));   // reports count only while the reports page is open
 function permProposalRow(u, p) {
@@ -6479,7 +6484,8 @@ function permProposalRow(u, p) {
   const stop = [...now].filter((k) => !next.has(k) && !(k.startsWith('view_rep_') && !next.has('view_reports')));
   const from = u.building_ids ?? []; const plots = p?.building_ids ?? from;   // empty = every plot
   const plotsChanged = [...from].sort().join() !== [...plots].sort().join();
-  return { u, p, next, add, stop, plots, plotsChanged, changed: !!p && (p.role !== u.role || plotsChanged || add.length + stop.length > 0) };
+  const needPlots = (p ?? u).role === 'property_officer' && !plots.length;   // no plots = sees every plot → can't be applied
+  return { u, p, next, add, stop, plots, plotsChanged, needPlots, changed: !!p && (p.role !== u.role || plotsChanged || add.length + stop.length > 0) };
 }
 async function permProposalsDialog() {
   const [users, props] = await Promise.all([
@@ -6489,24 +6495,26 @@ async function permProposalsDialog() {
   const by = new Map(props.map((p) => [p.user_id, p]));
   const list = users.map((u) => permProposalRow(u, by.get(u.id))).sort((a, b) => b.changed - a.changed);
   const some = list.some((r) => r.changed);
-  const chips = (keys, cls, title) => (keys.length ? `<div class="pp-diff ${cls}"><b>${esc(t(title))}</b><ul>${keys.map((k) => `<li>${esc(permFullLabel(k))}</li>`).join('')}</ul></div>` : '');
+  const ready = list.some((r) => r.changed && !r.needPlots);
+  const chips = (keys, cls, title, own) => (keys.length ? `<div class="pp-diff ${cls}"><b>${esc(t(title))}</b><ul>${keys.map((k) => `<li>${esc(permFullLabel(k, own))}</li>`).join('')}</ul></div>` : '');
   const plotNames = (ids) => (ids.length ? sortCode(state.refs.buildings.filter((b) => ids.includes(b.id))).map((b) => nm(b)).join('، ') : t('pp_all_plots'));
-  const card = ({ u, p, next, add, stop, plots, plotsChanged, changed }) => {
+  const card = ({ u, p, next, add, stop, plots, plotsChanged, needPlots, changed }) => {
+    const own = plots.length > 0 || needPlots;
     const role = t(`role_${u.role}`);
     return `<div class="pp-card ${changed ? 'changed' : ''}">
-      <label class="pp-head">${changed ? `<input type="checkbox" name="pp_${u.id}" checked>` : ''}
+      <label class="pp-head">${changed ? `<input type="checkbox" name="pp_${u.id}" ${needPlots ? 'disabled' : 'checked'}>` : ''}
         <span class="pp-name"><b>${esc(u.full_name || showLogin(u.email))}</b>
           <small>${esc(changed && p.role !== u.role ? `${role} ← ${t(`role_${p.role}`)}` : role)}${u.active ? '' : ` · ${esc(t('pp_inactive'))}`}</small></span>
         <span class="badge ${changed ? 'warn' : 'ok'}">${esc(t(changed ? 'pp_changes' : 'pp_same'))}</span></label>
-      ${changed ? `<div class="pp-diffs">${chips(stop, 'stop', 'pp_stop')}${chips(add, 'add', 'pp_add')}</div>${plotsChanged || (p.role === 'property_officer' && !plots.length) ? `<div class="pp-plots ${plots.length ? '' : 'all'}">🏢 <b>${esc(t('pp_plots'))}</b> ${esc(plotNames(plots))}</div>` : ''}${p.note ? `<div class="hint">${esc(p.note)}</div>` : ''}` : ''}
+      ${changed ? `<div class="pp-diffs">${chips(stop, 'stop', 'pp_stop')}${chips(add, 'add', 'pp_add', own)}</div>${needPlots ? `<div class="pp-plots all">🏢 ${esc(t('pp_need_plots'))}</div>` : plotsChanged ? `<div class="pp-plots">🏢 <b>${esc(t('pp_plots'))}</b> ${esc(plotNames(plots))}</div>` : ''}${p.note ? `<div class="hint">${esc(p.note)}</div>` : ''}` : ''}
       <details><summary>${esc(t(changed ? 'pp_all_after' : 'pp_all_now'))} (${next.size})</summary>
-        ${next.size ? `<ul class="pp-all">${[...next].map((k) => `<li>${esc(permFullLabel(k))}</li>`).join('')}</ul>` : `<p class="muted">${esc(t('pp_none'))}</p>`}</details></div>`;
+        ${next.size ? `<ul class="pp-all">${[...next].map((k) => `<li>${esc(permFullLabel(k, own))}</li>`).join('')}</ul>` : `<p class="muted">${esc(t('pp_none'))}</p>`}</details></div>`;
   };
   return openModal({
     title: `✅ ${t('pp_title')}`, wide: true, submitLabel: t('pp_apply'),
     body: `<div class="notice">${esc(t(some ? 'pp_help' : 'pp_empty'))}</div><div class="pp-list">${list.map(card).join('')}</div>`,
-    onSubmit: some ? async (form) => {
-      const items = list.filter((r) => r.changed && form.elements[`pp_${r.u.id}`].checked)
+    onSubmit: ready ? async (form) => {
+      const items = list.filter((r) => r.changed && !r.needPlots && form.elements[`pp_${r.u.id}`].checked)
         .map(({ u, p }) => ({ user_id: u.id, from_role: u.role, from_perms: u.perms, from_buildings: u.building_ids ?? [], role: p.role, perms: p.perms, building_ids: p.building_ids }));
       if (!items.length) { toast(t('pp_pick'), true); return false; }
       const n = await q(sb.rpc('apply_perm_proposals', { p_items: items }));
