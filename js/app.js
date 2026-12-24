@@ -6828,7 +6828,7 @@ async function grgSyncUsers(el, rows, force = false) {
 //  Rows are written by the database trigger public.audit_row() (supabase/audit_log.sql)
 // =====================================================================
 const AUDIT_TABLES = ['purchase_requests', 'purchase_request_lines', 'purchase_orders', 'purchase_order_lines', 'purchase_returns', 'purchase_return_lines', 'rfqs', 'rfq_lines', 'rfq_suppliers', 'rfq_quotes',
-  'stock_movements', 'items', 'categories', 'warehouses', 'buildings', 'building_budgets', 'building_units', 'unit_warranties', 'unit_items', 'suppliers', 'supplier_items', 'supplier_ledger', 'profiles', 'allowed_domains'];
+  'stock_movements', 'items', 'item_cost_store', 'categories', 'warehouses', 'buildings', 'building_budgets', 'building_units', 'unit_warranties', 'unit_items', 'suppliers', 'supplier_items', 'supplier_ledger', 'profiles', 'allowed_domains'];
 const auditTable = (k) => t(`au_t_${k}`);
 const auditBadge = (a) => `<span class="badge ${{ insert: 'ok', update: 'info', delete: 'danger' }[a] ?? ''}">${esc(t(`au_${a}`))}</span>`;
 const auditField = (k) => (dict[state.lang][`au_f_${k}`] ? t(`au_f_${k}`) : t(k));
