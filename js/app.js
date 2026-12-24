@@ -5504,7 +5504,7 @@ async function directDeliveries(from, to, whIds) {
 }
 
 // أداء المشتريات: أقل مدة (بالدقائق) تُحسب في تقييم السرعة
-const SPEED_INSTANT_MIN = 10;
+const SPEED_INSTANT_MIN = 120;   // rs_skip_note says "two hours" in words: change both together
 // Working time on Kuwait time (same settings as the approval reminders: hours, weekend days 1 = Monday … 7 = Sunday, holidays)
 const WORK_DEFAULT = { start: '08:00', end: '17:00', weekend: [5], holidays: [] };
 const hm = (v) => { const [h, m] = String(v).split(':').map(Number); return h * 60 + (m || 0); };
@@ -5982,7 +5982,7 @@ async function pageReports(el, tab = 'valuation') {
   // ---- Purchasing performance (أداء المشتريات): the speed and the savings of the requests, each rated as a percentage ----
   // Speed, in working days from the final approval (which issues the order) to the full receipt:
   //   fast = under two working days, medium = two to under three, slow = three or more.
-  //   Receipts recorded within SPEED_INSTANT_MIN minutes are left out: goods cannot arrive that fast, so the approval was
+  //   Receipts recorded within SPEED_INSTANT_MIN minutes, or on the approval day without a time, are left out: the approval was
   //   most likely recorded after they came. A request still not received counts as slow once three working days have passed.
   // Savings: what negotiation and supplier discounts took off, out of the value before them.
   async function runSpeed(from, to) {
@@ -6005,7 +6005,7 @@ async function pageReports(el, tab = 'valuation') {
       if (min == null) rate = workDays(o.created_at, new Date(), cfg) >= 3 ? 'slow' : 'open';
       else if (approx) {   // date only: working days passed after the approval day
         let n = 0; eachDay(kwDay(o.created_at), o.received_date, (d) => { if (d > kwDay(o.created_at) && isWorkDay(d, cfg)) n += 1; });
-        rate = speedOf(n);
+        rate = min ? speedOf(n) : 'skip';
       } else rate = min < SPEED_INSTANT_MIN ? 'skip' : speedOf(workDays(o.created_at, o.received_at, cfg));
       const saved = poSaved(o);
       return { o, approx, min, rate, saved, before: poNet(o) + saved };
@@ -6029,7 +6029,7 @@ async function pageReports(el, tab = 'valuation') {
     const dayRule = [fill('rs_day_rule', { s: hour(cfg.start), e: hour(cfg.end), off: offDays || '—' }), usual ? t('rs_day_example') : ''].filter(Boolean).join(' ');
     const speedTxt = CATS.map((k) => `${t(`rs_r_${k}`)} ${pctTxt(share(k), 0)}`).join(' · ');
     const saveRule = fill('rs_save_rule', { s: money(saved), b: money(before) });
-    const skipNote = count('skip') ? fill('rs_skip_note', { n: num(count('skip')), m: num(SPEED_INSTANT_MIN) }) : '';
+    const skipNote = count('skip') ? fill('rs_skip_note', { n: num(count('skip')) }) : '';
     // ring on a 0–100 scale; segs: [css class, percentage], one after the other
     const card = (cls, title, center, segs, rule, facts) => {
       let at = 0;
