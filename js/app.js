@@ -4679,7 +4679,13 @@ function orderForm(po = null, preset = {}) {
       if (po) {
         await q(sb.from('purchase_orders').update(head).eq('id', po.id));
         await q(sb.from('purchase_order_lines').delete().eq('order_id', po.id));
-        await q(sb.from('purchase_order_lines').insert(lines.map((l) => ({ ...l, order_id: po.id }))));
+        try {
+          await q(sb.from('purchase_order_lines').insert(lines.map((l) => ({ ...l, order_id: po.id }))));
+        } catch (e) { // e.g. paid from the supplier balance and the balance does not cover the new total: put the old lines back
+          await sb.from('purchase_order_lines').insert(po.purchase_order_lines.map((l) => ({
+            order_id: po.id, item_id: l.item_id, quantity: l.quantity, unit: l.unit, unit_price: l.unit_price })));
+          throw e;
+        }
         await saveInvoice(po.id);
         return po.id;
       }
