@@ -1341,3 +1341,55 @@ table.rep-modern .rm-pill.off { background: var(--sand-soft); color: var(--muted
   .perf-body dl, .perf-body h3 { justify-content: center; }
 }
 @media print { .perf-card { break-inside: avoid; } .perf-ring circle { print-color-adjust: exact; -webkit-print-color-adjust: exact; } }
+
+/* ---------- صفحة المستخدمين: كل الأعمدة ظاهرة، والتنسيق حسب العرض المتاح للجدول ---------- */
+.grg-cell { line-height: 1.35; }
+@media screen and (min-width: 761px) {
+  .content:has(.users-main) { max-width: 1760px; }
+  .users-wrap { container-type: inline-size; }
+  .users-tbl { font-size: calc(clamp(12.5px, 1.08cqi, 15px) * var(--fs, 1)); }
+  .users-tbl th { font-size: .88em; }
+  .users-tbl th, .users-tbl td { padding: 10px clamp(4px, .5cqi, 12px); white-space: normal; }
+  .users-tbl th:first-child, .users-tbl td:first-child { padding-inline-start: 14px; }
+  .users-tbl th:last-child, .users-tbl td:last-child { padding-inline-end: 14px; }
+  .users-tbl .btn.sm, .users-tbl .badge, .users-tbl .presence, .users-tbl .sig-thumb { font-size: .9em; }
+  .users-tbl .badge { padding-inline: 8px; }
+  .users-tbl .presence { white-space: normal; }
+  .users-tbl .presence i { flex: none; }
+  .users-main .presence-cell { min-width: 8.2em; }
+  .users-tbl .u-mail { overflow-wrap: anywhere; min-width: 9em; }
+  .users-tbl .grg-cell { min-width: 9.5em; }
+  .users-tbl .u-perms .btn { flex-wrap: wrap; justify-content: center; }
+  .users-tbl .sig-thumb { min-width: 7.6em; }
+  .users-tbl .sig-thumb img { max-width: 100px; }
+  /* الخانات تتسع لكامل النص المكتوب داخلها */
+  .users-tbl .u-name input, .users-tbl .u-wa input, .users-tbl .u-role select { width: auto; min-width: 100%; max-width: 20em; padding-inline: 8px; field-sizing: content; }
+}
+/* المساحة لا تكفي لصف واحد (fitUsers في app.js): كل مستخدم في بطاقة */
+@media screen and (min-width: 761px) {
+  .users-cards .users-tbl { font-size: calc(14px * var(--fs, 1)); }
+  .users-cards .users-tbl, .users-cards tbody { display: block; }
+  .users-cards thead { display: none; }
+  .users-cards tbody tr { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px 16px; padding: 14px 16px; border-bottom: 1px solid var(--border); }
+  .users-cards tbody tr:last-child { border-bottom: 0; }
+  .users-cards .users-tbl tbody td { display: block; min-width: 0; padding: 0; border: 0; }
+  .users-cards td::before { content: attr(data-label); display: block; margin-bottom: 3px; color: var(--muted); font-size: .85em; font-weight: 600; }
+  .users-cards td[data-label=""] { align-self: end; }
+  .users-cards td[data-label=""]::before { display: none; }
+  .users-cards .u-name input, .users-cards .u-wa input, .users-cards .u-role select { width: 100%; max-width: none; }
+  .users-cards .users-main .grg-cell { grid-row: span 2; }
+  .users-cards .u-active, .users-cards .u-active ~ td:not(.u-perms) { order: 1; }
+  @container (max-width: 60em) {
+    .users-cards tbody tr { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .users-cards .users-main .grg-cell { grid-row: auto; }
+    .users-cards .users-main .u-name { grid-column: span 2; }
+  }
+}
+@media screen and (max-width: 760px) {
+  table.users-tbl td { flex-wrap: wrap; }
+  table.users-tbl td > * { min-width: 0; }
+  table.users-tbl .u-name input { max-width: 100%; }
+  table.users-tbl .u-role select { flex: 1; max-width: none; }
+  table.users-tbl .grg-cell { display: block; text-align: start; }
+  table.users-tbl .grg-cell::before { display: block; max-width: none; margin-bottom: 4px; }
+}
