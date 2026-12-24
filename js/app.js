@@ -6625,6 +6625,16 @@ async function domainsDialog() {
   });
 }
 
+// an e-mail may wrap only after the @ when the column is narrow
+const mailHtml = (v) => `<bdi dir="ltr">${esc(v).replace('@', '@<wbr>')}</bdi>`;
+// Users tables: one row per user when every column fits the available width, otherwise a card per user.
+// Measured on the real content, so it holds for any screen, sidebar, zoom, font size, language or long name.
+function fitUsers(el) {
+  $$('.users-wrap', el).forEach((w) => {
+    w.classList.remove('users-cards');
+    w.classList.toggle('users-cards', w.scrollWidth > w.clientWidth + 1);
+  });
+}
 async function pageUsers(el) {
   if (!can('users')) { location.hash = '#/dashboard'; return; }
   const rows = await q(sb.from('profiles').select('*').order('created_at'));
@@ -6633,22 +6643,29 @@ async function pageUsers(el) {
     <div class="page-head"><h1>${esc(t('users'))}</h1><span class="presence on big" id="online-count"><i></i>${esc(t('online_count'))}: ${onlineCount(rows)}</span>
       ${state.profile.role === 'admin' ? `<button class="btn" id="domains">🌐 ${esc(t('allowed_domains'))}</button>
         <button class="btn" id="perm-props">✅ ${esc(t('pp_title'))}</button>` : ''}</div>
-    <div class="card"><div class="table-wrap"><table class="users-tbl"><thead><tr>
+    <div class="card"><div class="table-wrap users-wrap"><table class="users-tbl users-main"><thead><tr>
       <th>${esc(t('presence'))}</th><th>${esc(t('full_name'))}</th><th>${esc(t('email'))}</th><th>${esc(t('grg_dir'))}</th><th>${esc(t('whatsapp'))}</th><th>${esc(t('role'))}</th><th>${esc(t('active'))}</th><th>${esc(t('permissions'))}</th><th>${esc(t('signature'))}</th><th>${esc(t('date'))}</th><th></th>
     </tr></thead><tbody>
       ${rows.map((u) => `<tr data-id="${u.id}">
         <td class="presence-cell">${lastSeenHtml(u.id === state.session.user.id ? new Date().toISOString() : u.last_seen_at)}</td>
-        <td><input name="full_name" value="${esc(u.full_name)}" style="min-width:120px"></td><td dir="ltr" style="text-align:start">${esc(showLogin(u.email))}</td>
-        <td class="grg-cell" style="white-space:normal;width:150px;min-width:150px;max-width:150px;line-height:1.35"><span class="muted">…</span></td>
-        <td><input name="whatsapp" type="tel" dir="ltr" placeholder="9xxxxxxx" value="${esc(u.whatsapp ?? '')}" style="min-width:130px"></td>
-        <td><select name="role" style="min-width:135px">${ROLES.map((r) => `<option value="${r}" ${u.role === r ? 'selected' : ''}>${esc(t(`role_${r}`))}</option>`).join('')}</select></td>
-        <td><input type="checkbox" name="active" ${u.active ? 'checked' : ''} style="width:auto"></td>
-        <td><button type="button" class="btn sm" data-perms="${u.id}">🔐 ${esc(t('permissions'))}${Object.keys(u.perms || {}).length && u.role !== 'admin' ? ` <span class="badge info">${Object.keys(u.perms).length}</span>` : ''}${(u.building_ids || []).length && u.role !== 'admin' ? ` <span class="badge warn" title="${esc(t('perm_scope'))}">🏢 ${u.building_ids.length}</span>` : ''}</button></td>
+        <td class="u-name"><input name="full_name" value="${esc(u.full_name)}"></td><td class="u-mail">${mailHtml(showLogin(u.email))}</td>
+        <td class="grg-cell"><span class="muted">…</span></td>
+        <td class="u-wa"><input name="whatsapp" type="tel" dir="ltr" placeholder="9xxxxxxx" value="${esc(u.whatsapp ?? '')}"></td>
+        <td class="u-role"><select name="role">${ROLES.map((r) => `<option value="${r}" ${u.role === r ? 'selected' : ''}>${esc(t(`role_${r}`))}</option>`).join('')}</select></td>
+        <td class="u-active"><input type="checkbox" name="active" ${u.active ? 'checked' : ''} style="width:auto"></td>
+        <td class="u-perms"><button type="button" class="btn sm" data-perms="${u.id}">🔐 ${esc(t('permissions'))}${Object.keys(u.perms || {}).length && u.role !== 'admin' ? ` <span class="badge info">${Object.keys(u.perms).length}</span>` : ''}${(u.building_ids || []).length && u.role !== 'admin' ? ` <span class="badge warn" title="${esc(t('perm_scope'))}">🏢 ${u.building_ids.length}</span>` : ''}</button></td>
         <td><button type="button" class="sig-thumb" data-sig="${u.id}" title="${esc(t('e_signature'))}">${u.signature ? `<img src="${esc(u.signature)}" alt="">` : `<span>✍️ ${esc(t('add_signature'))}</span>`}</button></td>
         <td>${esc(dt(u.created_at))}</td>
         <td><button class="btn sm primary" data-save>${esc(t('save'))}</button></td></tr>`).join('')}
     </tbody></table></div></div>
     <div id="grg-rest"></div>`;
+  fitUsers(el);
+  pageUsers.fit?.disconnect();
+  let fitW = 0;
+  pageUsers.fit = new ResizeObserver(([e]) => { if (Math.abs(e.contentRect.width - fitW) >= 1) { fitW = e.contentRect.width; fitUsers(el); } });
+  pageUsers.fit.observe($('.users-wrap', el));
+  document.fonts?.ready.then(() => fitUsers(el));
+  $('.users-main', el).addEventListener('change', () => fitUsers(el));
   // refresh only the presence column every 30 s while this page is open
   clearInterval(pageUsers.timer);
   pageUsers.timer = setInterval(async () => {
@@ -6656,6 +6673,7 @@ async function pageUsers(el) {
     try {
       const ps = await q(sb.from('profiles').select('id, active, last_seen_at'));
       ps.forEach((u) => { if (u.id === state.session.user.id) u.last_seen_at = new Date().toISOString(); const c = $(`tr[data-id="${u.id}"] .presence-cell`, el); if (c) c.innerHTML = lastSeenHtml(u.last_seen_at); });
+      fitUsers(el);
       const oc = $('#online-count', el); if (oc) oc.innerHTML = `<i></i>${esc(t('online_count'))}: ${onlineCount(ps)}`;
     } catch { /* ignore */ }
   }, 30_000);
@@ -6706,7 +6724,7 @@ function grgApprovalCell(e, approvals) {
       <div style="display:flex;gap:4px;margin-top:4px;flex-wrap:wrap"><button type="button" class="btn sm primary" data-grg-act="activate" data-email="${esc(mail)}">⚡ ${esc(t('grg_activate_now'))}</button><button type="button" class="btn sm" data-grg-act="edit" data-email="${esc(mail)}">🔐 ${esc(t('permissions'))}</button>
       <button type="button" class="btn sm danger" data-grg-act="cancel" data-email="${esc(mail)}">✕ ${esc(t('grg_unapprove'))}</button></div>`;
   }
-  return `<div style="display:flex;gap:4px"><button type="button" class="btn sm primary" data-grg-act="perms" data-email="${esc(mail)}">✅ ${esc(t('grg_approve_perms'))}</button>
+  return `<div style="display:flex;gap:4px;flex-wrap:wrap"><button type="button" class="btn sm primary" data-grg-act="perms" data-email="${esc(mail)}">✅ ${esc(t('grg_approve_perms'))}</button>
     <button type="button" class="btn sm" data-grg-act="none" data-email="${esc(mail)}">${esc(t('grg_approve_none'))}</button></div>`;
 }
 async function grgApprovalAction(act, emp, current) {
@@ -6773,11 +6791,11 @@ async function grgSyncUsers(el, rows, force = false) {
   const box = $('#grg-rest', el);
   if (box) {
     box.innerHTML = !rest.length ? '' : `<div class="card" style="margin-top:16px"><div class="card-pad" style="padding-bottom:0"><h3 style="margin:0">${esc(t('grg_no_account'))} <span class="badge info">${rest.length}</span></h3></div>
-      <div class="table-wrap"><table class="users-tbl"><thead><tr>
+      <div class="table-wrap users-wrap"><table class="users-tbl users-rest"><thead><tr>
         <th>${esc(t('full_name'))}</th><th>${esc(t('email'))}</th><th>${esc(t('whatsapp'))}</th><th>${esc(t('grg_job'))}</th><th>${esc(t('grg_dept'))}</th><th>${esc(t('grg_company'))}</th><th>${esc(t('grg_approval'))}</th>
       </tr></thead><tbody>
         ${rest.map((e) => `<tr><td><strong>${esc(grgName(e.name))}</strong>${e.name_en ? `<small style="display:block" class="muted">${esc(e.name_en)}</small>` : ''}</td>
-          <td>${esc(e.email ?? '—')}</td><td dir="ltr" style="text-align:end">${esc(e.mobile ?? '—')}</td>
+          <td class="u-mail">${mailHtml(e.email ?? '—')}</td><td><bdi dir="ltr">${esc(e.mobile ?? '—')}</bdi></td>
           <td>${esc(e.job_title ?? '—')}</td><td>${esc(e.department ?? '—')}</td><td>${esc(e.company ?? '—')}</td>
           <td>${grgApprovalCell(e, approvals)}</td></tr>`).join('')}
       </tbody></table></div></div>`;
@@ -6790,6 +6808,7 @@ async function grgSyncUsers(el, rows, force = false) {
       } catch (err) { toast(errMsg(err), true); }
     }; });
   }
+  fitUsers(el);
   if (!list.length) return;
   let n = 0;
   for (const u of rows) {
@@ -6807,6 +6826,7 @@ async function grgSyncUsers(el, rows, force = false) {
       if (tr && patch.whatsapp) $('[name=whatsapp]', tr).value = patch.whatsapp;
     } catch { /* ignore */ }
   }
+  if (n) fitUsers(el);
   if (n) toast(`${t('grg_synced')}: ${n}`);
   // server sync (also runs every 5 minutes on its own): the GRG e-mail wins on a phone match,
   // and access follows account_requested / terminated in the directory
