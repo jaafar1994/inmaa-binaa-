@@ -16,7 +16,7 @@ const state = {
   lang: localStorage.getItem('lang') || 'ar',
   session: null,
   profile: null,
-  refs: { warehouses: [], categories: [], items: [], suppliers: [], buildings: [], priceStats: {}, bunits: [], warranties: [], unitItems: [], supplierItems: [], budgets: [] },
+  refs: { warehouses: [], categories: [], items: [], suppliers: [], buildings: [], priceStats: {}, bunits: [], warranties: [], unitItems: [], supplierItems: [], budgets: [], supRates: new Map() },
 };
 
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -159,7 +159,7 @@ function toast(msg, isError = false) {
 function errMsg(e) {
   const m = e?.message || String(e);
   for (const code of ['INSUFFICIENT_STOCK', 'NOT_ALLOWED', 'OVER_RECEIPT', 'SAME_WAREHOUSE', 'LAST_ADMIN', 'PERM_CHANGED', 'NEED_PLOTS',
-    'PR_NOT_APPROVED', 'INVALID_STATUS', 'PO_NOT_RECEIVABLE', 'NEED_SUPPLIER', 'NEED_PRICES', 'NEED_LINES', 'RFQ_EMPTY', 'RFQ_CLOSED', 'RFQ_LINK_EXPIRED', 'RFQ_CHANGED', 'RFQ_HAS_PR', 'NEED_COMMENT', 'NEED_CHEQUE', 'UNIT_MISMATCH', 'DIRECT_NEEDS_UNIT', 'PR_HAS_PO', 'LINE_RECEIVED', 'QTY_BELOW_RECEIVED', 'PO_RECEIVED_WH', 'OVER_RETURN', 'NO_LINES', 'INSUFFICIENT_BALANCE', 'BALANCE_NEED_PO', 'DISCOUNT_OVER_TOTAL', 'DISCOUNT_PAID_BALANCE', 'DISCOUNT_INVALID', 'AMOUNT_POSITIVE', 'MV_LINKED_RETURN', 'MV_BELOW_RETURNED', 'MV_NOT_FOUND', 'OLD_XLS', 'NOT_XLSX', 'NO_HEADER', 'EMAIL_DOMAIN_NOT_ALLOWED', 'REMIND_TOO_SOON']) {
+    'PR_NOT_APPROVED', 'INVALID_STATUS', 'PO_NOT_RECEIVABLE', 'NEED_SUPPLIER', 'NEED_PRICES', 'NEED_LINES', 'RFQ_EMPTY', 'RFQ_CLOSED', 'RFQ_LINK_EXPIRED', 'RFQ_CHANGED', 'RFQ_HAS_PR', 'NEED_COMMENT', 'NEED_CHEQUE', 'UNIT_MISMATCH', 'DIRECT_NEEDS_UNIT', 'PR_HAS_PO', 'LINE_RECEIVED', 'QTY_BELOW_RECEIVED', 'PO_RECEIVED_WH', 'OVER_RETURN', 'NO_LINES', 'INSUFFICIENT_BALANCE', 'BALANCE_NEED_PO', 'DISCOUNT_OVER_TOTAL', 'DISCOUNT_PAID_BALANCE', 'DISCOUNT_INVALID', 'AMOUNT_POSITIVE', 'MV_LINKED_RETURN', 'MV_BELOW_RETURNED', 'MV_NOT_FOUND', 'OLD_XLS', 'NOT_XLSX', 'NO_HEADER', 'EMAIL_DOMAIN_NOT_ALLOWED', 'REMIND_TOO_SOON', 'ARRIVED_LATE']) {
     if (m.includes(code)) return t(`err_${code}`);
   }
   const dupInv = m.match(/DUP_INVOICE:(\S*)/);
@@ -565,6 +565,7 @@ function searchableSelect(sel) {
   inp.className = 'ss-input';
   inp.autocomplete = 'off';
   const isItem = sel.name === 'litem' || sel.dataset.kind === 'item';
+  const isSup = ['supplier_id', 'lsup'].includes(sel.name);
   const addSup = sel.querySelector(`option[value="${ADD_SUP}"]`) ? true : false;   // supplier list with "➕ add new supplier"
   inp.placeholder = `🔍 ${t(isItem ? 'search_item' : 'search_supplier')}`;
   inp.disabled = sel.disabled;
@@ -606,7 +607,7 @@ function searchableSelect(sel) {
       ? `📦 ${esc(t('sup_items_only').replace('{n}', pref.size))} — <u>${esc(t('show_all_items'))}</u>`
       : `${esc(t('all_items_shown'))} — <u>${esc(t('show_sup_items'))}</u>`}</div>` : '';
     list.innerHTML = toggle + (shown.length
-      ? shown.slice(0, 80).map((o, i) => `<div class="ss-opt ${i === active ? 'on' : ''} ${o.value === sel.value ? 'sel' : ''}" data-v="${esc(o.value)}">${esc(o.textContent)}</div>`).join('')
+      ? shown.slice(0, 80).map((o, i) => `<div class="ss-opt ${i === active ? 'on' : ''} ${o.value === sel.value ? 'sel' : ''}" data-v="${esc(o.value)}">${esc(o.textContent)}${isSup ? srSmall(o.value) : ''}</div>`).join('')
         + (shown.length > 80 ? `<div class="ss-more">+${shown.length - 80}</div>` : '')
       : `<div class="ss-empty">${esc(t('no_results'))}${usePref ? ` — <u data-toggle="1">${esc(t('show_all_items'))}</u>` : ''}</div>`)
       + (quickAdd || addSup ? `<div class="ss-add" data-add="1">➕ ${esc(t(quickAdd ? 'qa_add_item' : 'qa_add_supplier'))}${words.length ? `: <b>${esc(inp.value.trim())}</b>` : ''}</div>` : '');
@@ -780,6 +781,7 @@ async function quickAddSupplier(name = '') {
 function bindSupplierAdd(sel) {
   if (!sel) return;
   searchableSelect(sel);
+  bindSupplierRating(sel);
 }
 // wire a line's unit <select>: picking "add new unit" opens the dialog, then the new unit is chosen
 function bindLineUnit(sel) {
@@ -926,6 +928,71 @@ async function withCosts(rows) {
   const costs = new Map((await qAll(() => sb.rpc('item_costs').order('item_id'))).map((c) => [c.item_id, c.unit_cost]));
   return rows.map((r) => ({ ...r, unit_cost: costs.get(r.id) }));
 }
+// ---- Supplier rating (تقييم الموردين): calculated in the database by supplier_ratings() ----
+async function loadSupRates() {
+  const rows = await q(sb.rpc('supplier_ratings')).catch(() => []);
+  state.refs.supRates = new Map(rows.map((x) => [x.supplier_id, x]));
+}
+const supRate = (sid) => state.refs.supRates.get(Number(sid));
+const srFill = (k, v) => Object.entries(v).reduce((x, [a, b]) => x.replace(`{${a}}`, () => b), t(k));
+const srPct = (r) => srFill('sr_advise', { p: num(r.score, 0) });
+const srCls = (r) => (r.score >= 80 ? 'our' : r.score >= 50 ? 'mid' : 'due');
+// usual delivery time in working days, to the nearest hour: "سريع، يوصّل خلال 7 ساعات عادةً"
+function srSpeed(r) {
+  if (!r.rate) return '';
+  const min = r.avg_days == null ? null : r.avg_days * r.day_minutes;
+  const d = min == null ? t('dur_same_day') : durText(min < 60 ? min : Math.round(min / 60) * 60, false, r.day_minutes, 'wday');
+  return `${t(`rs_r_${r.rate}`)}${t('sr_sep')}${srFill(min == null ? 'sr_same_day' : 'sr_within', { d: d.replace(/تان/g, 'تين') })}`;   // «خلال ساعتين»
+}
+const srCount = (n) => { const [one, two, few, many] = t('sr_orders_n').split('|'); return n === 1 ? one : n === 2 ? two : `${num(n, 0)} ${n % 100 >= 3 && n % 100 <= 10 ? few : many}`; };
+const srPre = (r) => (r.preliminary ? `${t('sr_pre')} (${r.orders ? srCount(r.orders) : t('sr_price_only')})` : '');
+// one line: "ننصح به 83% · سريع، يوصّل خلال 7 ساعات عادةً · تقييم مبدئي (طلبان)"
+const srLine = (sid) => { const r = supRate(sid); return r?.score == null ? '' : [srPct(r), srSpeed(r), srPre(r)].filter(Boolean).join(' · '); };
+const srSmall = (sid) => { const r = supRate(sid); return r?.score == null ? '' : `<small class="sr-opt ${srCls(r)}">${esc(srLine(sid))}</small>`; };
+function supplierRatingDialog(sup) {
+  const r = supRate(sup.id);
+  const vs = r?.offer_pct == null ? '' : r.offer_pct > 0 ? srFill('sr_cheaper', { p: num(r.offer_pct, 1) }) : r.offer_pct < 0 ? srFill('sr_dearer', { p: num(-r.offer_pct, 1) }) : t('sr_same_price');
+  const row = (k, v, score) => `<div><dt>${esc(t(k))}</dt><dd>${esc(v)}</dd><b>${score == null ? '—' : `${num(score, 0)}%`}</b></div>`;
+  return openModal({
+    title: `${t('sr_title')} — ${sup.name}`,
+    body: `${r?.score == null ? `<div class="notice">${esc(t('sr_none_long'))}</div>` : `<p class="sr-head"><span class="sr-pill ${srCls(r)}">${esc(srPct(r))}</span>${r.preliminary ? `<small>${esc(srPre(r))}</small>` : ''}</p>`}
+      <dl class="sr-dl">
+        ${row('sr_speed', r?.rate ? `${srSpeed(r)} (${srCount(r.orders)})` : t('sr_no_speed'), r?.speed_score)}
+        ${mpriceHidden() ? '' : row('sr_price', r?.offers ? vs : t('sr_no_offers'), r?.price_score)}
+        ${mpriceHidden() ? '' : row('sr_discount', r?.discount_pct > 0 ? `${num(r.discount_pct, 1)}%` : t('sr_no_discount'), null).replace(/<b>.*<\/b>/, '')}
+      </dl>
+      ${r?.score != null && r.price_score == null ? `<p class="hint">${esc(t('sr_speed_only'))}</p>` : ''}
+      ${r?.unmeasured ? `<p class="hint">${esc(srFill('sr_unmeasured', { n: srCount(r.unmeasured) }))}</p>` : ''}
+      <p class="hint">${esc(t('sr_how'))}</p>`,
+  });
+}
+// under a supplier list: the rating of the chosen supplier
+function bindSupplierRating(sel) {
+  const box = document.createElement('small');
+  const draw = () => {
+    const r = sel.value && sel.value !== ADD_SUP ? supRate(sel.value) : null;
+    box.className = `sr-hint ${r?.score == null ? '' : srCls(r)}`;
+    box.textContent = !sel.value || sel.value === ADD_SUP ? '' : r?.score == null ? t('sr_none') : srLine(sel.value);
+    box.hidden = !box.textContent;
+  };
+  (sel.closest('.ss') ?? sel).insertAdjacentElement('afterend', box);
+  sel.addEventListener('change', draw);
+  draw();
+}
+
+// ---- When the goods actually arrived (متى وصلت المواد فعلاً): optional, on Kuwait time ----
+const kwLocal = (v) => (v ? new Date(v).toLocaleString('sv-SE', { timeZone: 'Asia/Kuwait' }).slice(0, 16).replace(' ', 'T') : '');
+const arrivedField = (v = null) => `<label class="field arrived-f"><span>${esc(t('arrived_q'))}</span><input name="arrived" type="datetime-local" max="${kwLocal(new Date())}" value="${kwLocal(v)}"></label>
+  <p class="hint">${esc(t('arrived_hint'))}</p>`;
+// ISO time, null when empty; false when it is in the future
+function readArrived(f) {
+  if (f.arrived.validity.badInput) { toast(t('arrived_bad'), true); f.arrived.focus(); return false; }
+  if (!f.arrived.value) return null;
+  const d = new Date(`${f.arrived.value.slice(0, 16)}:00+03:00`);
+  if (d > new Date()) { toast(t('err_ARRIVED_LATE'), true); f.arrived.focus(); return false; }
+  return d.toISOString();
+}
+
 async function loadRefs() {
   const [warehouses, categories, items, suppliers, buildings, priceRows, bunits, warranties, supplierItems, munits, unitItems, utypes, budgets] = await Promise.all([
     q(sb.from('warehouses').select('*').order('code')),
@@ -943,6 +1010,7 @@ async function loadRefs() {
     q(sb.from('building_budgets').select('building_id, amount')).catch(() => []),
   ]);
   const priceStats = Object.fromEntries(priceRows.map((r) => [r.item_id, r]));
+  await loadSupRates();
   Object.assign(state.refs, { warehouses, categories, items, suppliers, buildings, priceStats, bunits, warranties, supplierItems, munits, unitItems, utypes, budgets });
 }
 // items a supplier is known to sell
@@ -1837,6 +1905,7 @@ async function pageSupplierBalance(el, id) {
 
 async function pageSuppliers(el, id) {
   if (id && canBalance()) return pageSupplierBalance(el, id);
+  await loadSupRates();
   let bal = await supplierBalances();
   const showBal = canBalance();
   await crudPage(el, {
@@ -1848,12 +1917,17 @@ async function pageSuppliers(el, id) {
       label: () => `💰 <span>${esc(t('sb_btn'))}</span>`,
       onClick: (r) => { location.hash = `#/suppliers/${r.id}`; return false; },
     }] : [])],
-    columns: [{ k: 'name' }, { k: 'contact_person' }, { k: 'phone' }, { k: 'email' }, { k: 'address' },
+    columns: [{ k: 'name' }, { k: 'sr_title', render: (r) => { const x = supRate(r.id); return `<button type="button" class="sr-btn" data-rate="${r.id}">${x?.score == null ? `<span class="muted">${esc(t('sr_none'))}</span>` : `<span class="sr-pill ${srCls(x)}">${esc(srPct(x))}</span><small>${esc([x.rate && t(`rs_r_${x.rate}`), x.preliminary && t('sr_pre')].filter(Boolean).join(' · '))}</small>`}</button>`; },
+      text: (r) => srLine(r.id) }, { k: 'contact_person' }, { k: 'phone' }, { k: 'email' }, { k: 'address' },
       ...(showBal ? [{ k: 'sup_balance', num: true, render: (r) => { const v = bal.get(r.id) ?? 0; return v ? `<strong class="pos">${esc(money(v))}</strong>` : `<span class="muted">${esc(money(0))}</span>`; },
         text: (r) => bal.get(r.id) ?? 0 }] : []),
       { k: 'active', render: (r) => yesNo(r.active), text: (r) => (r.active ? t('yes') : t('no')) }],
     fields: [{ k: 'name', req: true, full: true }, { k: 'contact_person' }, { k: 'phone' }, { k: 'email', type: 'email' },
       { k: 'address', type: 'textarea', full: true }, { k: 'active', type: 'checkbox' }],
+  });
+  $('#tbody', el).addEventListener('click', (e) => {
+    const b = e.target.closest('[data-rate]');
+    if (b) supplierRatingDialog(state.refs.suppliers.find((x) => x.id === Number(b.dataset.rate)));
   });
   if (can('suppliers')) {
     $('.page-head h1', el).insertAdjacentHTML('afterend', `<button class="btn" id="xl-import">⤒ ${esc(t('upload_excel'))}</button>`);
@@ -3625,7 +3699,7 @@ function rfqSuppliersPicker(selected = [], exclude = []) {
       <div class="msel-panel" hidden>
         <input type="search" class="sup-filter" placeholder="🔍 ${esc(t('search'))}">
         <div class="msel-list">${list.map((x) => `<label class="sup-opt" data-name="${esc(normAr(`${x.name} ${x.phone ?? ''}`))}"><input type="checkbox" name="sup" value="${x.id}" data-label="${esc(x.name)}" ${sel.has(x.id) ? 'checked' : ''}>
-          <span>${esc(x.name)}</span>${x.phone ? `<small class="muted" dir="ltr">${esc(x.phone)}</small>` : ''}</label>`).join('') || `<div class="empty">${esc(t('no_data'))}</div>`}</div>
+          <span>${esc(x.name)}${srSmall(x.id)}</span>${x.phone ? `<small class="muted" dir="ltr">${esc(x.phone)}</small>` : ''}</label>`).join('') || `<div class="empty">${esc(t('no_data'))}</div>`}</div>
       </div>
     </div></div>`;
 }
@@ -3777,6 +3851,7 @@ function rfqComparisonHtml(r, canPick) {
     <tfoot>
       <tr><td data-label=""><strong>${esc(t('total'))}</strong></td>${all.map((o) => `<td class="num ${ch(o)}"><strong>${money(o.total)}</strong>${o.complete ? '' : `<br><small class="muted">${esc(t('rfq_incomplete'))}</small>`}</td>`).join('')}</tr>
       <tr><td data-label=""><strong>${esc(t('rfq_deliver'))}</strong></td>${all.map((o) => `<td class="num ${ch(o)}">${esc(rfqDays(o.x.delivery_days))}</td>`).join('')}</tr>
+      ${all.some((o) => supRate(o.x.supplier_id)?.score != null) ? `<tr class="no-print"><td data-label=""><strong>${esc(t('sr_title'))}</strong></td>${all.map((o) => `<td class="num ${ch(o)}">${srSmall(o.x.supplier_id) || esc(t('sr_none'))}</td>`).join('')}</tr>` : ''}
       ${all.some((o) => o.x.quote_notes) ? `<tr><td data-label="">${esc(t('notes'))}</td>${all.map((o) => `<td class="${ch(o)}"><small>${esc(o.x.quote_notes ?? '')}</small></td>`).join('')}</tr>` : ''}
       ${canPick ? `<tr class="no-print"><td data-label=""></td>${all.map((o) => `<td class="num"><button class="btn sm" data-pick="${o.x.supplier_id}">✓ ${esc(t('rfq_choose'))}</button></td>`).join('')}</tr>` : ''}
     </tfoot></table></div>${bar}`;
@@ -5143,6 +5218,7 @@ async function pageOrderDetail(el, id) {
   const canReturn = po.status !== 'cancelled' && can('po_return')
     && po.purchase_order_lines.some((l) => Number(l.received_qty) - returnedOf(l.id) > 0);
   const receivable = ['approved', 'sent', 'partially_received'].includes(po.status) && can('receive');
+  const canArrive = ['partially_received', 'received'].includes(po.status) && can('receive');
   const s = po.status;
   // أمر شراء مباشر لم يُعتمد بعد: تنبيه إن كان سيتجاوز ميزانية القسيمة
   const budgetHtml = s === 'draft' ? await budgetNoticeHtml(po.warehouse_id, poNet(po)).catch(() => '') : '';
@@ -5176,6 +5252,7 @@ async function pageOrderDetail(el, id) {
       <div><small>${esc(t('req_type'))}</small>${rtBadge(po.request_type) || '—'}</div>
       <div><small>${esc(t('order_date'))}</small>${esc(poOrderDt(po))}</div>
       <div><small>${esc(t('received_date'))}</small>${esc(poRecvDt(po) || '—')}</div>
+      ${canArrive || po.arrived_at ? `<div><small>${esc(t('arrived_at'))}</small>${esc(po.arrived_at ? dt(po.arrived_at, true) : '—')}${canArrive ? ` <button class="btn sm no-print" data-act="arrived" title="${esc(t('edit'))}">✎</button>` : ''}</div>` : ''}
       ${invoiceMeta(po)}
       ${paymentMeta(po)}
       ${po.purchase_requests ? `<div><small>${esc(t('request_doc'))}</small><a href="${prPath(po.request_type, po.request_id)}">${esc(po.purchase_requests.number)}</a></div>` : ''}
@@ -5216,10 +5293,16 @@ async function pageOrderDetail(el, id) {
       title: `${t('receive')} — ${l.items.sku} ${nm(l.items)}`,
       body: `<label class="field req"><span>${esc(t('receive_qty'))} (${esc(t('remaining'))}: ${num(rem, 3)})</span>
         <input name="qty" type="number" inputmode="decimal" step="any" min="0" max="${rem}" value="" placeholder="0" required></label>
+        ${arrivedField()}
         <label class="field"><span>${esc(t('note'))}</span><input name="note"></label>`,
-      onSubmit: async (f) => !(Number(f.qty.value) > 0) ? (toast(t('recv_nothing'), true), false) : q(sb.rpc('receive_po_line', { p_line_id: l.id, p_qty: Number(f.qty.value), p_note: f.note.value.trim() || null })).then(() => true),
+      onSubmit: async (f) => {
+        if (!(Number(f.qty.value) > 0)) { toast(t('recv_nothing'), true); return false; }
+        const arrived = readArrived(f); if (arrived === false) return false;
+        await q(sb.rpc('receive_po_line_at', { p_line_id: l.id, p_qty: Number(f.qty.value), p_note: f.note.value.trim() || null, p_arrived: arrived }));
+        return true;
+      },
     });
-    if (ok) { toast(t('saved')); refresh(); }
+    if (ok) { toast(t('saved')); loadSupRates(); refresh(); }
   }; });
 
   $$('[data-act]', el).forEach((b) => { b.onclick = async () => {
@@ -5323,6 +5406,18 @@ async function pageOrderDetail(el, id) {
         await q(sb.from('purchase_orders').delete().eq('id', po.id));
         toast(t('deleted')); location.hash = '#/orders'; return;
       }
+      if (act === 'arrived') {
+        const ok = await openModal({
+          title: `${t('arrived_at')} — ${po.number}`, body: arrivedField(po.arrived_at),
+          onSubmit: async (f) => {
+            const arrived = readArrived(f); if (arrived === false) return false;
+            await q(sb.rpc('set_po_arrived', { p_order_id: po.id, p_at: arrived }));
+            return true;
+          },
+        });
+        if (ok) { toast(t('saved')); loadSupRates(); refresh(); }
+        return;
+      }
       if (act === 'receive_all') {
         // receiving screen: items and quantities only (no prices); qty cannot exceed what remains on the PO.
         // Quantities start empty so the storekeeper types what actually arrived (an empty line = nothing received).
@@ -5336,6 +5431,7 @@ async function pageOrderDetail(el, id) {
                 <td class="num">${num(x.rem, 3)}</td><td>${esc(x.l.unit || x.l.items.unit)}</td>
                 <td class="num"><input name="rq" data-line="${x.l.id}" data-max="${x.rem}" type="number" inputmode="decimal" step="any" min="0" max="${x.rem}" value="" placeholder="0" style="width:90px"></td></tr>`).join('')}
             </tbody></table></div>
+            ${arrivedField()}
             <label class="field"><span>${esc(t('note'))}</span><input name="note"></label>`,
           onOpen: (f) => { $$('[name=rq]', f).forEach((inp) => { inp.addEventListener('input', () => {
             const max = Number(inp.dataset.max);
@@ -5346,11 +5442,12 @@ async function pageOrderDetail(el, id) {
             const lines = $$('[name=rq]', f).map((inp) => ({ line_id: Number(inp.dataset.line), qty: Number(inp.value || 0), max: Number(inp.dataset.max) }));
             if (lines.some((x) => !(x.qty >= 0) || x.qty > x.max)) { toast(t('recv_over'), true); return false; }
             if (!lines.some((x) => x.qty > 0)) { toast(t('recv_nothing'), true); return false; }
-            await q(sb.rpc('receive_po_batch', { p_order_id: po.id, p_lines: lines.map(({ line_id, qty }) => ({ line_id, qty })), p_note: f.note.value.trim() || null }));
+            const arrived = readArrived(f); if (arrived === false) return false;
+            await q(sb.rpc('receive_po_batch_at', { p_order_id: po.id, p_lines: lines.map(({ line_id, qty }) => ({ line_id, qty })), p_note: f.note.value.trim() || null, p_arrived: arrived }));
             return true;
           },
         });
-        if (ok) { toast(t('saved')); refresh(); }
+        if (ok) { toast(t('saved')); loadSupRates(); refresh(); }
         return;
       }
       if (act === 'wa-store') { await sendPoPdf(po, 'storekeeper'); return; }

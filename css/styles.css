@@ -1393,3 +1393,18 @@ table.rep-modern .rm-pill.off { background: var(--sand-soft); color: var(--muted
   table.users-tbl .grg-cell { display: block; text-align: start; }
   table.users-tbl .grg-cell::before { display: block; max-width: none; margin-bottom: 4px; }
 }
+
+/* ---- تقييم الموردين ---- */
+.sr-pill { display: inline-block; white-space: nowrap; padding: 3px 10px; border-radius: 999px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.sr-pill.our { background: #e6f4ec; color: var(--kw-green-dark); } .sr-pill.mid { background: #fdf1d6; color: #7a5208; } .sr-pill.due { background: #fdecee; color: #a30d1e; }
+.sr-btn { border: 0; background: none; padding: 0; font: inherit; color: inherit; cursor: pointer; text-align: start; }
+.sr-btn small { display: block; margin-top: 2px; color: var(--muted); white-space: nowrap; }
+.sr-opt { display: block; font-weight: 600; }
+.sr-hint { display: block; margin-top: 4px; font-weight: 600; color: var(--muted); } .sr-hint[hidden] { display: none; }
+.sr-opt.our, .sr-hint.our { color: var(--kw-green-dark); } .sr-opt.mid, .sr-hint.mid { color: #7a5208; } .sr-opt.due, .sr-hint.due { color: #a30d1e; }
+.sr-head { display: flex; align-items: center; gap: 10px; margin: 0 0 12px; } .sr-head .sr-pill { font-size: calc(18px * var(--fs, 1)); padding: 6px 16px; } .sr-head small { color: var(--muted); }
+.sr-dl { margin: 0 0 14px; } .sr-dl > div { display: flex; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--border); }
+.sr-dl dt { flex: 0 0 70px; font-weight: 700; } .sr-dl dd { flex: 1; margin: 0; } .sr-dl + .hint, .sr-dl ~ .hint { margin: 0 0 8px; }
+html[data-theme="dark"] .sr-pill.our { background: #12321f; color: #7fd4a1; } html[data-theme="dark"] .sr-pill.mid { background: #3d2f10; color: #f0c56a; } html[data-theme="dark"] .sr-pill.due { background: #3a1419; color: #f29aa4; }
+html[data-theme="dark"] :is(.sr-opt, .sr-hint).our { color: #7fd4a1; } html[data-theme="dark"] :is(.sr-opt, .sr-hint).mid { color: #f0c56a; } html[data-theme="dark"] :is(.sr-opt, .sr-hint).due { color: #f29aa4; }
+.table-wrap + .arrived-f { margin-top: 14px; }
