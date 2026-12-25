@@ -1204,9 +1204,6 @@ tfoot tr.sup-sum td { font-weight: 500; color: var(--muted); }
 @media screen and (max-width: 760px) { .lines-table tbody td.lsup { grid-column: 1 / -1; } }
 /* السعر قبل التفاوض: على الجوال سطر مستقل بعنوانه تحت السعر */
 @media screen and (max-width: 760px) {
-  .lines-table tbody td.llist { grid-column: 1 / -1; order: 1; display: flex; align-items: center; gap: 10px; }
-  .lines-table tbody td.llist::before { content: attr(data-label); color: var(--muted); white-space: nowrap; }
-  .lines-table tbody td.llist ~ .lhist, .lines-table tbody td.llist ~ .ltotal, .lines-table tbody td.llist ~ td:last-child { order: 2; }
 }
 
 /* side menu: thin scrollbar */
