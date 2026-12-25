@@ -5972,9 +5972,9 @@ async function pageReports(el, tab = 'valuation') {
   }
   // ---- Purchasing performance (أداء المشتريات): the speed and the savings of the requests, each rated as a percentage ----
   // Speed: a timer that runs in working hours only, from the submission of the request (requested_at) to the full receipt:
-  //   fast = under two working days, medium = two to under three, slow = three or more.
+  //   fast = within one working day, medium = within two, slow = more than two.
   //   Receipts recorded within SPEED_INSTANT_MIN minutes (clock time), or on the submission day without a time, are left out: the
-  //   request was most likely recorded after they came. A request still not received counts as slow once three working days have passed.
+  //   request was most likely recorded after they came. A request still not received counts as slow once two working days have passed.
   // Savings: the average supplier offer minus the chosen one + the supplier discount, out of the value before them.
   async function runSpeed(from, to) {
     let qry = sb.from('purchase_orders').select('id, number, status, requested_at, received_at, received_date, warehouse_id, unit_id, discount, rfq_saving, suppliers(name), warehouses(name_ar,name_en), purchase_requests!purchase_orders_request_id_fkey(number), purchase_order_lines(quantity,unit_price)')
@@ -5989,7 +5989,7 @@ async function pageReports(el, tab = 'valuation') {
     const cfg = { ...WORK_DEFAULT, ...(conf?.value ?? {}) };
     const dayMin = hm(cfg.end) - hm(cfg.start);
     const hours = (m) => durText(m, false, Infinity);
-    const speedOf = (d) => (d < 2 ? 'fast' : d < 3 ? 'mid' : 'slow');
+    const speedOf = (d) => (d <= 1 ? 'fast' : d <= 2 ? 'mid' : 'slow');
     const rows = pos.map((o) => {
       const done = o.status === 'received' && (o.received_at || o.received_date);
       const approx = done && !o.received_at;
@@ -6001,7 +6001,7 @@ async function pageReports(el, tab = 'valuation') {
       } else {
         const days = workDays(o.requested_at, done ? o.received_at : new Date(), cfg);
         min = days * dayMin;
-        rate = !done ? (days >= 3 ? 'slow' : 'open') : new Date(o.received_at) - new Date(o.requested_at) < SPEED_INSTANT_MIN * 6e4 ? 'skip' : speedOf(days);
+        rate = !done ? (days > 2 ? 'slow' : 'open') : new Date(o.received_at) - new Date(o.requested_at) < SPEED_INSTANT_MIN * 6e4 ? 'skip' : speedOf(days);
       }
       const saved = poSaved(o);
       return { o, done, approx, min, rate, saved, before: poNet(o) + saved };
