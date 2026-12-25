@@ -836,7 +836,7 @@ const FLAG = '<div class="flag-stripe" aria-hidden="true"><i></i></div>';
 // =====================================================================
 //  Modal
 // =====================================================================
-function openModal({ title, body, wide = false, submitLabel = t('save'), onSubmit, onOpen, footer = true, stack = false }) {
+function openModal({ title, body, wide = false, submitLabel = t('save'), onSubmit, onOpen, footer = true, stack = false, onDismiss }) {
   return new Promise((resolve) => {
     // stack: opens above a dialog that is already open, without closing it
     const root = stack ? document.body.appendChild(document.createElement('div')) : $('#modal-root');
@@ -852,14 +852,16 @@ function openModal({ title, body, wide = false, submitLabel = t('save'), onSubmi
         </form>
       </div>`;
     const form = $('form', root);
-    const onKey = (e) => { if (e.key === 'Escape') { if (stack) e.stopPropagation(); close(null); } };
+    // onDismiss: Esc or a click outside asks it first; false keeps the dialog open
+    const dismiss = () => { if (onDismiss?.() !== false) close(null); };
+    const onKey = (e) => { if (e.key === 'Escape') { if (stack) e.stopPropagation(); dismiss(); } };
     const close = (val) => {
       if (stack) { window.removeEventListener('keydown', onKey, true); root.remove(); } else { document.removeEventListener('keydown', onKey); root.innerHTML = ''; }
       resolve(val);
     };
     if (stack) window.addEventListener('keydown', onKey, true); else document.addEventListener('keydown', onKey);
     $$('[data-close]', root).forEach((b) => b.addEventListener('click', () => close(null)));
-    $('.modal-back', root).addEventListener('mousedown', (e) => { if (e.target.classList.contains('modal-back')) close(null); });
+    $('.modal-back', root).addEventListener('mousedown', (e) => { if (e.target.classList.contains('modal-back')) dismiss(); });
     form.addEventListener('submit', async (e) => {
       e.preventDefault();
       if (!onSubmit) return close(null);
@@ -6647,11 +6649,17 @@ function permissionsDialog(u, role, save = null) {
   const blds = sortCode([...state.refs.buildings]);
   const plots = new Set(u.building_ids?.length ? u.building_ids.map(Number) : blds.map((b) => b.id));
   const allPlots = () => blds.every((b) => plots.has(b.id));
+  // التعديلات تبقى في النافذة عند التنقل بين الأقسام، و«حفظ» في الصفحة الأولى يحفظها كلها مرة واحدة
+  const was = { vals: { ...vals }, plots: new Set(plots) };
+  const secEdited = (s) => s.items.some(([k]) => !!vals[k] !== !!was.vals[k]);
+  const plotsEdited = () => blds.some((b) => plots.has(b.id) !== was.plots.has(b.id));
+  const edited = () => PERM_SECTIONS.some(secEdited) || plotsEdited();
+  let cur = null; let goHome = null;
   const sw = (key, on, title, desc) => `<button type="button" class="px-item ${on ? 'on' : ''}" role="switch" aria-checked="${on}" data-sw="${esc(key)}">
     <span class="px-txt"><strong>${esc(title)}</strong>${desc ? `<small>${esc(desc)}</small>` : ''}</span><span class="px-sw" aria-hidden="true"><i></i></span></button>`;
   const allSw = (on) => sw('all', on, t('px_all')).replace('px-item', 'px-item px-all');
-  const secRow = (id, ico, title, sub, on) => `<button type="button" class="px-sec ${on ? 'on' : ''}" data-sec="${id}">
-    <span class="px-ico" aria-hidden="true">${ico}</span><span class="px-txt"><strong>${esc(title)}</strong><small>${esc(sub)}</small></span><span class="px-go" aria-hidden="true">${state.lang === 'ar' ? '‹' : '›'}</span></button>`;
+  const secRow = (id, ico, title, sub, on, ed) => `<button type="button" class="px-sec ${on ? 'on' : ''}" data-sec="${id}">
+    <span class="px-ico" aria-hidden="true">${ico}</span><span class="px-txt"><strong>${esc(title)}${ed ? ` <span class="badge info">${esc(t('px_edited'))}</span>` : ''}</strong><small>${esc(sub)}</small></span><span class="px-go" aria-hidden="true">${state.lang === 'ar' ? '‹' : '›'}</span></button>`;
   const summary = (s) => {
     const act = new Set(perms.active(vals));
     const on = s.items.filter(([k]) => act.has(k)).map(([, title]) => pl(title));
@@ -6660,8 +6668,8 @@ function permissionsDialog(u, role, save = null) {
     return on.length <= 4 ? on.join(sep) : `${on.slice(0, 3).join(sep)} ${t('px_more').replace('{n}', on.length - 3)}`;
   };
   const plotsText = () => (allPlots() ? t('pp_all_plots') : !plots.size ? t('px_no_plots') : blds.filter((b) => plots.has(b.id)).map((b) => nm(b)).join(state.lang === 'ar' ? '، ' : ', '));
-  const home = () => `${PERM_SECTIONS.map((s) => { const x = summary(s); return secRow(s.id, s.ico, pl(s.title), x || t('px_closed'), !!x); }).join('')}
-    ${secRow('plots', '📍', t('px_plots'), plotsText(), plots.size > 0)}
+  const home = () => `${PERM_SECTIONS.map((s) => { const x = summary(s); return secRow(s.id, s.ico, pl(s.title), x || t('px_closed'), !!x, secEdited(s)); }).join('')}
+    ${secRow('plots', '📍', t('px_plots'), plotsText(), plots.size > 0, plotsEdited())}
     <button type="button" class="btn sm px-reset" data-reset>↺ ${esc(t('perm_reset'))} (${esc(t(`role_${role}`))})</button>`;
   const back = (title) => `<button type="button" class="px-back" data-back><span aria-hidden="true">${state.lang === 'ar' ? '→' : '←'}</span> ${esc(title)}</button>`;
   const section = (s) => back(`${s.ico} ${pl(s.title)}`) + allSw(s.items.every(([k]) => vals[k])) + s.items.map(([k, title, desc]) => sw(k, vals[k], pl(title), pl(desc))).join('');
@@ -6669,18 +6677,25 @@ function permissionsDialog(u, role, save = null) {
     ${allSw(allPlots())}${blds.map((b) => sw(`b${b.id}`, plots.has(b.id), nm(b), b.code)).join('')}`;
   return openModal({
     title: `🔐 ${t('permissions')} — ${u.full_name || showLogin(u.email)}`, submitLabel: t('save'),
+    onDismiss: () => { if (cur) { goHome(); return false; } if (!isAdm && edited()) { toast(t('px_unsaved'), true); return false; } return true; },
     body: isAdm ? `<div class="notice">${esc(t('perm_admin_all'))}</div>` : '<div class="px"></div>',
     onOpen: (form) => {
       const box = $('.px', form);
       if (!box) return;
       const show = (html, top = true) => { box.innerHTML = html; if (top) $('.modal-body', form).scrollTop = 0; };
-      let cur = null; let at = 0;
-      const draw = (top) => show(cur === 'plots' ? plotsPage() : cur ? section(PERM_SECTIONS.find((s) => s.id === cur)) : home(), top);
+      let at = 0;
+      const draw = (top) => {
+        // inside a section the button only returns to the list: nothing is saved or closed there
+        $('.modal-foot [type=submit]', form).textContent = t(cur ? 'px_done' : 'save');
+        $('.modal-foot [data-close]', form).hidden = !!cur;
+        show(cur === 'plots' ? plotsPage() : cur ? section(PERM_SECTIONS.find((s) => s.id === cur)) : home(), top);
+      };
+      goHome = () => { const from = cur; cur = null; draw(false); $('.modal-body', form).scrollTop = at; $(`[data-sec="${from}"]`, box)?.focus({ preventScroll: true }); };
       box.addEventListener('click', (e) => {
         const b = e.target.closest('button');
         if (!b) return;
         if (b.dataset.sec) { at = $('.modal-body', form).scrollTop; cur = b.dataset.sec; draw(true); $('[data-back]', box).focus({ preventScroll: true }); return; }
-        if ('back' in b.dataset) { const was = cur; cur = null; draw(false); $('.modal-body', form).scrollTop = at; $(`[data-sec="${was}"]`, box)?.focus({ preventScroll: true }); return; }
+        if ('back' in b.dataset) { goHome(); return; }
         if ('reset' in b.dataset) { vals = perms.values(role, {}); draw(false); toast(t('px_reset_done')); return; }
         const k = b.dataset.sw;
         if (k === 'all') {
@@ -6701,6 +6716,7 @@ function permissionsDialog(u, role, save = null) {
       draw(true);
     },
     onSubmit: async () => {
+      if (cur) { goHome(); return false; }
       if (isAdm) { if (save) await save({ perms: {}, building_ids: [] }); return true; }
       if (blds.length && !plots.size) { toast(t('px_need_plot'), true); return false; }
       const out = { perms: perms.build(role, vals), building_ids: allPlots() ? [] : blds.filter((b) => plots.has(b.id)).map((b) => b.id) };
