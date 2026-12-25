@@ -3483,10 +3483,9 @@ function linesEditorHtml(withPrice, { lineSup = false } = {}) {
     <div class="table-wrap"><table class="lines-table"><thead><tr>
       <th class="ln-col">${esc(t('line_no'))}</th><th style="min-width:${lineSup ? 210 : 240}px">${esc(t('item'))}</th>
       ${lineSup ? `<th style="min-width:150px">${esc(t('line_supplier'))}</th>` : ''}<th style="width:120px">${esc(t('quantity'))}</th><th style="width:110px">${esc(t('unit'))}</th>
-      ${lineSup ? `<th style="width:130px" title="${esc(t('list_price_hint'))}">${esc(t('list_price'))}</th>` : ''}
       ${withPrice ? `<th style="width:130px">${esc(t('unit_price'))}</th><th>${esc(t('price_history'))}</th><th class="num" style="width:110px">${esc(t('total'))}</th>` : ''}<th></th>
     </tr></thead><tbody id="lines"></tbody>
-    ${withPrice ? `<tfoot id="lfoot"><tr><td colspan="${lineSup ? 8 : 6}">${esc(t('total'))}</td><td class="num" id="grand"></td><td></td></tr></tfoot>` : ''}
+    ${withPrice ? `<tfoot id="lfoot"><tr><td colspan="${lineSup ? 7 : 6}">${esc(t('total'))}</td><td class="num" id="grand"></td><td></td></tr></tfoot>` : ''}
     </table></div>
     <button type="button" class="btn sm" id="add-line" style="margin-top:8px">+ ${esc(t('add_line'))}</button>`;
 }
@@ -3517,7 +3516,7 @@ function initLinesEditor(form, withPrice, initial = [], { keepIds = false, lineS
         sums.set(sid, (sums.get(sid) ?? 0) + v);
       });
       $$('#lfoot .sup-sum', form).forEach((x) => x.remove());
-      if (sums.size > 1) $('#lfoot', form).insertAdjacentHTML('afterbegin', [...sums].map(([sid, v]) => `<tr class="sup-sum"><td colspan="8">${esc(t('total'))} — ${esc(supNameOf(sid) || t('no_supplier'))}</td><td class="num">${esc(money(v))}</td><td></td></tr>`).join(''));
+      if (sums.size > 1) $('#lfoot', form).insertAdjacentHTML('afterbegin', [...sums].map(([sid, v]) => `<tr class="sup-sum"><td colspan="7">${esc(t('total'))} — ${esc(supNameOf(sid) || t('no_supplier'))}</td><td class="num">${esc(money(v))}</td><td></td></tr>`).join(''));
     }
   };
   const add = (l = {}) => {
@@ -3528,11 +3527,11 @@ function initLinesEditor(form, withPrice, initial = [], { keepIds = false, lineS
       ${lineSup ? `<td class="lsup"><select name="lsup">${options(activeS().some((x) => x.id === l.supplier_id) || !l.supplier_id ? activeS() : [...activeS(), ...state.refs.suppliers.filter((x) => x.id === l.supplier_id)], { label: (x) => x.name, selected: l.supplier_id, empty: t('sup_same_as_pr') })}</select></td>` : ''}
       <td><input name="lqty" type="number" step="any" min="0" placeholder="${esc(t('quantity'))}" value="${esc(l.quantity ?? '')}"></td>
       <td class="lunit"><select name="lunit">${lineUnitOptions(l.unit || state.refs.items.find((i) => i.id === l.item_id)?.unit)}</select></td>
-      ${lineSup ? `<td class="llist" data-label="${esc(t('list_price'))}"><input name="llist" type="number" step="0.001" min="0" placeholder="${esc(t('comment_optional'))}" value="${esc(l.list_price ?? '')}"></td>` : ''}
       ${withPrice ? `<td><input name="lprice" type="number" step="0.001" min="0" placeholder="${esc(t('unit_price'))}" value="${esc(l.unit_price ?? '')}"></td><td class="lhist"></td><td class="num ltotal"></td>` : ''}
       <td><button type="button" class="btn sm danger" data-rm>✕</button></td>`;
     body.appendChild(tr);
     if (keepIds && l.id) tr.dataset.lid = l.id;
+    if (lineSup && l.list_price != null) tr.dataset.list = l.list_price;   // no longer used; earlier entries are kept as they are
     const recv = Number(l.received_qty || 0);
     if (keepIds && recv > 0) {   // received lines: item fixed, cannot be removed, qty not below received
       $('[name=litem]', tr).disabled = true;
@@ -3573,8 +3572,7 @@ function initLinesEditor(form, withPrice, initial = [], { keepIds = false, lineS
     quantity: Number($('[name=lqty]', tr).value),
     unit: $('[name=lunit]', tr).value || null,
     ...(withPrice ? { unit_price: Number($('[name=lprice]', tr).value || 0) } : {}),
-    // السعر قبل التفاوض (اختياري): منه يُحسب التوفير في تقرير أداء المشتريات
-    ...(lineSup ? { supplier_id: $('[name=lsup]', tr).value ? Number($('[name=lsup]', tr).value) : null, list_price: Number($('[name=llist]', tr).value) || null } : {}),
+    ...(lineSup ? { supplier_id: $('[name=lsup]', tr).value ? Number($('[name=lsup]', tr).value) : null, list_price: tr.dataset.list ? Number(tr.dataset.list) : null } : {}),
   })).filter((l) => l.item_id && l.quantity > 0);
 }
 
@@ -3585,14 +3583,8 @@ const linesComplete = (form) => {
   return !bad;
 };
 
-// the price before negotiation cannot be lower than the agreed price
-const listPriceOk = (lines) => {
-  const bad = lines.find((l) => l.list_price != null && l.list_price < l.unit_price);
-  if (bad) toast(`${t('err_list_price')}: ${nm(itemById(bad.item_id))}`, true);
-  return !bad;
-};
-// saved on an order: what negotiation took off the prices + the supplier discount
-const poSaved = (o) => (o.purchase_order_lines || []).reduce((s2, l) => s2 + (l.list_price == null ? 0 : Math.max(0, Number(l.list_price) - Number(l.unit_price)) * Number(l.quantity)), 0) + Number(o.discount || 0);
+// saved on an order: average supplier offer minus the chosen one (rfq_saving, set in the database) + the supplier discount
+const poSaved = (o) => Number(o.rfq_saving || 0) + Number(o.discount || 0);
 
 // =====================================================================
 //  Purchase requests — approval workflow
@@ -3754,13 +3746,13 @@ function rfqOffers(r) {
     complete: r.rfq_lines.every((l) => price(x, l) != null),
   }));
   const ranked = all.filter((o) => o.complete).sort((a, b) => a.total - b.total || (a.x.delivery_days ?? 999) - (b.x.delivery_days ?? 999));
-  return { all, ranked, best: ranked[0] ?? null, max: ranked.length > 1 ? ranked[ranked.length - 1].total : null };
+  return { all, ranked, best: ranked[0] ?? null, avg: ranked.length > 1 ? ranked.reduce((s, o) => s + o.total, 0) / ranked.length : null };
 }
 const rfqDays = (d) => (d == null ? '—' : d === 0 ? t('dur_same_day') : durText(d * 1440));
 
 // price comparison: winners' podium (complete offers), unit prices with the cheapest per line highlighted, then the saving
 function rfqComparisonHtml(r, canPick) {
-  const { all, ranked, best, max } = rfqOffers(r);
+  const { all, ranked, best, avg } = rfqOffers(r);
   if (!all.length) return `<div class="empty">${esc(t('rfq_no_quotes'))}</div>`;
   const isChosen = (o) => r.chosen_supplier_id === o.x.supplier_id;
   const place = (o, i) => (o ? `<div class="pod-col p${i + 1}">
@@ -3768,9 +3760,10 @@ function rfqComparisonHtml(r, canPick) {
       <h4>${isChosen(o) ? '✓ ' : ''}${esc(o.name)}</h4><strong>${money(o.total)}</strong><small>${esc(t('rfq_deliver'))}: ${esc(rfqDays(o.x.delivery_days))}</small>
       <div class="pod-block" aria-hidden="true"><span>${i + 1}</span></div></div>` : '');
   const target = all.find(isChosen) ?? best;
-  const diff = target?.complete && max != null ? max - target.total : null;
-  const bar = target ? `<div class="rfq-win"><div>${diff > 0 ? `<strong>${esc(t('rfq_saved').replace('{v}', money(diff)))}</strong><small>${esc(t(target === best ? 'rfq_saved_best' : 'rfq_saved_sub'))}</small>`
-      : `<small>${esc(t(max == null ? 'rfq_one_offer' : 'rfq_same_price'))}</small>`}</div>
+  // saved = the average of the complete offers minus the chosen one, as trg_po_rfq_saving stores it on the order
+  const diff = target?.complete && avg != null ? Math.round((avg - target.total) * 1000) / 1000 : null;
+  const bar = target ? `<div class="rfq-win"><div>${diff > 0 ? `<strong>${esc(t('rfq_saved').replace('{v}', money(diff)))}</strong><small>${esc(t(target === best ? 'rfq_saved_best' : 'rfq_saved_sub').replace('{a}', money(avg)))}</small>`
+      : `<small>${esc(t(avg == null ? 'rfq_one_offer' : 'rfq_same_price'))}</small>`}</div>
       ${canPick && target === best ? `<button class="btn rfq-win-btn no-print" data-pick="${best.x.supplier_id}">${esc(t('rfq_pick').replace('{s}', best.name))}</button>` : isChosen(target) ? `<b>✓ ${esc(target.name)}</b>` : ''}</div>` : '';
   const lowest = r.rfq_lines.map((l, i) => { const ps = all.map((o) => o.prices[i]).filter((v) => v != null); return ps.length > 1 ? Math.min(...ps) : null; });
   const ch = (o) => (isChosen(o) ? 'chosen' : '');
@@ -4358,7 +4351,6 @@ async function pageRequestDetail(el, id) {
       try {
         const newLines = getLines();
         if (!newLines.length) throw new Error('NEED_LINES');
-        if (!listPriceOk(newLines)) { b.disabled = false; return; }
         const disc = readDiscount(form, mainTotal());
         if (disc === false) { b.disabled = false; return; }
         const inv = readInvoice(form);
@@ -4493,7 +4485,6 @@ function adminPrForm(r) {
       if (!linesComplete(form)) return false;
       const lines = getLines();
       if (!lines.length) { toast(t('err_NEED_LINES'), true); return false; }
-      if (!listPriceOk(lines)) return false;
       if (!checkPayment(form)) return false;
       if (!(await checkInvoiceDup(form, form.supplier_id.value, 'pr', r.id))) return false;
       await q(sb.rpc('admin_update_pr', {
@@ -5984,9 +5975,9 @@ async function pageReports(el, tab = 'valuation') {
   //   fast = under two working days, medium = two to under three, slow = three or more.
   //   Receipts recorded within SPEED_INSTANT_MIN minutes, or on the approval day without a time, are left out: the approval was
   //   most likely recorded after they came. A request still not received counts as slow once three working days have passed.
-  // Savings: what negotiation and supplier discounts took off, out of the value before them.
+  // Savings: the average supplier offer minus the chosen one + the supplier discount, out of the value before them.
   async function runSpeed(from, to) {
-    let qry = sb.from('purchase_orders').select('id, number, status, created_at, received_at, received_date, warehouse_id, unit_id, discount, suppliers(name), warehouses(name_ar,name_en), purchase_requests!purchase_orders_request_id_fkey(number), purchase_order_lines(quantity,unit_price,list_price)')
+    let qry = sb.from('purchase_orders').select('id, number, status, created_at, received_at, received_date, warehouse_id, unit_id, discount, rfq_saving, suppliers(name), warehouses(name_ar,name_en), purchase_requests!purchase_orders_request_id_fkey(number), purchase_order_lines(quantity,unit_price)')
       .not('request_id', 'is', null).not('status', 'in', '(draft,cancelled)').order('created_at');
     // the period is the approval day, on Kuwait time
     if (from) qry = qry.gte('created_at', `${from}T00:00:00+03:00`);
