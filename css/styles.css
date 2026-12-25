@@ -1333,6 +1333,14 @@ table.rep-modern .rm-pill.off { background: var(--sand-soft); color: var(--muted
 .perf-note { margin: 0 14px 12px; padding: 10px 14px; border-radius: 12px; background: var(--sand-soft); color: var(--muted); font-size: calc(13px * var(--fs, 1)); line-height: 1.7; }
 .perf-note p { margin: 0; } .perf-note p + p { margin-top: 6px; }
 /* أسباب التأخير */
+.late { margin: 0 14px 18px; }
+.late h3 { margin: 6px 0 2px; } .late .hint { margin: 0 0 8px; }
+.late-row { display: grid; grid-template-columns: minmax(120px, 170px) minmax(60px, 1fr) minmax(84px, auto); align-items: center; gap: 6px 14px; padding: 12px 4px; border-top: 1px solid var(--border); break-inside: avoid; }
+.late-row.none { color: var(--muted); } .late-row.none strong, .late-row.none b { font-weight: 500; }
+.late-bar { height: 10px; border-radius: 5px; background: var(--sand-soft); overflow: hidden; }
+.late-bar i { display: block; height: 100%; border-radius: 5px; background: #d99a1c; print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+.late-row > div { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; color: var(--muted); font-size: calc(13px * var(--fs, 1)); }
+.late-row a { padding: 2px 10px; border: 1px solid var(--border); border-radius: 8px; color: var(--text); font-weight: 600; text-decoration: none; } .late-row a:hover { border-color: var(--primary); }
 .rs-why { min-width: 220px; white-space: normal; overflow-wrap: anywhere; } .rs-why p { margin: 0; } .rs-why p + p { margin-top: 4px; color: var(--muted); }
 .delay-form { display: flex; align-items: flex-end; gap: 10px; margin-top: 14px; } .delay-form .field { flex: 1; margin: 0; }
 @media screen and (max-width: 1100px) { .perf { grid-template-columns: 1fr; } }
