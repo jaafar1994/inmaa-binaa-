@@ -6098,9 +6098,9 @@ async function pageReports(el, tab = 'valuation') {
   //   Every received request is rated, however short its time. One received on its submission day without a recorded time is fast
   //   too (it cannot exceed one working day). A request still not received counts as slow once two working days have passed.
   // Requests still in the approvals are included with their running time; they have no savings yet.
-  // Reason for delay: beside the rating of every request over one working day. It names the stage that took longest, then what
-  // was written on the request (return comments and delay notes). Empty for requests the user is not allowed to see.
-  // Delays by party: the same delayed requests, each counted once on the party of its longest stage, so it matches the reasons.
+  // Time at each party: beside the rating of every request, the longest one marked. A request over one working day also says where
+  // it is stopped now and what was written on it (return comments and delay notes). Empty for requests the user cannot see.
+  // Delays by party: each delayed request counted once, on the party that held it longest, plus the average time of every party.
   // Savings: the average supplier offer minus the chosen one + the supplier discount, out of the value before them.
   async function runSpeed(from, to) {
     const PR_EV = 'id, number, status, request_type, purchase_request_events(id, action, to_status, comment, created_at, profiles(full_name))';
@@ -6148,44 +6148,44 @@ async function pageReports(el, tab = 'valuation') {
     const timed = rows.filter((r) => r.done && !r.approx);   // exact times only
     const rateTxt = (r) => (r.rate === 'open' && r.o.pending ? prStatusTxt(r.o.status, r.o.request_type) : t(`rs_r_${r.rate}`));
     const ordered = rows.filter((r) => !r.o.pending);
-    // stage holding the request in each status; working minutes per stage add up to the time of the request
-    const STAGE = { submitted: 'price', returned: 'price', priced: 'gm', prop_approved: 'gm', gm_approved: 'fin', fin_approved: 'final', ordered: 'supply' };
-    const PARTY = { price: 'purch', final: 'purch' };   // both stages are at the purchasing department
-    const STAGES = ['price', 'prop', 'gm', 'fin', 'final', 'supply'];
-    const whyOf = (r) => {
-      if (r.min <= dayMin) return [];
+    // the party holding the request in each status; working minutes per party add up to the time of the request
+    const PARTY = { submitted: 'purch', returned: 'purch', priced: 'gm', prop_approved: 'gm', gm_approved: 'fin', fin_approved: 'purch', ordered: 'supply' };
+    const PARTIES = ['purch', 'prop', 'gm', 'fin', 'supply'];
+    rows.forEach((r) => {
+      r.at = {}; r.why = []; r.now = null; r.party = null;
       const pr = r.o.purchase_requests; const maint = isMaint(pr?.request_type);
       const evs = [...(pr?.purchase_request_events ?? [])].sort((a, b) => a.id - b.id);
       const moves = evs.filter((e) => e.to_status && e.to_status !== 'draft' && e.action !== 'admin_edit');
-      if (!moves.length) return [];
       const end = !r.done ? new Date().toISOString() : r.o.received_at ?? `${r.o.received_date}T${cfg.end}:00+03:00`;
-      const at = {}; let now = null;
+      let stay = 0;
       moves.forEach((e, i) => {
-        const k = maint && e.to_status === 'priced' ? 'prop' : STAGE[e.to_status]; if (!k) return;
-        const m = workDays(e.created_at, moves[i + 1]?.created_at ?? end, cfg) * dayMin;
-        at[k] = (at[k] ?? 0) + m; now = { k, m };
+        const k = maint && e.to_status === 'priced' ? 'prop' : PARTY[e.to_status]; if (!k) return;
+        if (k === 'supply' && r.approx && !r.min) return;   // received the same day at an unknown time
+        stay = workDays(e.created_at, moves[i + 1]?.created_at ?? end, cfg) * dayMin;
+        r.at[k] = (r.at[k] ?? 0) + stay; r.now = k;
       });
-      if (!now) return [];
-      const top = STAGES.reduce((a, k) => ((at[k] ?? 0) > (at[a] ?? 0) ? k : a), now.k);
-      r.party = PARTY[top] ?? top; r.held = at[top];
-      const why = [];
-      if (r.done || top !== now.k) why.push(fill(`rs_why_${top}`, { d: span(at[top]) }));
-      if (!r.done) why.push(fill('rs_why_now', { s: t(`rs_st_${now.k}`), d: span(now.m) }));
+      if (!r.now) return;
+      if (r.done) r.now = null;
+      r.party = PARTIES.reduce((a, k) => ((r.at[k] ?? 0) > (r.at[a] ?? 0) ? k : a));
+      if (r.min <= dayMin) return;
+      if (r.now) r.why.push(fill('rs_why_now', { s: t(`rs_st_${r.now}`), d: span(stay) }));
       evs.forEach((e) => {
-        if (e.comment && /_return$/.test(e.action)) why.push(fill('rs_why_returned', { c: e.comment }));
-        if (e.comment && e.action === 'delay_note') why.push(fill('rs_why_note', { u: e.profiles?.full_name || '—', c: e.comment }));
+        if (e.comment && /_return$/.test(e.action)) r.why.push(fill('rs_why_returned', { c: e.comment }));
+        if (e.comment && e.action === 'delay_note') r.why.push(fill('rs_why_note', { u: e.profiles?.full_name || '—', c: e.comment }));
       });
-      return why;
-    };
-    rows.forEach((r) => { r.why = whyOf(r); });
+    });
+    const stays = (r) => PARTIES.filter((k) => r.at[k] >= 1).map((k) => ({ k, txt: `${t(`rs_st_${k}`)}: ${span(r.at[k])}` }));
+    const staysTxt = (r) => stays(r).map((x) => x.txt).join(' · ');
     const late = rows.filter((r) => r.min > dayMin);
-    const parties = ['purch', 'prop', 'gm', 'fin', 'supply', 'na'].map((k) => {
+    // average: over the requests that have left the party
+    const parties = [...PARTIES, 'na'].map((k) => {
       const list = late.filter((r) => (r.party ?? 'na') === k);
-      return { k, name: t(`rs_st_${k}`), list, held: list.reduce((s2, r) => s2 + (r.held ?? 0), 0) };
-    }).filter((p) => p.k !== 'na' || p.list.length).sort((a, b) => b.list.length - a.list.length || b.held - a.held);
+      const left = rows.filter((r) => r.at[k] != null && r.now !== k);
+      return { k, name: t(`rs_st_${k}`), list, avg: left.length ? left.reduce((s2, r) => s2 + r.at[k], 0) / left.length : null };
+    }).filter((p) => p.k !== 'na' || p.list.length).sort((a, b) => b.list.length - a.list.length || (b.avg ?? 0) - (a.avg ?? 0));
     const reqs = (n) => { const [none, one, two, few, many] = t('rs_reqs').split('|'); return n === 0 ? none : n === 1 ? one : n === 2 ? two : `${num(n, 0)} ${n % 100 >= 3 && n % 100 <= 10 ? few : many}`; };
     const numbers = (p) => p.list.map((r) => r.o.purchase_requests?.number ?? r.o.number).join('، ');
-    const heldTxt = (p) => (p.held ? span(p.held) : '');
+    const avgTxt = (p) => (p.avg == null ? '—' : span(p.avg));
     const avg = timed.length ? span(timed.reduce((s2, r) => s2 + r.min, 0) / timed.length) : '—';
     const saved = rows.reduce((s2, r) => s2 + r.saved, 0);
     const before = rows.reduce((s2, r) => s2 + r.before, 0);
@@ -6209,7 +6209,7 @@ async function pageReports(el, tab = 'valuation') {
           <dl>${facts.map(([k, x, dot]) => `<div><dt>${dot ? `<i class="${dot}"></i>` : ''}${esc(k)}</dt><dd>${esc(x)}</dd></div>`).join('')}</dl></div></section>`;
     };
     const tbl = table([t('request_doc'), t('rs_rate'), t('rs_why'), t('rs_time'), t('supplier'), t('rs_place'), t('rs_submitted'), t('rs_received'), t('rs_saved')],
-      rows.map((r) => [r.o.purchase_requests?.number ?? r.o.number, rateTxt(r), r.why.join(' — '), txt(r), r.o.suppliers?.name ?? '', place(r.o),
+      rows.map((r) => [r.o.purchase_requests?.number ?? r.o.number, rateTxt(r), [staysTxt(r), ...r.why].filter(Boolean).join(' — '), txt(r), r.o.suppliers?.name ?? '', place(r.o),
         { v: xlDate(r.o.requested_at), d: dt(r.o.requested_at, true) }, !r.done ? '' : { v: r.o.received_at ? xlDate(r.o.received_at) : r.o.received_date, d: poRecvDt(r.o) },
         { v: Number(r.saved.toFixed(3)), d: r.saved > 0 ? `${num(r.saved)} (${pctTxt((r.saved / r.before) * 100, 1)})` : '0' }]), [8],
       [t('total'), '', '', '', '', '', '', '', money(saved)]);
@@ -6219,29 +6219,28 @@ async function pageReports(el, tab = 'valuation') {
         ${card('save', t('rs_save'), [pctTxt(save, 1)], [['', save]], saveRule, [[t('rs_saved_kpi'), money(saved)], [t('rs_saved_n'), `${num(ordered.filter((r) => r.saved > 0).length)} / ${num(ordered.length)}`]])}
       </div><div class="perf-note"><p>${esc(dayRule)}</p><p>${esc(t('rs_save_src'))}</p></div>` : ''}
       ${rows.length ? `<section class="late"><h3>${esc(t('rs_late'))}</h3><p class="hint">${esc(late.length ? fill('rs_late_hint', { n: num(late.length, 0), t: num(rows.length, 0) }) : t('rs_late_none'))}</p>
-        ${late.length ? parties.map((p) => `<div class="late-row${p.list.length ? '' : ' none'}">
-          <strong>${esc(p.name)}</strong><span class="late-bar" aria-hidden="true"><i style="width:${((p.list.length / late.length) * 100).toFixed(1)}%"></i></span><b>${esc(reqs(p.list.length))}</b>
-          ${p.list.length ? `<div>${p.held ? `<span>${esc(t('rs_late_time'))}: ${esc(heldTxt(p))}</span>` : ''}${p.list.map((r) => { const pr = r.o.purchase_requests; return `<a href="${pr ? prPath(pr.request_type, pr.id) : `#/orders/${r.o.id}`}">${esc(pr?.number ?? r.o.number)}</a>`; }).join('')}</div>` : ''}</div>`).join('') : ''}</section>` : ''}
+        ${parties.map((p) => `<div class="late-row${p.list.length ? '' : ' none'}">
+          <strong>${esc(p.name)}</strong><span class="late-bar" aria-hidden="true"><i style="width:${((p.list.length / (late.length || 1)) * 100).toFixed(1)}%"></i></span><b>${esc(reqs(p.list.length))}</b>
+          <div><span>${esc(t('rs_late_avg'))}: ${esc(avgTxt(p))}</span>${p.list.map((r) => { const pr = r.o.purchase_requests; return `<a href="${pr ? prPath(pr.request_type, pr.id) : `#/orders/${r.o.id}`}">${esc(pr?.number ?? r.o.number)}</a>`; }).join('')}</div></div>`).join('')}</section>` : ''}
       <div id="perf-rows">${tbl}</div>`;
     // PDF: the reason goes under its request at full width, so it is never cut
     if (rows.length) {
       const pt = pdfTabs[0]; const drop = (x) => x.filter((_, i) => i !== 2);
-      pdfTabs[0] = { ...pt, cols: drop(pt.cols), rows: pt.rows.map(drop), foot: drop(pt.foot), subs: rows.map((r) => r.why) };
-      if (late.length) {
-        pdfTabs.push({ title: t('rs_late'), cols: [[t('rs_party'), 0.3, 'start'], [t('rs_late_n'), 0.3, 'start'], [t('rs_late_time'), 0.4, 'start']],
-          rows: parties.map((p) => [p.name, reqs(p.list.length), heldTxt(p)]), subs: parties.map((p) => (p.list.length ? [numbers(p)] : [])) });
-      }
+      pdfTabs[0] = { ...pt, cols: drop(pt.cols), rows: pt.rows.map(drop), foot: drop(pt.foot), subs: rows.map((r) => [staysTxt(r), ...r.why].filter(Boolean)) };
+      pdfTabs.push({ title: t('rs_late'), cols: [[t('rs_party'), 0.3, 'start'], [t('rs_late_n'), 0.3, 'start'], [t('rs_late_avg'), 0.4, 'start']],
+        rows: parties.map((p) => [p.name, reqs(p.list.length), avgTxt(p)]), subs: parties.map((p) => (p.list.length ? [numbers(p)] : [])) });
     }
     pdfMeta = rows.length ? [[t('rs_speed'), speedTxt], [t('rs_save'), pctTxt(save, 1)], [t('rs_avg'), avg]] : [];
     // Excel: the time also in hours, so it can be sorted and averaged; the two ratings under the table
     csv = { headers: [...csv.headers, t('rs_hours')], rows: [...csv.rows.map((c, i) => [...c, !rows[i].done ? '' : Number((rows[i].min / 60).toFixed(2))]),
       ...(rows.length ? [[''], [t('rs_speed'), speedTxt, t('rs_speed_rule')], [dayRule], [t('rs_save'), pctTxt(save, 1), saveRule], [t('rs_save_src')]] : []),
-      ...(late.length ? [[''], [t('rs_late')], [t('rs_party'), t('rs_late_n'), t('rs_late_time'), t('request_doc')], ...parties.map((p) => [p.name, p.list.length, heldTxt(p), numbers(p)])] : [])] };
+      ...(rows.length ? [[''], [t('rs_late')], [t('rs_party'), t('rs_late_n'), t('rs_late_avg'), t('request_doc')], ...parties.map((p) => [p.name, p.list.length, avgTxt(p), numbers(p)])] : [])] };
     $$('#perf-rows tbody tr', el).forEach((tr, i) => {
       const r = rows[i]; if (!r) return;
       tr.children[1].innerHTML = `<span class="rm-pill ${RATE_CLS[r.rate] ?? 'off'}">${esc(rateTxt(r))}</span>`;
       tr.children[2].className = 'rs-why';
-      tr.children[2].innerHTML = r.why.length ? `<div>${r.why.map((w) => `<p>${esc(w)}</p>`).join('')}</div>` : '';
+      const st = stays(r);
+      tr.children[2].innerHTML = st.length || r.why.length ? `<div>${st.length ? `<p class="stays">${st.map((x) => `<span class="${x.k === r.party ? `top ${r.min > dayMin ? 'held' : ''}` : ''}">${esc(x.txt)}</span>`).join('')}</p>` : ''}${r.why.map((w) => `<p>${esc(w)}</p>`).join('')}</div>` : '';
       tr.style.cursor = 'pointer'; tr.onclick = () => { location.hash = r.o.pending ? prPath(r.o.request_type, r.o.id) : `#/orders/${r.o.id}`; };
     });
   }
