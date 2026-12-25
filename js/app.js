@@ -6100,6 +6100,7 @@ async function pageReports(el, tab = 'valuation') {
   // Requests still in the approvals are included with their running time; they have no savings yet.
   // Reason for delay: beside the rating of every request over one working day. It names the stage that took longest, then what
   // was written on the request (return comments and delay notes). Empty for requests the user is not allowed to see.
+  // Delays by party: the same delayed requests, each counted once on the party of its longest stage, so it matches the reasons.
   // Savings: the average supplier offer minus the chosen one + the supplier discount, out of the value before them.
   async function runSpeed(from, to) {
     const PR_EV = 'id, number, status, request_type, purchase_request_events(id, action, to_status, comment, created_at, profiles(full_name))';
@@ -6149,6 +6150,7 @@ async function pageReports(el, tab = 'valuation') {
     const ordered = rows.filter((r) => !r.o.pending);
     // stage holding the request in each status; working minutes per stage add up to the time of the request
     const STAGE = { submitted: 'price', returned: 'price', priced: 'gm', prop_approved: 'gm', gm_approved: 'fin', fin_approved: 'final', ordered: 'supply' };
+    const PARTY = { price: 'purch', final: 'purch' };   // both stages are at the purchasing department
     const STAGES = ['price', 'prop', 'gm', 'fin', 'final', 'supply'];
     const whyOf = (r) => {
       if (r.min <= dayMin) return [];
@@ -6165,6 +6167,7 @@ async function pageReports(el, tab = 'valuation') {
       });
       if (!now) return [];
       const top = STAGES.reduce((a, k) => ((at[k] ?? 0) > (at[a] ?? 0) ? k : a), now.k);
+      r.party = PARTY[top] ?? top; r.held = at[top];
       const why = [];
       if (r.done || top !== now.k) why.push(fill(`rs_why_${top}`, { d: span(at[top]) }));
       if (!r.done) why.push(fill('rs_why_now', { s: t(`rs_st_${now.k}`), d: span(now.m) }));
@@ -6175,6 +6178,14 @@ async function pageReports(el, tab = 'valuation') {
       return why;
     };
     rows.forEach((r) => { r.why = whyOf(r); });
+    const late = rows.filter((r) => r.min > dayMin);
+    const parties = ['purch', 'prop', 'gm', 'fin', 'supply', 'na'].map((k) => {
+      const list = late.filter((r) => (r.party ?? 'na') === k);
+      return { k, name: t(`rs_st_${k}`), list, held: list.reduce((s2, r) => s2 + (r.held ?? 0), 0) };
+    }).filter((p) => p.k !== 'na' || p.list.length).sort((a, b) => b.list.length - a.list.length || b.held - a.held);
+    const reqs = (n) => { const [none, one, two, few, many] = t('rs_reqs').split('|'); return n === 0 ? none : n === 1 ? one : n === 2 ? two : `${num(n, 0)} ${n % 100 >= 3 && n % 100 <= 10 ? few : many}`; };
+    const numbers = (p) => p.list.map((r) => r.o.purchase_requests?.number ?? r.o.number).join('، ');
+    const heldTxt = (p) => (p.held ? span(p.held) : '');
     const avg = timed.length ? span(timed.reduce((s2, r) => s2 + r.min, 0) / timed.length) : '—';
     const saved = rows.reduce((s2, r) => s2 + r.saved, 0);
     const before = rows.reduce((s2, r) => s2 + r.before, 0);
@@ -6207,16 +6218,25 @@ async function pageReports(el, tab = 'valuation') {
         ${card('speed', t('rs_speed'), [pctTxt(share('fast'), 0), t('rs_r_fast')], CATS.map((k) => [k, share(k)]), t('rs_speed_rule'), [...CATS.map((k) => [t(`rs_r_${k}`), `${num(count(k))} (${pctTxt(share(k), 0)})`, k]), [t('rs_avg'), avg]])}
         ${card('save', t('rs_save'), [pctTxt(save, 1)], [['', save]], saveRule, [[t('rs_saved_kpi'), money(saved)], [t('rs_saved_n'), `${num(ordered.filter((r) => r.saved > 0).length)} / ${num(ordered.length)}`]])}
       </div><div class="perf-note"><p>${esc(dayRule)}</p><p>${esc(t('rs_save_src'))}</p></div>` : ''}
+      ${rows.length ? `<section class="late"><h3>${esc(t('rs_late'))}</h3><p class="hint">${esc(late.length ? fill('rs_late_hint', { n: num(late.length, 0), t: num(rows.length, 0) }) : t('rs_late_none'))}</p>
+        ${late.length ? parties.map((p) => `<div class="late-row${p.list.length ? '' : ' none'}">
+          <strong>${esc(p.name)}</strong><span class="late-bar" aria-hidden="true"><i style="width:${((p.list.length / late.length) * 100).toFixed(1)}%"></i></span><b>${esc(reqs(p.list.length))}</b>
+          ${p.list.length ? `<div>${p.held ? `<span>${esc(t('rs_late_time'))}: ${esc(heldTxt(p))}</span>` : ''}${p.list.map((r) => { const pr = r.o.purchase_requests; return `<a href="${pr ? prPath(pr.request_type, pr.id) : `#/orders/${r.o.id}`}">${esc(pr?.number ?? r.o.number)}</a>`; }).join('')}</div>` : ''}</div>`).join('') : ''}</section>` : ''}
       <div id="perf-rows">${tbl}</div>`;
     // PDF: the reason goes under its request at full width, so it is never cut
     if (rows.length) {
       const pt = pdfTabs[0]; const drop = (x) => x.filter((_, i) => i !== 2);
       pdfTabs[0] = { ...pt, cols: drop(pt.cols), rows: pt.rows.map(drop), foot: drop(pt.foot), subs: rows.map((r) => r.why) };
+      if (late.length) {
+        pdfTabs.push({ title: t('rs_late'), cols: [[t('rs_party'), 0.3, 'start'], [t('rs_late_n'), 0.3, 'start'], [t('rs_late_time'), 0.4, 'start']],
+          rows: parties.map((p) => [p.name, reqs(p.list.length), heldTxt(p)]), subs: parties.map((p) => (p.list.length ? [numbers(p)] : [])) });
+      }
     }
     pdfMeta = rows.length ? [[t('rs_speed'), speedTxt], [t('rs_save'), pctTxt(save, 1)], [t('rs_avg'), avg]] : [];
     // Excel: the time also in hours, so it can be sorted and averaged; the two ratings under the table
     csv = { headers: [...csv.headers, t('rs_hours')], rows: [...csv.rows.map((c, i) => [...c, !rows[i].done ? '' : Number((rows[i].min / 60).toFixed(2))]),
-      ...(rows.length ? [[''], [t('rs_speed'), speedTxt, t('rs_speed_rule')], [dayRule], [t('rs_save'), pctTxt(save, 1), saveRule], [t('rs_save_src')]] : [])] };
+      ...(rows.length ? [[''], [t('rs_speed'), speedTxt, t('rs_speed_rule')], [dayRule], [t('rs_save'), pctTxt(save, 1), saveRule], [t('rs_save_src')]] : []),
+      ...(late.length ? [[''], [t('rs_late')], [t('rs_party'), t('rs_late_n'), t('rs_late_time'), t('request_doc')], ...parties.map((p) => [p.name, p.list.length, heldTxt(p), numbers(p)])] : [])] };
     $$('#perf-rows tbody tr', el).forEach((tr, i) => {
       const r = rows[i]; if (!r) return;
       tr.children[1].innerHTML = `<span class="rm-pill ${RATE_CLS[r.rate] ?? 'off'}">${esc(rateTxt(r))}</span>`;
