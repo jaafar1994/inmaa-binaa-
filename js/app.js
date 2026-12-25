@@ -4828,9 +4828,18 @@ async function renderDocPdf(spec) {
   });
   y += 20 + Math.ceil(spec.meta.length / 2) * 62 + 24;
 
-  // one table: { title, cols: [[label, widthFraction|null, align]], rows, foot }; null widths are fitted to the content
+  const wrap = (s, size, max) => {
+    ctx.font = `500 ${size}px ${F}`;
+    return String(s).split(/\s+/).reduce((out, w) => {
+      const last = out[out.length - 1];
+      if (last && ctx.measureText(`${last} ${w}`).width <= max) out[out.length - 1] = `${last} ${w}`; else out.push(w);
+      return out;
+    }, []);
+  };
+  // one table: { title, cols: [[label, widthFraction|null, align]], rows, foot, subs }; null widths are fitted to the content
+  // subs: for each row, the lines written under it from the second column to the end of the table
   const FS = spec.fontSize ?? 20; const HS = Math.max(FS - 2, 13);
-  const drawTable = ({ title, cols: cols0, rows, foot }) => {
+  const drawTable = ({ title, cols: cols0, rows, foot, subs }) => {
     if (title) {
       if (y + 140 > LIMIT) { newPage(); y += 30; }
       y += 16; text(title, M, y + 22, { size: 24, weight: 800, color: NAVY, font: FB }); y += 40;
@@ -4857,8 +4866,9 @@ async function renderDocPdf(spec) {
     head();
     const RH = spec.rowHeight ?? (FS >= 20 ? 48 : 42);
     if (!rows.length) { text(t('no_data'), M + 10, y + 34, { size: FS, color: MUTED }); y += RH; }
-    rows.forEach((vals) => {
-      if (y + RH > LIMIT - 60) { newPage(); y += 30; head(); }
+    rows.forEach((vals, n) => {
+      const sub = (subs?.[n] ?? []).flatMap((x) => wrap(x, FS, M + CW - cellX(1) - 10)); const SL = FS + 12;
+      if (y + RH + sub.length * SL > LIMIT - 60) { newPage(); y += 30; head(); }
       vals.forEach((v, k) => text(v, cellX(k), y + RH / 2 + 8, { size: FS, weight: k === 0 ? 700 : 500, color: k === 0 ? NAVY : INK, align: cols[k][2], max: cols[k][1] * CW - 20 }));
       // empty cells to be filled by hand get a dotted line
       vals.forEach((v, k) => {
@@ -4867,7 +4877,9 @@ async function renderDocPdf(spec) {
         ctx.setLineDash([3, 4]); ctx.strokeStyle = '#b9a77f'; ctx.lineWidth = 1; ctx.beginPath();
         ctx.moveTo(rtl ? PW - x1 : x0, y + RH - 12); ctx.lineTo(rtl ? PW - x0 : x1, y + RH - 12); ctx.stroke(); ctx.setLineDash([]);
       });
-      y += RH; hline(y, '#ece3d2', 1);
+      y += RH;
+      sub.forEach((x) => { text(x, cellX(1), y + FS - 4, { size: FS, color: MUTED, max: M + CW - cellX(1) - 10 }); y += SL; });
+      hline(y, '#ece3d2', 1);
     });
     if (foot && rows.length) {
       if (y + RH > LIMIT) { newPage(); y += 30; }
@@ -5988,8 +6000,8 @@ async function pageReports(el, tab = 'valuation') {
   //   Receipts recorded within SPEED_INSTANT_MIN minutes (clock time), or on the submission day without a time, are left out: the
   //   request was most likely recorded after they came. A request still not received counts as slow once two working days have passed.
   // Requests still in the approvals are included with their running time; they have no savings yet.
-  // Delays: every request over one working day, with the time spent at each stage. The reason is the longest stage, plus what
-  // was written on the request (return comments and delay notes). Hidden for requests the user is not allowed to see.
+  // Reason for delay: beside the rating of every request over one working day. It names the stage that took longest, then what
+  // was written on the request (return comments and delay notes). Empty for requests the user is not allowed to see.
   // Savings: the average supplier offer minus the chosen one + the supplier discount, out of the value before them.
   async function runSpeed(from, to) {
     const PR_EV = 'id, number, status, request_type, purchase_request_events(id, action, to_status, comment, created_at, profiles(full_name))';
@@ -6039,11 +6051,12 @@ async function pageReports(el, tab = 'valuation') {
     // stage holding the request in each status; working minutes per stage add up to the time of the request
     const STAGE = { submitted: 'price', returned: 'price', priced: 'gm', prop_approved: 'gm', gm_approved: 'fin', fin_approved: 'final', ordered: 'supply' };
     const STAGES = ['price', 'prop', 'gm', 'fin', 'final', 'supply'];
-    const delays = rows.filter((r) => r.rate !== 'skip' && r.min > dayMin).map((r) => {
+    const whyOf = (r) => {
+      if (r.rate === 'skip' || r.min <= dayMin) return [];
       const pr = r.o.purchase_requests; const maint = isMaint(pr?.request_type);
       const evs = [...(pr?.purchase_request_events ?? [])].sort((a, b) => a.id - b.id);
       const moves = evs.filter((e) => e.to_status && e.to_status !== 'draft' && e.action !== 'admin_edit');
-      if (!moves.length) return null;
+      if (!moves.length) return [];
       const end = !r.done ? new Date().toISOString() : r.o.received_at ?? `${r.o.received_date}T${cfg.end}:00+03:00`;
       const at = {}; let now = null;
       moves.forEach((e, i) => {
@@ -6051,16 +6064,18 @@ async function pageReports(el, tab = 'valuation') {
         const m = workDays(e.created_at, moves[i + 1]?.created_at ?? end, cfg) * dayMin;
         at[k] = (at[k] ?? 0) + m; now = { k, m };
       });
+      if (!now) return [];
       const top = STAGES.reduce((a, k) => ((at[k] ?? 0) > (at[a] ?? 0) ? k : a), now.k);
       const why = [];
-      if (r.done || top !== now.k) why.push(fill(`rs_why_${top}`, { d: hours(at[top]), t: hours(r.min) }));
+      if (r.done || top !== now.k) why.push(fill(`rs_why_${top}`, { d: hours(at[top]) }));
       if (!r.done) why.push(fill('rs_why_now', { s: t(`rs_st_${now.k}`), d: hours(now.m) }));
       evs.forEach((e) => {
         if (e.comment && /_return$/.test(e.action)) why.push(fill('rs_why_returned', { c: e.comment }));
         if (e.comment && e.action === 'delay_note') why.push(fill('rs_why_note', { u: e.profiles?.full_name || '—', c: e.comment }));
       });
-      return { r, pr, at, top, why };
-    }).filter(Boolean);
+      return why;
+    };
+    rows.forEach((r) => { r.why = whyOf(r); });
     const avg = timed.length ? hours(timed.reduce((s2, r) => s2 + r.min, 0) / timed.length) : '—';
     const saved = rows.reduce((s2, r) => s2 + r.saved, 0);
     const before = rows.reduce((s2, r) => s2 + r.before, 0);
@@ -6084,39 +6099,31 @@ async function pageReports(el, tab = 'valuation') {
         <div class="perf-body"><h3>${esc(title)}</h3><p>${esc(rule)}</p>
           <dl>${facts.map(([k, x, dot]) => `<div><dt>${dot ? `<i class="${dot}"></i>` : ''}${esc(k)}</dt><dd>${esc(x)}</dd></div>`).join('')}</dl></div></section>`;
     };
-    const tbl = table([t('request_doc'), t('supplier'), t('rs_place'), t('rs_submitted'), t('rs_received'), t('rs_time'), t('rs_rate'), t('rs_saved')],
-      rows.map((r) => [r.o.purchase_requests?.number ?? r.o.number, r.o.suppliers?.name ?? '', place(r.o),
+    const tbl = table([t('request_doc'), t('rs_rate'), t('rs_why'), t('rs_time'), t('supplier'), t('rs_place'), t('rs_submitted'), t('rs_received'), t('rs_saved')],
+      rows.map((r) => [r.o.purchase_requests?.number ?? r.o.number, rateTxt(r), r.why.join(' — '), txt(r), r.o.suppliers?.name ?? '', place(r.o),
         { v: xlDate(r.o.requested_at), d: dt(r.o.requested_at, true) }, !r.done ? '' : { v: r.o.received_at ? xlDate(r.o.received_at) : r.o.received_date, d: poRecvDt(r.o) },
-        txt(r), rateTxt(r), { v: Number(r.saved.toFixed(3)), d: r.saved > 0 ? `${num(r.saved)} (${pctTxt((r.saved / r.before) * 100, 1)})` : '0' }]), [7],
-      [t('total'), '', '', '', '', '', '', money(saved)]);
+        { v: Number(r.saved.toFixed(3)), d: r.saved > 0 ? `${num(r.saved)} (${pctTxt((r.saved / r.before) * 100, 1)})` : '0' }]), [8],
+      [t('total'), '', '', '', '', '', '', '', money(saved)]);
     $('#rep', el).innerHTML = `<div class="rep-sub">${esc(from ? dt(from) : '…')} – ${esc(to ? dt(to) : '…')}</div>
       ${rows.length ? `<div class="perf">
         ${card('speed', t('rs_speed'), [pctTxt(share('fast'), 0), t('rs_r_fast')], CATS.map((k) => [k, share(k)]), t('rs_speed_rule'), [...CATS.map((k) => [t(`rs_r_${k}`), `${num(count(k))} (${pctTxt(share(k), 0)})`, k]), [t('rs_avg'), avg]])}
         ${card('save', t('rs_save'), [pctTxt(save, 1)], [['', save]], saveRule, [[t('rs_saved_kpi'), money(saved)], [t('rs_saved_n'), `${num(ordered.filter((r) => r.saved > 0).length)} / ${num(ordered.length)}`]])}
       </div><div class="perf-note"><p>${esc(dayRule)}</p><p>${esc(t('rs_save_src'))}</p>${skipNote ? `<p>${esc(skipNote)}</p>` : ''}</div>` : ''}
-      ${rows.length ? `<section class="delays"><h3>${esc(t('rs_delays'))}</h3><p class="hint">${esc(t(delays.length ? 'rs_delays_hint' : 'rs_delays_none'))}</p>
-        ${delays.map(({ r, pr, at, top, why }) => `<a class="delay ${r.rate}" href="${prPath(pr.request_type, pr.id)}">
-          <div class="delay-head"><strong>${esc(pr.number)}</strong><span class="rm-pill ${RATE_CLS[r.rate] ?? 'off'}">${esc(rateTxt(r))}</span><span class="muted">${esc(txt(r))}</span></div>
-          ${why.map((w, i) => (i ? `<p>${esc(w)}</p>` : `<p class="delay-why">${esc(w)}</p>`)).join('')}
-          <div class="delay-bar" aria-hidden="true">${STAGES.filter((k) => at[k] > 0).map((k) => `<i class="${k === top ? 'top' : ''}" style="flex-grow:${Math.max(at[k], 1).toFixed(1)}"></i>`).join('')}</div>
-          <div class="delay-stages">${STAGES.filter((k) => at[k] != null).map((k) => `<span class="${k === top ? 'top' : ''}">${esc(t(`rs_st_${k}`))}: <b>${esc(hours(at[k]))}</b></span>`).join('')}</div></a>`).join('')}</section>` : ''}
       <div id="perf-rows">${tbl}</div>`;
-    // the same reasons under the main table in the PDF and in Excel
-    const hhmm = (m) => (m == null ? '' : `${Math.floor(m / 60)}:${String(Math.floor(m % 60)).padStart(2, '0')}`);
-    const shown = STAGES.filter((k) => delays.some((d) => d.at[k] != null));
-    const delayHead = [t('request_doc'), t('rs_rate'), ...shown.map((k) => t(`rs_st_${k}`))];
-    if (delays.length) {
-      pdfTabs.push({ title: t('rs_delays'), cols: delayHead.map((h) => [h, null, 'start']), rows: delays.map((d) => [d.pr.number, rateTxt(d.r), ...shown.map((k) => hhmm(d.at[k]))]) });
-      pdfTabs.push({ title: '', cols: [[t('request_doc'), 0.17, 'start'], [t('rs_why'), 0.83, 'start']], rows: delays.flatMap((d) => d.why.map((w, i) => [i ? '' : d.pr.number, w])) });
+    // PDF: the reason goes under its request at full width, so it is never cut
+    if (rows.length) {
+      const pt = pdfTabs[0]; const drop = (x) => x.filter((_, i) => i !== 2);
+      pdfTabs[0] = { ...pt, cols: drop(pt.cols), rows: pt.rows.map(drop), foot: drop(pt.foot), subs: rows.map((r) => r.why) };
     }
     pdfMeta = rows.length ? [[t('rs_speed'), speedTxt], [t('rs_save'), pctTxt(save, 1)], [t('rs_avg'), avg]] : [];
     // Excel: the time also in hours, so it can be sorted and averaged; the two ratings under the table
     csv = { headers: [...csv.headers, t('rs_hours')], rows: [...csv.rows.map((c, i) => [...c, !rows[i].done ? '' : Number((rows[i].min / 60).toFixed(2))]),
-      ...(rows.length ? [[''], [t('rs_speed'), speedTxt, t('rs_speed_rule')], [dayRule], [t('rs_save'), pctTxt(save, 1), saveRule], [t('rs_save_src')], ...(skipNote ? [[skipNote]] : [])] : []),
-      ...(delays.length ? [[''], [t('rs_delays')], [...delayHead, t('rs_why')], ...delays.map((d) => [d.pr.number, rateTxt(d.r), ...shown.map((k) => hhmm(d.at[k])), d.why.join(' — ')])] : [])] };
+      ...(rows.length ? [[''], [t('rs_speed'), speedTxt, t('rs_speed_rule')], [dayRule], [t('rs_save'), pctTxt(save, 1), saveRule], [t('rs_save_src')], ...(skipNote ? [[skipNote]] : [])] : [])] };
     $$('#perf-rows tbody tr', el).forEach((tr, i) => {
       const r = rows[i]; if (!r) return;
-      tr.children[6].innerHTML = `<span class="rm-pill ${RATE_CLS[r.rate] ?? 'off'}">${esc(rateTxt(r))}</span>`;
+      tr.children[1].innerHTML = `<span class="rm-pill ${RATE_CLS[r.rate] ?? 'off'}">${esc(rateTxt(r))}</span>`;
+      tr.children[2].className = 'rs-why';
+      tr.children[2].innerHTML = r.why.length ? `<div>${r.why.map((w) => `<p>${esc(w)}</p>`).join('')}</div>` : '';
       tr.style.cursor = 'pointer'; tr.onclick = () => { location.hash = r.o.pending ? prPath(r.o.request_type, r.o.id) : `#/orders/${r.o.id}`; };
     });
   }

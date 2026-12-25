@@ -1333,18 +1333,7 @@ table.rep-modern .rm-pill.off { background: var(--sand-soft); color: var(--muted
 .perf-note { margin: 0 14px 12px; padding: 10px 14px; border-radius: 12px; background: var(--sand-soft); color: var(--muted); font-size: calc(13px * var(--fs, 1)); line-height: 1.7; }
 .perf-note p { margin: 0; } .perf-note p + p { margin-top: 6px; }
 /* أسباب التأخير */
-.delays { margin: 0 14px 16px; }
-.delays h3 { margin: 6px 0 2px; } .delays .hint { margin: 0 0 10px; }
-.delay { display: block; padding: 14px 16px; margin-bottom: 10px; border: 1px solid var(--border); border-radius: 14px; background: var(--surface); color: var(--text); text-decoration: none; break-inside: avoid; }
-.delay:hover { border-color: var(--primary); }
-.delay-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
-.delay p { margin: 6px 0 0; color: var(--muted); overflow-wrap: anywhere; } .delay p.delay-why { color: var(--text); font-weight: 700; }
-.delay .rm-pill { padding: 3px 12px; border-radius: 999px; font-weight: 700; font-size: calc(13px * var(--fs, 1)); background: var(--sand-soft); color: var(--muted); }
-.delay .rm-pill.mid { background: #fdf1d6; color: #7a5208; } .delay .rm-pill.due { background: #fdecee; color: #a30d1e; }
-html[data-theme="dark"] .delay .rm-pill.mid { background: #3d2f10; color: #f0c56a; } html[data-theme="dark"] .delay .rm-pill.due { background: #3a1419; color: #f29aa4; }
-.delay-bar { display: flex; gap: 2px; height: 10px; margin: 12px 0 8px; }
-.delay-bar i { flex: 1 1 0; min-width: 3px; border-radius: 3px; background: var(--border); } .delay-bar i.top { background: #d99a1c; } .delay.slow .delay-bar i.top { background: #ce1126; }
-.delay-stages { display: flex; flex-wrap: wrap; gap: 4px 18px; color: var(--muted); font-size: calc(13px * var(--fs, 1)); } .delay-stages .top { color: var(--text); }
+.rs-why { min-width: 220px; white-space: normal; overflow-wrap: anywhere; } .rs-why p { margin: 0; } .rs-why p + p { margin-top: 4px; color: var(--muted); }
 .delay-form { display: flex; align-items: flex-end; gap: 10px; margin-top: 14px; } .delay-form .field { flex: 1; margin: 0; }
 @media screen and (max-width: 1100px) { .perf { grid-template-columns: 1fr; } }
 @media screen and (max-width: 560px) {
