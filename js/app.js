@@ -35,7 +35,8 @@ const kwDay = (v) => (v ? new Date(v).toLocaleDateString('en-CA', { timeZone: 'A
 const poOrderDt = (o) => (o.created_at && kwDay(o.created_at) === o.order_date ? dt(o.created_at, true) : dt(o.order_date));
 const poRecvDt = (o) => (o.received_at ? dt(o.received_at, true) : o.received_date ? dt(o.received_date) : '');
 // a length of time in words, two units at most: "يومان و3 ساعات", "ساعتان و28 دقيقة"
-function durText(minutes, daysOnly = false, dayMin = 1440) {   // dayMin = Infinity: hours only
+// dayMin = Infinity: hours only. dayKey 'wday': working days of dayMin minutes; minutes over whole days are shown ("يوم عمل و5 دقائق")
+function durText(minutes, daysOnly = false, dayMin = 1440, dayKey = 'day') {
   const m = Math.floor(minutes);
   const unit = (n, k) => {
     const [one, two, few, many] = t(`dur_${k}`).split('|');
@@ -44,9 +45,10 @@ function durText(minutes, daysOnly = false, dayMin = 1440) {   // dayMin = Infin
     return `${n} ${n % 100 >= 3 && n % 100 <= 10 ? few : many}`;
   };
   const d = Math.floor(m / dayMin); const h = Math.floor((m % dayMin) / 60); const mi = m % 60;
+  const over = m % dayMin;
   if (daysOnly && !d) return t('dur_same_day');
   if (m < 1) return t('dur_less');
-  return (d ? [unit(d, 'day'), h && unit(h, 'hour')] : [h && unit(h, 'hour'), mi && unit(mi, 'min')]).filter(Boolean).join(t('dur_and'));
+  return (d ? [unit(d, dayKey), h ? unit(h, 'hour') : dayKey === 'wday' && over && unit(over, 'min')] : [h && unit(h, 'hour'), mi && unit(mi, 'min')]).filter(Boolean).join(t('dur_and'));
 }
 const nm = (row, base = 'name') => (row ? (state.lang === 'ar' ? row[`${base}_ar`] : row[`${base}_en`] || row[`${base}_ar`]) : '');
 const today = () => kwDay(new Date());   // تاريخ اليوم بتوقيت الكويت
@@ -6017,6 +6019,7 @@ async function pageReports(el, tab = 'valuation') {
     const cfg = { ...WORK_DEFAULT, ...(conf?.value ?? {}) };
     const dayMin = hm(cfg.end) - hm(cfg.start);
     const hours = (m) => durText(m, false, Infinity);
+    const span = (m) => durText(m, false, dayMin, 'wday');
     const fill = (k, v) => Object.entries(v).reduce((x, [a, b]) => x.replace(`{${a}}`, () => b), t(k));
     const speedOf = (d) => (d <= 1 ? 'fast' : d <= 2 ? 'mid' : 'slow');
     const pos = [...orders, ...waiting.map((p) => ({ ...p, pending: true, requested_at: p.created_at, purchase_requests: p }))]
@@ -6037,7 +6040,7 @@ async function pageReports(el, tab = 'valuation') {
       const saved = poSaved(o);
       return { o, done, approx, min, rate, saved, before: poNet(o) + saved };
     });
-    const txt = (r) => (!r.done ? `${hours(r.min)} ${t('rs_so_far')}` : r.approx ? (!r.min ? t('dur_same_day') : `${hours(r.min)} ${t('rs_approx')}`) : hours(r.min));
+    const txt = (r) => (!r.done ? `${span(r.min)} ${t('rs_so_far')}` : r.approx ? (!r.min ? t('dur_same_day') : `${span(r.min)} ${t('rs_approx')}`) : span(r.min));
     const place = (o) => [nm(o.warehouses), o.unit_id && unitById(o.unit_id) ? `${t('bunit')} ${unitById(o.unit_id).unit_no}` : ''].filter(Boolean).join(' — ');
     const count = (k) => rows.filter((r) => r.rate === k).length;
     const CATS = ['fast', 'mid', 'slow'];
@@ -6066,8 +6069,8 @@ async function pageReports(el, tab = 'valuation') {
       if (!now) return [];
       const top = STAGES.reduce((a, k) => ((at[k] ?? 0) > (at[a] ?? 0) ? k : a), now.k);
       const why = [];
-      if (r.done || top !== now.k) why.push(fill(`rs_why_${top}`, { d: hours(at[top]) }));
-      if (!r.done) why.push(fill('rs_why_now', { s: t(`rs_st_${now.k}`), d: hours(now.m) }));
+      if (r.done || top !== now.k) why.push(fill(`rs_why_${top}`, { d: span(at[top]) }));
+      if (!r.done) why.push(fill('rs_why_now', { s: t(`rs_st_${now.k}`), d: span(now.m) }));
       evs.forEach((e) => {
         if (e.comment && /_return$/.test(e.action)) why.push(fill('rs_why_returned', { c: e.comment }));
         if (e.comment && e.action === 'delay_note') why.push(fill('rs_why_note', { u: e.profiles?.full_name || '—', c: e.comment }));
@@ -6075,7 +6078,7 @@ async function pageReports(el, tab = 'valuation') {
       return why;
     };
     rows.forEach((r) => { r.why = whyOf(r); });
-    const avg = timed.length ? hours(timed.reduce((s2, r) => s2 + r.min, 0) / timed.length) : '—';
+    const avg = timed.length ? span(timed.reduce((s2, r) => s2 + r.min, 0) / timed.length) : '—';
     const saved = rows.reduce((s2, r) => s2 + r.saved, 0);
     const before = rows.reduce((s2, r) => s2 + r.before, 0);
     const pctTxt = (v, d) => (v == null ? '—' : `${num(v, d)}%`);
