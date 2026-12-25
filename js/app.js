@@ -4317,6 +4317,9 @@ async function pageRequestDetail(el, id) {
       <ol class="timeline">${r.purchase_request_events.map((e) => `<li class="ev-${esc(e.action)}">
         <div><strong>${esc(t(maint && e.action === 'price' ? 'ev_mprice' : `ev_${e.action}`))}</strong> — ${esc(e.profiles?.full_name ?? '')} <span class="muted">(${esc(t(`role_${e.profiles?.role ?? 'viewer'}`))})</span></div>
         <small>${esc(dt(e.created_at, true))}</small>${e.comment ? `<div class="ev-comment">${esc(e.comment)}</div>` : ''}</li>`).join('')}</ol>
+      ${['draft', 'cancelled', 'rejected'].includes(s) ? '' : `<form class="delay-form no-print" id="delay-form">
+        <label class="field"><span>${esc(t('delay_note'))}</span><input name="note" maxlength="500" placeholder="${esc(t('delay_note_ph'))}"></label>
+        <button class="btn">${esc(t('save'))}</button></form>`}
     </div>`;
 
   bindInvoiceLinks($('.meta', el));
@@ -4326,6 +4329,15 @@ async function pageRequestDetail(el, id) {
     toast(t('saved'));
     return res;
   };
+
+  // optional: why the request was late, in the employee's own words (shown in the performance report)
+  $('#delay-form', el)?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const f = e.target; const note = f.note.value.trim(); const b = $('button', f);
+    if (!note) { f.note.focus(); return; }
+    b.disabled = true;
+    try { await q(sb.rpc('pr_delay_note', { p_id: r.id, p_note: note })); toast(t('saved')); refresh(); } catch (err) { toast(errMsg(err), true); b.disabled = false; }
+  });
 
   // repeat-request warning for the reviewers (the pricing form shows its own)
   const rpBox = $('#pr-repeat', el);
@@ -4421,7 +4433,7 @@ async function pageRequestDetail(el, id) {
       : d < 1 ? t('remind_today') : d === 1 ? 'يوم واحد' : d === 2 ? 'يومان' : d <= 10 ? `${d} أيام` : `${d} يوماً`);
     // who is holding the request now, and since when
     const who = steps[({ submitted: 2, returned: 2, priced: 3, prop_approved: 4, gm_approved: maint ? 5 : 4, fin_approved: maint ? 6 : 5 }[s] ?? 1) - 1][1];
-    const lastEv = [...r.purchase_request_events].reverse().find((e) => !['remind', 'admin_edit'].includes(e.action));
+    const lastEv = [...r.purchase_request_events].reverse().find((e) => !['remind', 'admin_edit', 'delay_note'].includes(e.action));
     const days = Math.floor((Date.now() - new Date(lastEv?.created_at || r.created_at)) / 86400000);
     const sent = await openModal({
       title: `${t('send_reminder')} — ${r.number}`,
@@ -5975,21 +5987,29 @@ async function pageReports(el, tab = 'valuation') {
   //   fast = within one working day, medium = within two, slow = more than two.
   //   Receipts recorded within SPEED_INSTANT_MIN minutes (clock time), or on the submission day without a time, are left out: the
   //   request was most likely recorded after they came. A request still not received counts as slow once two working days have passed.
+  // Requests still in the approvals are included with their running time; they have no savings yet.
+  // Delays: every request over one working day, with the time spent at each stage. The reason is the longest stage, plus what
+  // was written on the request (return comments and delay notes). Hidden for requests the user is not allowed to see.
   // Savings: the average supplier offer minus the chosen one + the supplier discount, out of the value before them.
   async function runSpeed(from, to) {
-    let qry = sb.from('purchase_orders').select('id, number, status, requested_at, received_at, received_date, warehouse_id, unit_id, discount, rfq_saving, suppliers(name), warehouses(name_ar,name_en), purchase_requests!purchase_orders_request_id_fkey(number), purchase_order_lines(quantity,unit_price)')
+    const PR_EV = 'id, number, status, request_type, purchase_request_events(id, action, to_status, comment, created_at, profiles(full_name))';
+    let qry = sb.from('purchase_orders').select(`id, number, status, requested_at, received_at, received_date, warehouse_id, unit_id, discount, rfq_saving, suppliers(name), warehouses(name_ar,name_en), purchase_requests!purchase_orders_request_id_fkey(${PR_EV}), purchase_order_lines(quantity,unit_price)`)
       .not('request_id', 'is', null).not('status', 'in', '(draft,cancelled)').order('requested_at');
+    let pend = sb.from('purchase_requests').select(`${PR_EV}, created_at, warehouse_id, unit_id, suppliers(name), warehouses(name_ar,name_en)`).in('status', PR_OPEN);
     // the period is the submission day, on Kuwait time
-    if (from) qry = qry.gte('requested_at', `${from}T00:00:00+03:00`);
-    if (to) qry = qry.lte('requested_at', `${to}T23:59:59.999+03:00`);
-    if ($('#wh', el).value) qry = qry.eq('warehouse_id', $('#wh', el).value);
+    if (from) { qry = qry.gte('requested_at', `${from}T00:00:00+03:00`); pend = pend.gte('created_at', `${from}T00:00:00+03:00`); }
+    if (to) { qry = qry.lte('requested_at', `${to}T23:59:59.999+03:00`); pend = pend.lte('created_at', `${to}T23:59:59.999+03:00`); }
+    if ($('#wh', el).value) { qry = qry.eq('warehouse_id', $('#wh', el).value); pend = pend.eq('warehouse_id', $('#wh', el).value); }
     // min: working minutes on the timer, still running while not fully received. The first orders have a receiving date
     // without a time (approx): whole working days after the submission day
-    const [pos, conf] = await Promise.all([q(qry), q(sb.from('app_settings').select('value').eq('key', 'approval_reminders').maybeSingle()).catch(() => null)]);
+    const [orders, waiting, conf] = await Promise.all([q(qry), q(pend), q(sb.from('app_settings').select('value').eq('key', 'approval_reminders').maybeSingle()).catch(() => null)]);
     const cfg = { ...WORK_DEFAULT, ...(conf?.value ?? {}) };
     const dayMin = hm(cfg.end) - hm(cfg.start);
     const hours = (m) => durText(m, false, Infinity);
+    const fill = (k, v) => Object.entries(v).reduce((x, [a, b]) => x.replace(`{${a}}`, () => b), t(k));
     const speedOf = (d) => (d <= 1 ? 'fast' : d <= 2 ? 'mid' : 'slow');
+    const pos = [...orders, ...waiting.map((p) => ({ ...p, pending: true, requested_at: p.created_at, purchase_requests: p }))]
+      .sort((a, b) => new Date(a.requested_at) - new Date(b.requested_at));
     const rows = pos.map((o) => {
       const done = o.status === 'received' && (o.received_at || o.received_date);
       const approx = done && !o.received_at;
@@ -6010,15 +6030,42 @@ async function pageReports(el, tab = 'valuation') {
     const place = (o) => [nm(o.warehouses), o.unit_id && unitById(o.unit_id) ? `${t('bunit')} ${unitById(o.unit_id).unit_no}` : ''].filter(Boolean).join(' — ');
     const count = (k) => rows.filter((r) => r.rate === k).length;
     const CATS = ['fast', 'mid', 'slow'];
+    const RATE_CLS = { fast: 'our', mid: 'mid', slow: 'due' };
     const rated = CATS.reduce((s2, k) => s2 + count(k), 0);
     const share = (k) => (rated ? (count(k) / rated) * 100 : null);
     const timed = rows.filter((r) => r.done && !r.approx && r.rate !== 'skip');   // exact times only
+    const rateTxt = (r) => (r.rate === 'open' && r.o.pending ? prStatusTxt(r.o.status, r.o.request_type) : t(`rs_r_${r.rate}`));
+    const ordered = rows.filter((r) => !r.o.pending);
+    // stage holding the request in each status; working minutes per stage add up to the time of the request
+    const STAGE = { submitted: 'price', returned: 'price', priced: 'gm', prop_approved: 'gm', gm_approved: 'fin', fin_approved: 'final', ordered: 'supply' };
+    const STAGES = ['price', 'prop', 'gm', 'fin', 'final', 'supply'];
+    const delays = rows.filter((r) => r.rate !== 'skip' && r.min > dayMin).map((r) => {
+      const pr = r.o.purchase_requests; const maint = isMaint(pr?.request_type);
+      const evs = [...(pr?.purchase_request_events ?? [])].sort((a, b) => a.id - b.id);
+      const moves = evs.filter((e) => e.to_status && e.to_status !== 'draft' && e.action !== 'admin_edit');
+      if (!moves.length) return null;
+      const end = !r.done ? new Date().toISOString() : r.o.received_at ?? `${r.o.received_date}T${cfg.end}:00+03:00`;
+      const at = {}; let now = null;
+      moves.forEach((e, i) => {
+        const k = maint && e.to_status === 'priced' ? 'prop' : STAGE[e.to_status]; if (!k) return;
+        const m = workDays(e.created_at, moves[i + 1]?.created_at ?? end, cfg) * dayMin;
+        at[k] = (at[k] ?? 0) + m; now = { k, m };
+      });
+      const top = STAGES.reduce((a, k) => ((at[k] ?? 0) > (at[a] ?? 0) ? k : a), now.k);
+      const why = [];
+      if (r.done || top !== now.k) why.push(fill(`rs_why_${top}`, { d: hours(at[top]), t: hours(r.min) }));
+      if (!r.done) why.push(fill('rs_why_now', { s: t(`rs_st_${now.k}`), d: hours(now.m) }));
+      evs.forEach((e) => {
+        if (e.comment && /_return$/.test(e.action)) why.push(fill('rs_why_returned', { c: e.comment }));
+        if (e.comment && e.action === 'delay_note') why.push(fill('rs_why_note', { u: e.profiles?.full_name || '—', c: e.comment }));
+      });
+      return { r, pr, at, top, why };
+    }).filter(Boolean);
     const avg = timed.length ? hours(timed.reduce((s2, r) => s2 + r.min, 0) / timed.length) : '—';
     const saved = rows.reduce((s2, r) => s2 + r.saved, 0);
     const before = rows.reduce((s2, r) => s2 + r.before, 0);
     const pctTxt = (v, d) => (v == null ? '—' : `${num(v, d)}%`);
     const save = before > 0 ? (saved / before) * 100 : null;
-    const fill = (k, v) => Object.entries(v).reduce((x, [a, b]) => x.replace(`{${a}}`, b), t(k));
     const hour = (v) => new Date(`2026-01-01T${v}:00Z`).toLocaleTimeString(locale(), { hour: 'numeric', minute: hm(v) % 60 ? '2-digit' : undefined, timeZone: 'UTC' });
     const offDays = cfg.weekend.map((d) => new Date(Date.UTC(2024, 0, d)).toLocaleDateString(locale(), { weekday: 'long', timeZone: 'UTC' })).join('، ');
     const usual = cfg.start === '08:00' && cfg.end === '17:00' && String(cfg.weekend) === '5';
@@ -6040,22 +6087,37 @@ async function pageReports(el, tab = 'valuation') {
     const tbl = table([t('request_doc'), t('supplier'), t('rs_place'), t('rs_submitted'), t('rs_received'), t('rs_time'), t('rs_rate'), t('rs_saved')],
       rows.map((r) => [r.o.purchase_requests?.number ?? r.o.number, r.o.suppliers?.name ?? '', place(r.o),
         { v: xlDate(r.o.requested_at), d: dt(r.o.requested_at, true) }, !r.done ? '' : { v: r.o.received_at ? xlDate(r.o.received_at) : r.o.received_date, d: poRecvDt(r.o) },
-        txt(r), t(`rs_r_${r.rate}`), { v: Number(r.saved.toFixed(3)), d: r.saved > 0 ? `${num(r.saved)} (${pctTxt((r.saved / r.before) * 100, 1)})` : '0' }]), [7],
+        txt(r), rateTxt(r), { v: Number(r.saved.toFixed(3)), d: r.saved > 0 ? `${num(r.saved)} (${pctTxt((r.saved / r.before) * 100, 1)})` : '0' }]), [7],
       [t('total'), '', '', '', '', '', '', money(saved)]);
     $('#rep', el).innerHTML = `<div class="rep-sub">${esc(from ? dt(from) : '…')} – ${esc(to ? dt(to) : '…')}</div>
       ${rows.length ? `<div class="perf">
         ${card('speed', t('rs_speed'), [pctTxt(share('fast'), 0), t('rs_r_fast')], CATS.map((k) => [k, share(k)]), t('rs_speed_rule'), [...CATS.map((k) => [t(`rs_r_${k}`), `${num(count(k))} (${pctTxt(share(k), 0)})`, k]), [t('rs_avg'), avg]])}
-        ${card('save', t('rs_save'), [pctTxt(save, 1)], [['', save]], saveRule, [[t('rs_saved_kpi'), money(saved)], [t('rs_saved_n'), `${num(rows.filter((r) => r.saved > 0).length)} / ${num(rows.length)}`]])}
-      </div><div class="perf-note"><p>${esc(dayRule)}</p><p>${esc(t('rs_save_src'))}</p>${skipNote ? `<p>${esc(skipNote)}</p>` : ''}</div>` : ''}${tbl}`;
+        ${card('save', t('rs_save'), [pctTxt(save, 1)], [['', save]], saveRule, [[t('rs_saved_kpi'), money(saved)], [t('rs_saved_n'), `${num(ordered.filter((r) => r.saved > 0).length)} / ${num(ordered.length)}`]])}
+      </div><div class="perf-note"><p>${esc(dayRule)}</p><p>${esc(t('rs_save_src'))}</p>${skipNote ? `<p>${esc(skipNote)}</p>` : ''}</div>` : ''}
+      ${rows.length ? `<section class="delays"><h3>${esc(t('rs_delays'))}</h3><p class="hint">${esc(t(delays.length ? 'rs_delays_hint' : 'rs_delays_none'))}</p>
+        ${delays.map(({ r, pr, at, top, why }) => `<a class="delay ${r.rate}" href="${prPath(pr.request_type, pr.id)}">
+          <div class="delay-head"><strong>${esc(pr.number)}</strong><span class="rm-pill ${RATE_CLS[r.rate] ?? 'off'}">${esc(rateTxt(r))}</span><span class="muted">${esc(txt(r))}</span></div>
+          ${why.map((w, i) => (i ? `<p>${esc(w)}</p>` : `<p class="delay-why">${esc(w)}</p>`)).join('')}
+          <div class="delay-bar" aria-hidden="true">${STAGES.filter((k) => at[k] > 0).map((k) => `<i class="${k === top ? 'top' : ''}" style="flex-grow:${Math.max(at[k], 1).toFixed(1)}"></i>`).join('')}</div>
+          <div class="delay-stages">${STAGES.filter((k) => at[k] != null).map((k) => `<span class="${k === top ? 'top' : ''}">${esc(t(`rs_st_${k}`))}: <b>${esc(hours(at[k]))}</b></span>`).join('')}</div></a>`).join('')}</section>` : ''}
+      <div id="perf-rows">${tbl}</div>`;
+    // the same reasons under the main table in the PDF and in Excel
+    const hhmm = (m) => (m == null ? '' : `${Math.floor(m / 60)}:${String(Math.floor(m % 60)).padStart(2, '0')}`);
+    const shown = STAGES.filter((k) => delays.some((d) => d.at[k] != null));
+    const delayHead = [t('request_doc'), t('rs_rate'), ...shown.map((k) => t(`rs_st_${k}`))];
+    if (delays.length) {
+      pdfTabs.push({ title: t('rs_delays'), cols: delayHead.map((h) => [h, null, 'start']), rows: delays.map((d) => [d.pr.number, rateTxt(d.r), ...shown.map((k) => hhmm(d.at[k]))]) });
+      pdfTabs.push({ title: '', cols: [[t('request_doc'), 0.17, 'start'], [t('rs_why'), 0.83, 'start']], rows: delays.flatMap((d) => d.why.map((w, i) => [i ? '' : d.pr.number, w])) });
+    }
     pdfMeta = rows.length ? [[t('rs_speed'), speedTxt], [t('rs_save'), pctTxt(save, 1)], [t('rs_avg'), avg]] : [];
     // Excel: the time also in hours, so it can be sorted and averaged; the two ratings under the table
     csv = { headers: [...csv.headers, t('rs_hours')], rows: [...csv.rows.map((c, i) => [...c, !rows[i].done ? '' : Number((rows[i].min / 60).toFixed(2))]),
-      ...(rows.length ? [[''], [t('rs_speed'), speedTxt, t('rs_speed_rule')], [dayRule], [t('rs_save'), pctTxt(save, 1), saveRule], [t('rs_save_src')], ...(skipNote ? [[skipNote]] : [])] : [])] };
-    const cls = { fast: 'our', mid: 'mid', slow: 'due' };
-    $$('#rep tbody tr', el).forEach((tr, i) => {
+      ...(rows.length ? [[''], [t('rs_speed'), speedTxt, t('rs_speed_rule')], [dayRule], [t('rs_save'), pctTxt(save, 1), saveRule], [t('rs_save_src')], ...(skipNote ? [[skipNote]] : [])] : []),
+      ...(delays.length ? [[''], [t('rs_delays')], [...delayHead, t('rs_why')], ...delays.map((d) => [d.pr.number, rateTxt(d.r), ...shown.map((k) => hhmm(d.at[k])), d.why.join(' — ')])] : [])] };
+    $$('#perf-rows tbody tr', el).forEach((tr, i) => {
       const r = rows[i]; if (!r) return;
-      tr.children[6].innerHTML = `<span class="rm-pill ${cls[r.rate] ?? 'off'}">${esc(t(`rs_r_${r.rate}`))}</span>`;
-      tr.style.cursor = 'pointer'; tr.onclick = () => { location.hash = `#/orders/${r.o.id}`; };
+      tr.children[6].innerHTML = `<span class="rm-pill ${RATE_CLS[r.rate] ?? 'off'}">${esc(rateTxt(r))}</span>`;
+      tr.style.cursor = 'pointer'; tr.onclick = () => { location.hash = r.o.pending ? prPath(r.o.request_type, r.o.id) : `#/orders/${r.o.id}`; };
     });
   }
   // ---- Monthly spending (الملخص الشهري للمصروف): per plot and per material category, compared with the previous month ----
