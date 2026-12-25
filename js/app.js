@@ -4726,8 +4726,8 @@ const loadImg = (src) => new Promise((res) => { if (!src) { res(null); return; }
 // spec: { number, title, status, meta: [[label, value]], cols: [[label, widthFraction, align]], rows: [[...]],
 //         total: { label, value } | null, notes, sigTitle, sigs: [{ label, name, sig, at }], fileName }
 // live clock in the welcome banner
-// morning greeting from 4:00 until noon, evening greeting otherwise (device local time)
-function greeting() { const h = new Date().getHours(); return t(h >= 4 && h < 12 ? 'welcome_morning' : 'welcome_evening'); }
+// morning greeting from midnight until noon, evening greeting from noon until midnight (device local time)
+function greeting() { const h = new Date().getHours(); return t(h < 12 ? 'welcome_morning' : 'welcome_evening'); }
 const heroDay = () => new Date().toLocaleDateString(locale(), { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
 const heroTime = () => new Date().toLocaleTimeString(locale(), { hour: 'numeric', minute: '2-digit', second: '2-digit' });
 let heroClockTimer = null;
