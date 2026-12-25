@@ -5519,7 +5519,6 @@ async function directDeliveries(from, to, whIds) {
 }
 
 // أداء المشتريات: أقل مدة (بالدقائق) تُحسب في تقييم السرعة
-const SPEED_INSTANT_MIN = 120;   // rs_skip_note says "two hours" in words: change both together
 // Working time on Kuwait time (same settings as the approval reminders: hours, weekend days 1 = Monday … 7 = Sunday, holidays)
 const WORK_DEFAULT = { start: '08:00', end: '17:00', weekend: [5], holidays: [] };
 const hm = (v) => { const [h, m] = String(v).split(':').map(Number); return h * 60 + (m || 0); };
@@ -5997,8 +5996,8 @@ async function pageReports(el, tab = 'valuation') {
   // ---- Purchasing performance (أداء المشتريات): the speed and the savings of the requests, each rated as a percentage ----
   // Speed: a timer that runs in working hours only, from the submission of the request (requested_at) to the full receipt:
   //   fast = within one working day, medium = within two, slow = more than two.
-  //   Receipts recorded within SPEED_INSTANT_MIN minutes (clock time), or on the submission day without a time, are left out: the
-  //   request was most likely recorded after they came. A request still not received counts as slow once two working days have passed.
+  //   Every received request is rated, however short its time. One received on its submission day without a recorded time is fast
+  //   too (it cannot exceed one working day). A request still not received counts as slow once two working days have passed.
   // Requests still in the approvals are included with their running time; they have no savings yet.
   // Reason for delay: beside the rating of every request over one working day. It names the stage that took longest, then what
   // was written on the request (return comments and delay notes). Empty for requests the user is not allowed to see.
@@ -6029,30 +6028,30 @@ async function pageReports(el, tab = 'valuation') {
       if (approx) {
         let n = 0; eachDay(kwDay(o.requested_at), o.received_date, (d) => { if (d > kwDay(o.requested_at) && isWorkDay(d, cfg)) n += 1; });
         min = n * dayMin;
-        rate = o.received_date > kwDay(o.requested_at) ? speedOf(n) : 'skip';
+        rate = speedOf(n);
       } else {
         const days = workDays(o.requested_at, done ? o.received_at : new Date(), cfg);
         min = days * dayMin;
-        rate = !done ? (days > 2 ? 'slow' : 'open') : new Date(o.received_at) - new Date(o.requested_at) < SPEED_INSTANT_MIN * 6e4 ? 'skip' : speedOf(days);
+        rate = !done ? (days > 2 ? 'slow' : 'open') : speedOf(days);
       }
       const saved = poSaved(o);
       return { o, done, approx, min, rate, saved, before: poNet(o) + saved };
     });
-    const txt = (r) => (!r.done ? `${hours(r.min)} ${t('rs_so_far')}` : r.approx ? (r.rate === 'skip' ? t('dur_same_day') : `${hours(r.min)} ${t('rs_approx')}`) : hours(r.min));
+    const txt = (r) => (!r.done ? `${hours(r.min)} ${t('rs_so_far')}` : r.approx ? (!r.min ? t('dur_same_day') : `${hours(r.min)} ${t('rs_approx')}`) : hours(r.min));
     const place = (o) => [nm(o.warehouses), o.unit_id && unitById(o.unit_id) ? `${t('bunit')} ${unitById(o.unit_id).unit_no}` : ''].filter(Boolean).join(' — ');
     const count = (k) => rows.filter((r) => r.rate === k).length;
     const CATS = ['fast', 'mid', 'slow'];
     const RATE_CLS = { fast: 'our', mid: 'mid', slow: 'due' };
     const rated = CATS.reduce((s2, k) => s2 + count(k), 0);
     const share = (k) => (rated ? (count(k) / rated) * 100 : null);
-    const timed = rows.filter((r) => r.done && !r.approx && r.rate !== 'skip');   // exact times only
+    const timed = rows.filter((r) => r.done && !r.approx);   // exact times only
     const rateTxt = (r) => (r.rate === 'open' && r.o.pending ? prStatusTxt(r.o.status, r.o.request_type) : t(`rs_r_${r.rate}`));
     const ordered = rows.filter((r) => !r.o.pending);
     // stage holding the request in each status; working minutes per stage add up to the time of the request
     const STAGE = { submitted: 'price', returned: 'price', priced: 'gm', prop_approved: 'gm', gm_approved: 'fin', fin_approved: 'final', ordered: 'supply' };
     const STAGES = ['price', 'prop', 'gm', 'fin', 'final', 'supply'];
     const whyOf = (r) => {
-      if (r.rate === 'skip' || r.min <= dayMin) return [];
+      if (r.min <= dayMin) return [];
       const pr = r.o.purchase_requests; const maint = isMaint(pr?.request_type);
       const evs = [...(pr?.purchase_request_events ?? [])].sort((a, b) => a.id - b.id);
       const moves = evs.filter((e) => e.to_status && e.to_status !== 'draft' && e.action !== 'admin_edit');
@@ -6087,7 +6086,6 @@ async function pageReports(el, tab = 'valuation') {
     const dayRule = [fill('rs_day_rule', { h: hours(dayMin), s: hour(cfg.start), e: hour(cfg.end), off: offDays || '—' }), usual ? t('rs_day_example') : ''].filter(Boolean).join(' ');
     const speedTxt = CATS.map((k) => `${t(`rs_r_${k}`)} ${pctTxt(share(k), 0)}`).join(' · ');
     const saveRule = fill('rs_save_rule', { s: money(saved), b: money(before) });
-    const skipNote = count('skip') ? fill('rs_skip_note', { n: num(count('skip')) }) : '';
     // ring on a 0–100 scale; segs: [css class, percentage], one after the other
     const card = (cls, title, center, segs, rule, facts) => {
       let at = 0;
@@ -6108,7 +6106,7 @@ async function pageReports(el, tab = 'valuation') {
       ${rows.length ? `<div class="perf">
         ${card('speed', t('rs_speed'), [pctTxt(share('fast'), 0), t('rs_r_fast')], CATS.map((k) => [k, share(k)]), t('rs_speed_rule'), [...CATS.map((k) => [t(`rs_r_${k}`), `${num(count(k))} (${pctTxt(share(k), 0)})`, k]), [t('rs_avg'), avg]])}
         ${card('save', t('rs_save'), [pctTxt(save, 1)], [['', save]], saveRule, [[t('rs_saved_kpi'), money(saved)], [t('rs_saved_n'), `${num(ordered.filter((r) => r.saved > 0).length)} / ${num(ordered.length)}`]])}
-      </div><div class="perf-note"><p>${esc(dayRule)}</p><p>${esc(t('rs_save_src'))}</p>${skipNote ? `<p>${esc(skipNote)}</p>` : ''}</div>` : ''}
+      </div><div class="perf-note"><p>${esc(dayRule)}</p><p>${esc(t('rs_save_src'))}</p></div>` : ''}
       <div id="perf-rows">${tbl}</div>`;
     // PDF: the reason goes under its request at full width, so it is never cut
     if (rows.length) {
@@ -6118,7 +6116,7 @@ async function pageReports(el, tab = 'valuation') {
     pdfMeta = rows.length ? [[t('rs_speed'), speedTxt], [t('rs_save'), pctTxt(save, 1)], [t('rs_avg'), avg]] : [];
     // Excel: the time also in hours, so it can be sorted and averaged; the two ratings under the table
     csv = { headers: [...csv.headers, t('rs_hours')], rows: [...csv.rows.map((c, i) => [...c, !rows[i].done ? '' : Number((rows[i].min / 60).toFixed(2))]),
-      ...(rows.length ? [[''], [t('rs_speed'), speedTxt, t('rs_speed_rule')], [dayRule], [t('rs_save'), pctTxt(save, 1), saveRule], [t('rs_save_src')], ...(skipNote ? [[skipNote]] : [])] : [])] };
+      ...(rows.length ? [[''], [t('rs_speed'), speedTxt, t('rs_speed_rule')], [dayRule], [t('rs_save'), pctTxt(save, 1), saveRule], [t('rs_save_src')]] : [])] };
     $$('#perf-rows tbody tr', el).forEach((tr, i) => {
       const r = rows[i]; if (!r) return;
       tr.children[1].innerHTML = `<span class="rm-pill ${RATE_CLS[r.rate] ?? 'off'}">${esc(rateTxt(r))}</span>`;
