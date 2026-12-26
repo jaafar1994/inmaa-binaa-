@@ -29,7 +29,7 @@ const money = (v) => `${new Intl.NumberFormat(locale(), { minimumFractionDigits:
 // dates and times always shown on Kuwait time, whatever the device's own time zone
 const fils = (v) => new Intl.NumberFormat(locale(), { minimumFractionDigits: 3, maximumFractionDigits: 3 }).format(Number(v || 0)); // 3 خانات دائماً
 const dt = (v, withTime = false) => (v ? new Date(v).toLocaleString(locale(), withTime
-  ? { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Kuwait' } : { dateStyle: 'medium', timeZone: 'Asia/Kuwait' }) : '');
+  ? { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Kuwait' } : { dateStyle: 'medium', timeZone: 'Asia/Kuwait' }).replace(/ (?=[^ \d]+$)/, '\u00a0') : '');   // "4:57 م" never splits over two lines
 // أمر الشراء: تاريخ الأمر مع وقت إنشائه (إذا كان الإنشاء في نفس اليوم)، وتاريخ الاستلام مع وقته إن وُجد
 const kwDay = (v) => (v ? new Date(v).toLocaleDateString('en-CA', { timeZone: 'Asia/Kuwait' }) : '');
 const poOrderDt = (o) => (o.created_at && kwDay(o.created_at) === o.order_date ? dt(o.created_at, true) : dt(o.order_date));
@@ -7563,8 +7563,8 @@ function stopNotifications() {
 // =====================================================================
 function labelTables(root = document) {
   $$('table', root).forEach((table) => {
-    if (table.classList.contains('lines-table')) return;
-    table.classList.add('rt');
+    const lines = table.classList.contains('lines-table');
+    if (!lines) table.classList.add('rt');
     const heads = $$('thead th', table).map((th) => th.textContent.trim());
     $$('tbody tr, tfoot tr', table).forEach((tr) => {
       let col = 0;
@@ -7575,11 +7575,60 @@ function labelTables(root = document) {
     });
   });
 }
+
+// =====================================================================
+//  Every table fits its space, on every page and in every dialog (css/fit.css)
+//  Measured on the real content, so it holds for any screen, sidebar, zoom, font size, language or long name:
+//  one roomy line → long text wraps → smaller text → a card per row. Phones (≤ 760px) always use cards.
+// =====================================================================
+const FIT_STEPS = ['', '1', '2', '3', 'cards'];
+const fitWidth = new WeakMap();   // table-wrap → width it was last fitted to
+// codes, dates and amounts stay in one piece; long text gets a readable minimum width
+function markCells(wrap) {
+  $$('tbody td', wrap).forEach((td) => {
+    if (td.colSpan > 1 || $('input, select', td)) return;
+    const s = td.textContent.trim();
+    td.classList.toggle('fit-one', !!s && (s.length <= 12 || (s.length <= 24 && !/\s/.test(s))));
+    td.classList.toggle('fit-text', s.length > 18);
+    td.classList.toggle('fit-long', s.length > 45);
+  });
+}
+const tableSpills = (wrap) => wrap.scrollWidth > wrap.clientWidth + 1
+  || $$('.rep-fixed td', wrap).some((td) => td.scrollWidth > td.clientWidth + 1);   // equal columns hide the overflow inside the cell
+function fitTable(wrap) {
+  const w = wrap.clientWidth;
+  if (!w) return;   // hidden tab: fitted when it is shown
+  fitWidth.set(wrap, w);
+  if (window.innerWidth <= 760) { wrap.removeAttribute('data-fit'); return; }
+  markCells(wrap);
+  for (const step of FIT_STEPS) {
+    if (step) wrap.dataset.fit = step; else wrap.removeAttribute('data-fit');
+    if (!tableSpills(wrap)) return;
+  }
+}
+const fitSeen = new WeakSet();
+const fitResize = new ResizeObserver((list) => {
+  const changed = list.map((e) => e.target).filter((w) => w.isConnected && Math.abs(w.clientWidth - (fitWidth.get(w) ?? 0)) >= 1);
+  if (changed.length) requestAnimationFrame(() => changed.forEach(fitTable));
+});
+const FIT_WRAPS = '.table-wrap:not(.users-wrap)';   // the users page has its own layout (fitUsers)
+const fitAll = () => $$(FIT_WRAPS).forEach(fitTable);
+document.fonts?.ready.then(fitAll);
+document.fonts?.addEventListener?.('loadingdone', fitAll);
+
 let labelQueued = false;
-new MutationObserver(() => {
+const fitDirty = new Set();
+new MutationObserver((records) => {
+  records.forEach((r) => { const w = r.target.nodeType === 1 && r.target.closest(FIT_WRAPS); if (w) fitDirty.add(w); });
   if (labelQueued) return;
   labelQueued = true;
-  requestAnimationFrame(() => { labelQueued = false; labelTables(); });
+  requestAnimationFrame(() => {
+    labelQueued = false;
+    labelTables();
+    $$(FIT_WRAPS).forEach((w) => { if (!fitSeen.has(w)) { fitSeen.add(w); fitDirty.add(w); fitResize.observe(w); } });
+    fitDirty.forEach((w) => { if (w.isConnected) fitTable(w); });
+    fitDirty.clear();
+  });
 }).observe(document.body, { childList: true, subtree: true });
 
 // =====================================================================

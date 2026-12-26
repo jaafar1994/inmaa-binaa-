@@ -1,0 +1,148 @@
+/* =====================================================================
+   المقاسات والمسافات — نظام واحد لكل الصفحات (للشاشة فقط، والطباعة لا تتغير)
+   كل جدول يظهر كاملاً بدون سحب جانبي. fitTables في app.js تقيس الجدول
+   وتختار أول درجة يتسع لها العرض وتكتبها في data-fit:
+     (بدون) صف واحد مريح  ·  1 الأسطر الطويلة تلتف  ·  2 ثم 3 خط ومسافات أصغر  ·  cards بطاقة لكل صف
+   ===================================================================== */
+@media screen {
+  :root { --sp-page: clamp(12px, 1.9vw, 32px); --sp-gap: clamp(12px, 1.25vw, 20px); --sp-card: clamp(14px, 1.4vw, 22px); }
+  html { scrollbar-gutter: stable; }   /* ظهور شريط التمرير لا يغيّر عرض الصفحة */
+
+  /* ---- هوامش الصفحة والبطاقات ---- */
+  .content { max-width: 1760px; padding: var(--sp-gap) var(--sp-page) 40px; }
+  .topbar { padding-inline: var(--sp-page); }
+  .page-head { gap: 10px 12px; margin-bottom: var(--sp-gap); }
+  .card-pad.btn-row[style*="padding-bottom:0"] { padding-bottom: 14px !important; }   /* مسافة بين الأزرار ورأس الجدول */
+  .meta > div { min-width: 0; overflow-wrap: anywhere; }
+  .meta .btn { max-width: 100%; white-space: normal; text-align: start; }
+  .card-pad { padding: var(--sp-card); }
+  .content .card:not(.kpi) { margin-bottom: var(--sp-gap); }
+  .content .grid > .card:not(.kpi) { margin-bottom: 0; }
+  .grid { gap: var(--sp-gap); }
+  .kpis { margin-bottom: var(--sp-gap); }
+  .toolbar { padding: 12px var(--sp-card); }
+  .rep-sub { padding-inline: var(--sp-card); }
+
+  .lines-table input.ss-input { padding-inline-end: 28px; text-overflow: ellipsis; }   /* النص لا يدخل تحت السهم */
+  #add-line { margin-block: 12px 14px !important; }
+
+  /* الأرقام الكبيرة تصغر مع بطاقتها ولا تنكسر على سطرين */
+  .kpis { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
+  .kpis > .kpi { container-type: inline-size; min-width: 0; }
+  .kpis > .kpi .value { font-size: calc(clamp(14px, 10.5cqi, 23px) * var(--fs, 1)); }
+
+  /* ---- الجداول: أول وآخر عمود على خط واحد مع حافة البطاقة ---- */
+  .table-wrap:not(.users-wrap) :is(th, td):first-child { padding-inline-start: var(--sp-card); }
+  .table-wrap:not(.users-wrap) :is(th, td):last-child { padding-inline-end: var(--sp-card); }
+  .card-pad .table-wrap:not(.users-wrap) :is(th, td):first-child, .modal .table-wrap:not(.users-wrap) :is(th, td):first-child { padding-inline-start: 10px; }
+  .card-pad .table-wrap:not(.users-wrap) :is(th, td):last-child, .modal .table-wrap:not(.users-wrap) :is(th, td):last-child { padding-inline-end: 10px; }
+}
+
+@media screen and (min-width: 761px) {
+  .modal.wide { max-width: min(1080px, 94vw); }
+  /* ---- 1 و 2 و 3: النص الطويل يلتف، والأرقام والرموز والأزرار تبقى قطعة واحدة ---- */
+  .table-wrap:is([data-fit="1"], [data-fit="2"], [data-fit="3"]) :is(th, td) { white-space: normal; padding: 10px 8px; line-height: 1.5; }
+  .table-wrap:is([data-fit="1"], [data-fit="2"], [data-fit="3"]) th { line-height: 1.35; vertical-align: middle; }
+  .table-wrap:is([data-fit="1"], [data-fit="2"], [data-fit="3"]) td:is(.num, .fit-one), .table-wrap:is([data-fit="1"], [data-fit="2"], [data-fit="3"]) td :is(.badge, .btn, .rm-num, .rm-amt, .rm-pill, .tel) { white-space: nowrap; }
+  .table-wrap:is([data-fit="1"], [data-fit="2"], [data-fit="3"]) td.fit-text { min-width: 9.5em; }
+  .table-wrap:is([data-fit="1"], [data-fit="2"], [data-fit="3"]) td.fit-long { min-width: 13em; }
+  .table-wrap[data-fit] .crud-table :is(td, th).wrap { min-width: 0; }
+  .table-wrap[data-fit] .crud-table td.wrap.fit-text { min-width: 9em; }
+  .table-wrap[data-fit] .rm-place { white-space: normal; }
+  .table-wrap[data-fit] table.rep-fixed { table-layout: auto; }
+  .table-wrap[data-fit] table.rep-fixed col { width: auto; }
+  .table-wrap[data-fit] table.rep-fixed td:first-child { overflow: visible; }
+  .table-wrap[data-fit] .rs-why { min-width: 13em; }
+  .table-wrap[data-fit] .w-acts { min-width: 0; }
+  .table-wrap[data-fit] .act-btns .btn span { display: none; }
+  .table-wrap[data-fit] .rs-sums > div { min-width: 0; flex: 1 1 140px; }
+  .table-wrap[data-fit] .rs-sums strong { white-space: normal; }
+  .table-wrap[data-fit] .lines-table .ph { flex-wrap: wrap; gap: 4px 10px; }
+  .table-wrap[data-fit] .lines-table th { min-width: 0 !important; }
+  .table-wrap[data-fit] .lines-table td:nth-child(2) { min-width: 240px; }   /* اسم الصنف مقروء، وإلا فالبند بطاقة */
+  .table-wrap[data-fit] .lines-table td.lsup { min-width: 170px; }
+  .table-wrap[data-fit] .lines-table td:has(input[type="number"]) { min-width: 88px; }
+  .table-wrap[data-fit] .lines-table td.lsup select, .table-wrap[data-fit] .lines-table td.lunit select { min-width: 0; }
+  .table-wrap[data-fit="2"] table { font-size: calc(13px * var(--fs, 1)); }
+  .table-wrap[data-fit="2"] th { font-size: calc(12px * var(--fs, 1)); }
+  .table-wrap[data-fit="2"] :is(th, td) { padding: 8px 5px; }
+  .table-wrap[data-fit="2"] :is(.badge, .btn, .rm-date, .rm-place, .rm-pill, .rm-num, .bld-tel) { font-size: calc(12px * var(--fs, 1)); }
+  .table-wrap[data-fit="2"] :is(.badge, .rm-date, .rm-pill, .bld-tel) { padding-inline: 7px; }
+  .table-wrap[data-fit="2"] .btn { padding: 4px 8px; }
+  .table-wrap[data-fit="2"] td.fit-text { min-width: 7.5em; }
+  .table-wrap[data-fit="2"] td.fit-long { min-width: 10.5em; }
+
+  .table-wrap[data-fit="2"] .crud-table td, .table-wrap[data-fit="3"] .crud-table td { font-size: inherit; }
+  .table-wrap[data-fit="2"] .crud-table th, .table-wrap[data-fit="3"] .crud-table th { min-width: 0; }
+  .table-wrap[data-fit="3"] table { font-size: calc(12.5px * var(--fs, 1)); }
+  .table-wrap[data-fit="3"] th { font-size: calc(11.5px * var(--fs, 1)); }
+  .table-wrap[data-fit="3"] :is(th, td) { padding: 8px 4px; }
+  .table-wrap[data-fit="3"] :is(.badge, .btn, .rm-date, .rm-place, .rm-pill, .rm-num, .bld-tel) { font-size: calc(11.5px * var(--fs, 1)); }
+  .table-wrap[data-fit="3"] :is(.badge, .rm-date, .rm-pill, .bld-tel, .btn) { padding: 3px 6px; }
+  .table-wrap[data-fit="3"] td:is(.fit-text, .wrap.fit-text) { min-width: 6.5em; }
+  .table-wrap[data-fit="3"] td.fit-long { min-width: 9em; }
+  .table-wrap[data-fit="3"] .rs-why { min-width: 11em; }
+  .table-wrap[data-fit="3"] .w-acts { gap: 4px; }
+  .table-wrap[data-fit="3"] .bld-tel::before { display: none; }
+  /* زرّا اللوكيشن فوق بعض عند ضيق العمود */
+  .table-wrap:is([data-fit="1"], [data-fit="2"], [data-fit="3"]) .bld-table .bld-loc { flex-direction: column; border-radius: 12px; }
+  .table-wrap:is([data-fit="1"], [data-fit="2"], [data-fit="3"]) .bld-table .bld-loc .btn { justify-content: center; white-space: normal; }
+  .table-wrap:is([data-fit="1"], [data-fit="2"], [data-fit="3"]) .bld-table .bld-loc .btn + .btn { border-inline-start: 0; border-top: 1px solid var(--border); }
+
+  /* ---- cards: الشاشة لا تكفي لصف واحد، فكل صف بطاقة مرتبة بأعمدة متساوية ---- */
+  .table-wrap[data-fit="cards"] { overflow: visible; }
+  .table-wrap[data-fit="cards"] :is(table, tbody, tfoot) { display: block; width: 100%; }
+  .table-wrap[data-fit="cards"] :is(thead, colgroup) { display: none; }
+  .table-wrap[data-fit="cards"] tr { display: grid; grid-template-columns: repeat(auto-fill, minmax(calc(150px * var(--fs, 1)), 1fr)); gap: 12px 18px; align-items: start; padding: 14px var(--sp-card); border-bottom: 1px solid var(--border); }
+  .table-wrap[data-fit="cards"] tbody tr:last-child { border-bottom: 0; }
+  .table-wrap[data-fit="cards"] :is(tbody, tfoot) td:nth-child(n) { display: block; position: static; width: auto; min-width: 0; max-width: none; padding: 0; border: 0; text-align: start !important; white-space: normal; overflow-wrap: anywhere; background: none; box-shadow: none; }
+  .table-wrap[data-fit="cards"] td::before { content: attr(data-label); display: block; margin-bottom: 3px; color: var(--muted); font-size: calc(12.5px * var(--fs, 1)); font-weight: 600; }
+  .table-wrap[data-fit="cards"] td[data-label=""]::before, .table-wrap[data-fit="cards"] td:not([data-label])::before { display: none; }
+  .table-wrap[data-fit="cards"] :is(tbody, tfoot) td:empty { display: none; }
+  .table-wrap[data-fit="cards"] td[colspan] { grid-column: 1 / -1; }
+  .table-wrap[data-fit="cards"] td.empty { text-align: center !important; padding: 24px 0; }
+  .table-wrap[data-fit="cards"] :is(td.act, td.actions) { grid-column: 1 / -1; }
+  .table-wrap[data-fit="cards"] :is(td.act, td.actions)::before { display: none; }
+  .table-wrap[data-fit="cards"] td:has(.bld-loc) { grid-column: span 2; }
+  .table-wrap[data-fit="cards"] td :is(.badge, .rm-pill) { white-space: normal; }
+  .table-wrap[data-fit="cards"] .act-btns { flex-wrap: wrap; }
+  .table-wrap[data-fit="cards"] .act-btns .btn span { display: inline; }
+  .table-wrap[data-fit="cards"] :is(.rs-why, .w-acts) { min-width: 0; max-width: none; margin: 0; justify-content: flex-start; }
+  .table-wrap[data-fit="cards"] td.rs-why { grid-column: span 2; }
+  .table-wrap[data-fit="cards"] tfoot { background: var(--sand-soft); border-top: 2px solid var(--primary); }
+  /* المقارنة: الصنف عنوان وتحته سعر كل مورد */
+  .table-wrap[data-fit="cards"] .cmp-table td:first-child { grid-column: 1 / -1; }
+  /* محرّر البنود */
+  .table-wrap[data-fit="cards"] .lines-table tbody tr { grid-template-columns: repeat(4, minmax(0, 1fr)); position: relative; padding: 14px 0; padding-inline-end: 52px; border-radius: 0; background: none; }
+  .table-wrap[data-fit="cards"] .lines-table tbody td:last-child:nth-child(n) { position: absolute; inset-inline-end: 0; top: 34px; }   /* زر الحذف بجانب البند */
+  .table-wrap[data-fit="cards"] .lines-table tbody td:last-child::before { display: none; }
+  .table-wrap[data-fit="cards"] .lines-table tbody td:nth-child(2) { grid-column: span 3; }
+  .table-wrap[data-fit="cards"] .lines-table tbody td.ln { order: -1; }
+  .table-wrap[data-fit="cards"] .lines-table tbody td.lsup, .table-wrap[data-fit="cards"] .lines-table tbody td.lhist { grid-column: span 2; }
+  .table-wrap[data-fit="cards"] .lines-table tfoot tr { display: flex; justify-content: space-between; }
+}
+
+@media screen and (min-width: 901px) {
+  .page-head h1 { flex: 1 1 max-content; max-width: 100%; }   /* العنوان الطويل يأخذ سطره بدل أن ينضغط */
+}
+
+@media screen and (max-width: 760px) {
+  .table-wrap:not(.users-wrap) table.rt :is(th, td):nth-child(n) { padding-inline: 0; }
+  .lines-table tbody td:nth-child(n) { padding-inline: 0 !important; }
+  .lines-table tbody tr { grid-template-columns: repeat(3, minmax(0, 1fr)); }   /* الكمية والوحدة والسعر بعرض متساوٍ */
+  .lines-table tbody td.ltotal { grid-column: span 2; text-align: start; }
+  .lines-table tbody td:last-child { justify-self: end; align-self: center; }
+  .lines-table tbody td.lunit select { min-width: 0; }
+  .lines-table tfoot tr { gap: 10px; }
+  .lines-table tfoot td { white-space: normal; }
+  .lines-table tfoot td.num { white-space: nowrap; }
+  table.rt td > * { min-width: 0; }
+  table.rt td:has(> :nth-child(2)) { flex-wrap: wrap; justify-content: flex-end; gap: 6px 8px; }   /* عدة عناصر: تنزل سطراً بدل أن تنضغط */
+  table.rt td:has(> :nth-child(2))::before { margin-inline-end: auto; }
+  table.rt td :is(.badge, .rm-num) { white-space: nowrap; }
+  table.bld-table .bld-loc { flex-direction: column; border-radius: 12px; }
+  table.bld-table .bld-loc .btn { justify-content: center; white-space: normal; }
+  table.bld-table .bld-loc .btn + .btn { border-inline-start: 0; border-top: 1px solid var(--border); }
+  table.rt td :is(.rm-place, .rm-date) { white-space: normal; }
+  table.bld-table .rm-place { white-space: normal; }
+}
