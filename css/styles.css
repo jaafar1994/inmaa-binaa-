@@ -1113,6 +1113,9 @@ html[data-theme="dark"] table.rep-modern .rm-place { background: #1c2b40; color:
 html[data-theme="dark"] table.rep-modern .rm-pill.our { background: #12321f; color: #7fd4a1; }
 html[data-theme="dark"] table.rep-modern .rm-pill.due { background: #3a1419; color: #f29aa4; }
 html[data-theme="dark"] table.rep-modern tfoot td { background: #1a2431; }
+/* Purchase orders totals line: paid / unpaid amounts */
+.po-split { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; white-space: nowrap; }
+@media screen and (max-width: 760px) { .po-split { flex: 1; flex-direction: row; justify-content: space-between; align-items: center; } }
 /* Dashboard supplier balances: لنا (green) / علينا (red) */
 .dv-row.our .dv-track i { background: var(--kw-green); }
 .dv-row.due .dv-track i { background: var(--kw-red); }
