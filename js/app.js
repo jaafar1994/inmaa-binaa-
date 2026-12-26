@@ -6220,12 +6220,13 @@ async function pageReports(el, tab = 'valuation') {
     const card = (cls, title, center, segs, rule, facts) => {
       let at = 0;
       const arcs = segs.map(([k, v]) => { const x = v > 0 ? `<circle class="val ${k}" cx="60" cy="60" r="51" pathLength="100" stroke-dasharray="${Math.min(100, v)} 100" stroke-dashoffset="${-at}"/>` : ''; at += v || 0; return x; }).join('');
-      return `<section class="perf-card ${cls}">
+      return `<section class="perf-card tilt ${cls}" data-perf="${cls}">
         <div class="perf-ring" role="img" aria-label="${esc(`${title}: ${center.join(' ')}`)}">
           <svg viewBox="0 0 120 120" aria-hidden="true"><circle class="trk" cx="60" cy="60" r="51" pathLength="100"/>${arcs}</svg>
           <div><strong dir="ltr">${esc(center[0])}</strong>${center[1] ? `<small>${esc(center[1])}</small>` : ''}</div></div>
         <div class="perf-body"><h3>${esc(title)}</h3><p>${esc(rule)}</p>
-          <dl>${facts.map(([k, x, dot]) => `<div><dt>${dot ? `<i class="${dot}"></i>` : ''}${esc(k)}</dt><dd>${esc(x)}</dd></div>`).join('')}</dl></div></section>`;
+          <dl>${facts.map(([k, x, dot]) => `<div${dot ? ` data-f="${dot}"` : ''}><dt>${dot ? `<i class="${dot}"></i>` : ''}${esc(k)}</dt><dd>${esc(x)}</dd></div>`).join('')}</dl></div>
+        <button type="button" class="perf-open no-print">${esc(t('rs_open'))}<span aria-hidden="true">${state.lang === 'ar' ? '‹' : '›'}</span></button></section>`;
     };
     const tbl = table([t('request_doc'), t('rs_rate'), t('rs_why'), t('rs_time'), t('supplier'), t('rs_place'), t('rs_submitted'), t('rs_received'), t('rs_saved')],
       rows.map((r) => [r.o.purchase_requests?.number ?? r.o.number, rateTxt(r), [staysTxt(r), ...r.why].filter(Boolean).join(' — '), txt(r), r.o.suppliers?.name ?? '', place(r.o),
@@ -6242,6 +6243,49 @@ async function pageReports(el, tab = 'valuation') {
           <strong>${esc(p.name)}</strong><span class="late-bar" aria-hidden="true"><i style="width:${((p.list.length / (late.length || 1)) * 100).toFixed(1)}%"></i></span><b>${esc(reqs(p.list.length))}</b>
           <div><span>${esc(t('rs_late_avg'))}: ${esc(avgTxt(p))}</span>${p.list.map((r) => { const pr = r.o.purchase_requests; return `<a href="${pr ? prPath(pr.request_type, pr.id) : `#/orders/${r.o.id}`}">${esc(pr?.number ?? r.o.number)}</a>`; }).join('')}</div></div>`).join('')}</section>` : ''}
       <div id="perf-rows">${tbl}</div>`;
+    // a card opens the requests behind its number, like the dashboard cards; a rating on the speed card opens that rating only
+    const linkOf = (r) => (r.o.pending ? prPath(r.o.request_type, r.o.id) : `#/orders/${r.o.id}`);
+    const openPerf = (kind, first) => {
+      const speed = kind === 'speed';
+      const tabs = (speed
+        ? [['all', t('rs_all'), rows], ...CATS.map((k) => [k, t(`rs_r_${k}`), rows.filter((r) => r.rate === k)]), ['open', t('rs_f_open'), rows.filter((r) => r.rate === 'open')]].filter(([k, , l]) => k !== 'open' || l.length)
+        : [['saved', t('rs_f_saved'), ordered.filter((r) => r.saved > 0)], ['none', t('rs_f_none'), ordered.filter((r) => !(r.saved > 0))]])
+        .map(([k, label, l]) => ({ k, label, list: [...l].sort(speed ? (a, b) => b.min - a.min : (a, b) => b.saved - a.saved || b.before - a.before) }));
+      const scale = Math.max(dayMin * 2.4, ...rows.map((r) => r.min));   // room after the two-day mark
+      const topSaved = Math.max(...ordered.map((r) => r.saved), 0.001);
+      const pct = (v) => Math.max(0, Math.min(100, v)).toFixed(1);
+      const speedRow = (r) => {
+        const st = stays(r);
+        return `<div class="pf-track ${r.rate}" aria-hidden="true"><i style="width:${pct((r.min / scale) * 100)}%"></i>
+            <s style="inset-inline-start:${pct((dayMin / scale) * 100)}%"></s><s style="inset-inline-start:${pct((dayMin * 2 / scale) * 100)}%"></s></div>
+          ${st.length ? `<p class="pf-sub">${st.map((x) => `<span class="${x.k === r.party ? 'top' : ''}">${esc(x.txt)}</span>`).join('')}</p>` : ''}${r.why.map((w) => `<p class="pf-sub">${esc(w)}</p>`).join('')}`;
+      };
+      const saveRow = (r) => `${r.saved > 0 ? `<div class="pf-track save" aria-hidden="true"><i style="width:${pct((r.saved / topSaved) * 100)}%"></i></div>` : ''}
+          <p class="pf-sub">${(r.saved > 0 ? [[t('rs_before'), r.before], [t('rs_after'), r.before - r.saved], [t('po_discount'), Number(r.o.discount || 0)], [t('rs_src_rfq'), Number(r.o.rfq_saving || 0)]].filter(([, v], i) => i < 2 || v > 0) : [[t('rs_value'), r.before]]).map(([k, v]) => `<span>${esc(k)}: <b>${esc(money(v))}</b></span>`).join('')}</p>`;
+      const row = (r) => `<a class="pf-row" href="${linkOf(r)}">
+          <div class="pf-top"><strong>${esc(r.o.purchase_requests?.number ?? r.o.number)}</strong><span class="pf-who">${esc([r.o.suppliers?.name, place(r.o)].filter(Boolean).join(' · '))}</span>
+            ${speed ? `<b>${esc(txt(r))}</b><span class="pf-pill ${r.rate}">${esc(rateTxt(r))}</span>` : r.saved > 0 ? `<b class="pf-saved">${esc(money(r.saved))}</b><span class="pf-pill save">${esc(pctTxt((r.saved / r.before) * 100, 1))}</span>` : ''}</div>
+          ${speed ? speedRow(r) : saveRow(r)}</a>`;
+      const head = speed ? [[t('rs_speed'), `${pctTxt(share('fast'), 0)} ${t('rs_r_fast')}`], [t('rs_avg'), avg]] : [[t('rs_save'), pctTxt(save, 1)], [t('rs_saved_kpi'), money(saved)], [t('rs_before'), money(before)]];
+      openModal({
+        title: t(speed ? 'rs_speed' : 'rs_save'), wide: true,
+        body: `<div class="pf-head">${head.map(([k, v]) => `<div><span>${esc(k)}</span><strong>${esc(v)}</strong></div>`).join('')}</div>
+          <div class="seg pf-seg">${tabs.map((x) => `<button type="button" data-k="${x.k}">${esc(x.label)} <small>${num(x.list.length, 0)}</small></button>`).join('')}</div>
+          ${speed ? `<p class="pf-key">${esc(t('rs_marks'))}</p>` : ''}<div class="pf-list"></div>`,
+        onOpen: (form, close) => {
+          const show = (k) => {
+            const x = tabs.find((y) => y.k === k) ?? tabs[0];
+            $$('.pf-seg button', form).forEach((b) => { b.classList.toggle('on', b.dataset.k === x.k); b.setAttribute('aria-pressed', b.dataset.k === x.k); });
+            $('.pf-list', form).innerHTML = x.list.map(row).join('') || `<div class="empty">${esc(t('rs_list_none'))}</div>`;
+          };
+          $$('.pf-seg button', form).forEach((b) => { b.onclick = () => show(b.dataset.k); });
+          $('.pf-list', form).addEventListener('click', (e) => { if (e.target.closest('a')) close(null); });
+          show(first);
+        },
+      });
+    };
+    $$('.perf-card', el).forEach((c) => { c.onclick = (e) => openPerf(c.dataset.perf, e.target.closest('[data-f]')?.dataset.f); });
+    if ($('.perf', el)) dashTilt($('.perf', el));
     // PDF: the reason goes under its request at full width, so it is never cut
     if (rows.length) {
       const pt = pdfTabs[0]; const drop = (x) => x.filter((_, i) => i !== 2);
@@ -6267,7 +6311,7 @@ async function pageReports(el, tab = 'valuation') {
       tr.children[2].className = 'rs-why';
       const st = stays(r);
       tr.children[2].innerHTML = st.length || r.why.length ? `<div>${st.length ? `<p class="stays">${st.map((x) => `<span class="${x.k === r.party ? `top ${r.min > dayMin ? 'held' : ''}` : ''}">${esc(x.txt)}</span>`).join('')}</p>` : ''}${r.why.map((w) => `<p>${esc(w)}</p>`).join('')}</div>` : '';
-      tr.style.cursor = 'pointer'; tr.onclick = () => { location.hash = r.o.pending ? prPath(r.o.request_type, r.o.id) : `#/orders/${r.o.id}`; };
+      tr.style.cursor = 'pointer'; tr.onclick = () => { location.hash = linkOf(r); };
     });
   }
   // ---- Monthly spending (الملخص الشهري للمصروف): per plot and per material category, compared with the previous month ----
