@@ -1,7 +1,7 @@
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
 import { SUPABASE_URL, SUPABASE_ANON_KEY, COMPANY_NAME, SYSTEM_NAME, LOGO, CURRENCY } from './config.js';
 import { dict } from './i18n.js';
-import { buildXlsx } from './xlsx.js';
+import { buildXlsx, reportRowLooks } from './xlsx.js';
 import { itemArt } from './rfq-art.js';
 import { PERM_SECTIONS, PERM_KEYS, permItem, permOpens, PO_REPORTS, makePerms } from './perms.js';
 import { readSpreadsheet, mapColumns, normalizeHeader } from './import.js';
@@ -194,10 +194,10 @@ function badge(status) {
 }
 
 // Export a table to a real Excel (.xlsx) file
-function downloadExcel(filename, headers, rows, title = '', lists = {}, foot = []) {
+function downloadExcel(filename, headers, rows, title = '', lists = {}, foot = [], looks = []) {
   const clean = rows.map((r) => r.map((v) => (typeof v === 'boolean' ? (v ? t('yes') : t('no')) : v)));
   const fullTitle = `${COMPANY_NAME[state.lang]}${title ? ` — ${title}` : ''} — ${today()}`;
-  const blob = buildXlsx(headers, clean, { rtl: state.lang === 'ar', sheetName: title || filename, title: fullTitle, lists, foot });
+  const blob = buildXlsx(headers, clean, { rtl: state.lang === 'ar', sheetName: title || filename, title: fullTitle, lists, foot, looks });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
   a.download = `${filename}_${today()}.xlsx`;
@@ -4959,6 +4959,7 @@ async function renderDocPdf(spec) {
     rows.forEach((vals, n) => {
       const sub = (subs?.[n] ?? []).flatMap((x) => wrap(x, FS, M + CW - cellX(1) - 10)); const SL = FS + 12;
       if (y + RH + sub.length * SL > LIMIT - 60) { newPage(); y += 30; head(); }
+      if (spec.striped && n % 2) { ctx.fillStyle = '#f8f1e3'; ctx.fillRect(M, y, CW, RH + sub.length * SL); }   // one white row, one beige
       vals.forEach((v, k) => text(v, cellX(k), y + RH / 2 + 8, { size: FS, weight: k === 0 ? 700 : 500, color: k === 0 ? NAVY : INK, align: cols[k][2], max: cols[k][1] * CW - 20 }));
       // empty cells to be filled by hand get a dotted line
       vals.forEach((v, k) => {
@@ -5675,7 +5676,7 @@ async function pageReports(el, tab = 'valuation') {
   };
   $('#csv', el).onclick = () => {
     const p = periodText();
-    downloadExcel(`report_${tab}`, csv.headers, csv.rows, (csvTitle || t(labels[tab])) + (p ? ` — ${p}` : ''));
+    downloadExcel(`report_${tab}`, csv.headers, csv.rows, (csvTitle || t(labels[tab])) + (p ? ` — ${p}` : ''), {}, [], reportRowLooks(csv.rows, t('total')));
   };
   // PDF: the tables shown on screen, as displayed (same engine as the purchase order PDF)
   let pdfTabs = [];
@@ -5692,7 +5693,7 @@ async function pageReports(el, tab = 'valuation') {
         number: '', title: csvTitle || t(labels[tab]), fileName: `report_${tab}_${today()}.pdf`,
         subtitle: [per, sub || periodText()].filter(Boolean).join(' · '),
         meta: [[t('date'), dt(today())], ...pdfMeta],
-        tables: pdfTabs, landscape: many, fontSize: wide ? 16 : 20,
+        tables: pdfTabs, striped: true, landscape: many, fontSize: wide ? 16 : 20,
       });
       const a = document.createElement('a'); a.href = URL.createObjectURL(file); a.download = file.name;
       document.body.appendChild(a); a.click(); a.remove();

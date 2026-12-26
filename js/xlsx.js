@@ -59,12 +59,30 @@ const xml = (v) => String(v ?? '')
 const colName = (i) => { let s = ''; let n = i + 1; while (n > 0) { const m = (n - 1) % 26; s = String.fromCharCode(65 + m) + s; n = Math.floor((n - 1) / 26); } return s; };
 
 /**
+ * Look of each Excel row of a report. Sections in one sheet are written as: blank row, one-cell title, headers, data, total.
+ * @returns {Array<'white'|'beige'|'title'|'head'|'total'|null>} white and beige take turns, starting again in every section
+ */
+export function reportRowLooks(rows, totalLabel) {
+  let n = 0; let part = 'data';
+  return rows.map((r, i) => {
+    if (r.length === 1 && r[0] === '') { part = rows[i + 1]?.length === 1 && rows[i + 2]?.length > 1 ? 'title' : 'notes'; return null; }
+    if (part === 'title') { part = 'head'; return 'title'; }
+    if (part === 'head') { part = 'data'; n = 0; return 'head'; }
+    if (part === 'notes') return null;
+    if (r[0] === totalLabel) return 'total';
+    n += 1;
+    return n % 2 ? 'white' : 'beige';
+  });
+}
+
+/**
  * Build an .xlsx Blob.
  * @param {string[]} headers  column titles
  * @param {Array<Array<string|number|null>>} rows
  * @param {{ rtl?: boolean, sheetName?: string, title?: string, foot?: Array<Array<string|number|null>> }} opts  foot: bold totals rows under the data (outside the filter)
+ * opts.looks: look of each data row (reportRowLooks); rows without one are plain
  */
-export function buildXlsx(headers, rows, { rtl = true, sheetName = 'Sheet1', title = '', lists = {}, foot = [] } = {}) {
+export function buildXlsx(headers, rows, { rtl = true, sheetName = 'Sheet1', title = '', lists = {}, foot = [], looks = [] } = {}) {
   const hasTitle = !!title;
   const first = hasTitle ? 3 : 1; // header row number
   const lastCol = colName(Math.max(headers.length - 1, 0));
@@ -85,7 +103,15 @@ export function buildXlsx(headers, rows, { rtl = true, sheetName = 'Sheet1', tit
   sheetRows += `<row r="${first}">${headers.map((h, i) => cell(h, `${colName(i)}${first}`, 1)).join('')}</row>`;
   rows.forEach((r, ri) => {
     const n = first + 1 + ri;
-    sheetRows += `<row r="${n}">${headers.map((_, ci) => cell(r[ci], `${colName(ci)}${n}`, 0)).join('')}</row>`;
+    const look = looks[ri];
+    const style = (ci) => {
+      const isNum = typeof r[ci] === 'number';
+      if (look === 'beige') return isNum ? 7 : 6;
+      if (look === 'total') return isNum ? 5 : 4;
+      if (look === 'head') return ci < r.length ? 1 : 0;
+      return look === 'title' && ci === 0 ? 4 : 0;
+    };
+    sheetRows += `<row r="${n}">${headers.map((_, ci) => cell(r[ci], `${colName(ci)}${n}`, style(ci))).join('')}</row>`;
   });
 
   foot.forEach((r, ri) => {
@@ -112,16 +138,18 @@ ${Object.keys(lists).length ? `<dataValidations count="${Object.keys(lists).leng
 <styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
 <numFmts count="1"><numFmt numFmtId="164" formatCode="#,##0.###"/></numFmts>
 <fonts count="4"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font><font><b/><sz val="14"/><color rgb="FF03234A"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font></fonts>
-<fills count="4"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF0B3A75"/><bgColor indexed="64"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FFF3EAD6"/><bgColor indexed="64"/></patternFill></fill></fills>
+<fills count="5"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF0B3A75"/><bgColor indexed="64"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FFF3EAD6"/><bgColor indexed="64"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FFF8F1E3"/><bgColor indexed="64"/></patternFill></fill></fills>
 <borders count="2"><border/><border><left style="thin"><color rgb="FFD9CBB0"/></left><right style="thin"><color rgb="FFD9CBB0"/></right><top style="thin"><color rgb="FFD9CBB0"/></top><bottom style="thin"><color rgb="FFD9CBB0"/></bottom></border></borders>
 <cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>
-<cellXfs count="6">
+<cellXfs count="8">
 <xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyBorder="1"><alignment vertical="center"/></xf>
 <xf numFmtId="0" fontId="1" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>
 <xf numFmtId="164" fontId="0" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyBorder="1"/>
 <xf numFmtId="0" fontId="2" fillId="0" borderId="0" xfId="0" applyFont="1"><alignment horizontal="center" vertical="center"/></xf>
 <xf numFmtId="0" fontId="3" fillId="3" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1"><alignment vertical="center"/></xf>
 <xf numFmtId="164" fontId="3" fillId="3" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1"/>
+<xf numFmtId="0" fontId="0" fillId="4" borderId="1" xfId="0" applyFill="1" applyBorder="1"><alignment vertical="center"/></xf>
+<xf numFmtId="164" fontId="0" fillId="4" borderId="1" xfId="0" applyNumberFormat="1" applyFill="1" applyBorder="1"/>
 </cellXfs>
 <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
 </styleSheet>`;

@@ -130,3 +130,19 @@
   .content table.rt tbody td:last-child, html[data-theme] .content table.rt tbody td:last-child { border-bottom: 0; }
 }
 @media (prefers-reduced-motion: reduce) { .btn, .content table tbody tr { transition: none; } }
+
+/* =====================================================================
+   التقارير: سطر أبيض وسطر بيج فاتح بالتناوب، على الشاشة والطباعة
+   ===================================================================== */
+#rep { --row-a: #fff; --row-b: #f8f1e3; }
+#rep table.rep-modern tbody tr { background: var(--row-a); }
+#rep table.rep-modern tbody tr:nth-child(even) { background: var(--row-b); }
+@media screen {
+  html[data-theme="dark"] #rep { --row-a: transparent; --row-b: rgba(255, 255, 255, .06); }
+}
+@media (hover: hover) and (min-width: 761px) {
+  #rep table.rep-modern tbody tr:nth-child(n):hover { background: color-mix(in srgb, var(--primary) 9%, var(--rl-sheet)); }
+}
+@media screen and (max-width: 760px) {
+  html[data-theme="dark"] #rep { --row-a: var(--rl-sheet-2); --row-b: #2a374a; }
+}
