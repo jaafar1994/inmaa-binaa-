@@ -159,7 +159,7 @@ function toast(msg, isError = false) {
 function errMsg(e) {
   const m = e?.message || String(e);
   for (const code of ['INSUFFICIENT_STOCK', 'NOT_ALLOWED', 'OVER_RECEIPT', 'SAME_WAREHOUSE', 'LAST_ADMIN', 'PERM_CHANGED', 'NEED_PLOTS',
-    'PR_NOT_APPROVED', 'INVALID_STATUS', 'PO_NOT_RECEIVABLE', 'NEED_SUPPLIER', 'NEED_PRICES', 'NEED_LINES', 'RFQ_EMPTY', 'RFQ_CLOSED', 'RFQ_LINK_EXPIRED', 'RFQ_CHANGED', 'RFQ_HAS_PR', 'NEED_COMMENT', 'NEED_CHEQUE', 'UNIT_MISMATCH', 'DIRECT_NEEDS_UNIT', 'PR_HAS_PO', 'LINE_RECEIVED', 'QTY_BELOW_RECEIVED', 'PO_RECEIVED_WH', 'OVER_RETURN', 'NO_LINES', 'INSUFFICIENT_BALANCE', 'BALANCE_NEED_PO', 'DISCOUNT_OVER_TOTAL', 'DISCOUNT_PAID_BALANCE', 'DISCOUNT_INVALID', 'AMOUNT_POSITIVE', 'MV_LINKED_RETURN', 'MV_BELOW_RETURNED', 'MV_NOT_FOUND', 'OLD_XLS', 'NOT_XLSX', 'NO_HEADER', 'EMAIL_DOMAIN_NOT_ALLOWED', 'REMIND_TOO_SOON', 'ARRIVED_LATE']) {
+    'PR_NOT_APPROVED', 'INVALID_STATUS', 'PO_NOT_RECEIVABLE', 'NEED_SUPPLIER', 'NEED_PRICES', 'NEED_LINES', 'RFQ_EMPTY', 'RFQ_CLOSED', 'RFQ_LINK_EXPIRED', 'RFQ_CHANGED', 'RFQ_HAS_PR', 'NEED_COMMENT', 'NEED_CHEQUE', 'UNIT_MISMATCH', 'DIRECT_NEEDS_UNIT', 'PR_HAS_PO', 'LINE_RECEIVED', 'QTY_BELOW_RECEIVED', 'PO_RECEIVED_WH', 'OVER_RETURN', 'NO_LINES', 'INSUFFICIENT_BALANCE', 'BALANCE_NEED_PO', 'DISCOUNT_OVER_TOTAL', 'DISCOUNT_PAID_BALANCE', 'DISCOUNT_INVALID', 'AMOUNT_POSITIVE', 'PAID_AMOUNT_INVALID', 'MV_LINKED_RETURN', 'MV_BELOW_RETURNED', 'MV_NOT_FOUND', 'OLD_XLS', 'NOT_XLSX', 'NO_HEADER', 'EMAIL_DOMAIN_NOT_ALLOWED', 'REMIND_TOO_SOON', 'ARRIVED_LATE']) {
     if (m.includes(code)) return t(`err_${code}`);
   }
   const dupInv = m.match(/DUP_INVOICE:(\S*)/);
@@ -426,6 +426,9 @@ function paymentFieldsHtml(rec = {}, opts = {}) {
     <label class="field"><span>${esc(t('pay_status'))}</span><select name="paid">
       <option value="0" ${rec.paid ? '' : 'selected'}>${esc(t('paid_no'))}</option>
       <option value="1" ${rec.paid ? 'selected' : ''}>${esc(t('paid_yes'))}</option></select></label>
+    ${opts.amount ? `<label class="field" data-paid-amount><span>${esc(t('paid_amount'))} (${esc(CURRENCY[state.lang])})</span>
+      <input type="number" name="paid_amount" step="0.001" min="0" value="${rec.paid && rec.paid_amount != null ? Number(rec.paid_amount) : ''}" placeholder="${esc(t('paid_amount_ph'))}">
+      <small class="muted">${esc(t('paid_amount_hint'))}</small></label>` : ''}
     <label class="field"><span>${esc(t('due_date'))}</span><input type="date" name="due_date" value="${esc(rec.due_date ?? '')}">
       <small class="muted">${esc(t('due_hint'))}</small></label>
     <div class="field"><span>${esc(t('pay_proof'))}</span>
@@ -438,8 +441,12 @@ function bindPaymentFields(root) {
   const m = $('[name=payment_method]', root);
   if (!m) return;
   bindInvoiceFields($('.pay-grid', root) || root);
-  const sync = () => { $('[data-cheque]', root).hidden = m.value !== 'cheque'; };
-  m.addEventListener('change', sync);
+  const paid = $('[name=paid]', root); const amt = $('[data-paid-amount]', root);
+  const sync = () => {
+    $('[data-cheque]', root).hidden = m.value !== 'cheque';
+    if (amt) amt.hidden = paid.value !== '1' || m.value === 'balance';
+  };
+  m.addEventListener('change', sync); paid.addEventListener('change', sync);
   sync();
 }
 // returns false (and warns) when a cheque has no number
@@ -457,12 +464,23 @@ async function savePayment(form, kind, id, rec = {}) {
   const due = form.due_date.value || null;
   if (due !== (rec.due_date ?? null)) await q(sb.rpc('set_due_date', { p_kind: kind, p_id: id, p_date: due }));
   const v = { m: form.payment_method.value, c: form.cheque_no.value.trim(), p: form.paid.value === '1' };
-  if (v.m === (rec.payment_method ?? '') && (v.m !== 'cheque' || v.c === (rec.cheque_no ?? '')) && v.p === !!rec.paid) return;
-  await q(sb.rpc('set_payment', { p_kind: kind, p_id: id, p_method: v.m, p_cheque: v.c, p_paid: v.p }));
+  if (!(v.m === (rec.payment_method ?? '') && (v.m !== 'cheque' || v.c === (rec.cheque_no ?? '')) && v.p === !!rec.paid)) {
+    await q(sb.rpc('set_payment', { p_kind: kind, p_id: id, p_method: v.m, p_cheque: v.c, p_paid: v.p }));
+  }
+  // left empty = everything due, saved by the database with the payment
+  const a = form.paid_amount;
+  if (a && v.p && v.m !== 'balance' && a.value !== '' && a.value !== a.defaultValue) await q(sb.rpc('set_paid_amount', { p_id: id, p_amount: Number(a.value) }));
 }
+// paid order whose amount no longer matches what was paid: what is left, or what the supplier owes us
+const payLeft = (o) => {
+  if (!o.paid || !o.purchase_order_lines) return '';
+  const v = poBal(o);
+  return Math.abs(v) < 0.0005 ? '' : `<br><small class="${v > 0 ? 'neg' : 'pos'}">${esc(t(v > 0 ? 'pay_left' : 'pay_over'))}: ${esc(money(Math.abs(v)))}</small>`;
+};
 const paymentMeta = (rec) => `<div><small>${esc(t('payment'))}</small>
   ${rec.payment_method ? esc(t(`pm_${rec.payment_method}`)) : '—'}${rec.payment_method === 'cheque' && rec.cheque_no ? ` — ${esc(t('cheque_no'))}: <strong>${esc(rec.cheque_no)}</strong>` : ''}
   ${paidBadge(rec)}${rec.paid && rec.paid_at ? ` <small class="muted">${esc(dt(rec.paid_at))}</small>` : ''}
+  ${rec.paid && rec.paid_amount != null ? `<br><small>${esc(t('paid_amount'))}: <strong style="display:inline">${esc(money(rec.paid_amount))}</strong></small>` : ''}${payLeft(rec)}
   ${proofButtons(rec, { cls: 'no-print' })}</div>
   ${rec.due_date ? `<div class="no-print"><small>${esc(t('due_date'))}</small>${esc(dt(rec.due_date))}${dueBadge(rec)}</div>` : ''}`;
 
@@ -939,7 +957,7 @@ async function qAll(make, size = 1000) {
 const ITEM_COLS = 'id, sku, name_ar, name_en, category_id, unit, reorder_level, active, created_at';
 async function withCosts(rows) {
   if (mpriceHidden()) return rows;
-  const costs = new Map((await qAll(() => sb.rpc('item_costs').order('item_id'))).map((c) => [c.item_id, c.unit_cost]));
+  const costs = new Map((await qAll(() => sb.rpc('item_costs').order('item_id'))).map((c) => [c.item_id, Number(Number(c.unit_cost).toFixed(3))]));   // the average is kept with more digits
   return rows.map((r) => ({ ...r, unit_cost: costs.get(r.id) }));
 }
 // ---- Supplier rating (تقييم الموردين): calculated in the database by supplier_ratings() ----
@@ -1785,7 +1803,7 @@ const DEP_METHODS = ['cash', 'knet', 'cheque', 'transfer', 'link'];
 async function offerBalancePay(poId) {
   if (!(can('pay') || can('mpay')) || !canBalance()) return null;
   try {
-    const po = await q(sb.from('purchase_orders').select('id, number, supplier_id, paid, suppliers(name), discount, purchase_order_lines(quantity,unit_price), purchase_returns(purchase_return_lines(quantity,unit_price))').eq('id', poId).single());
+    const po = await q(sb.from('purchase_orders').select('id, number, supplier_id, paid, suppliers(name), discount, purchase_order_lines(quantity,unit_price), purchase_returns(discount, purchase_return_lines(quantity,unit_price))').eq('id', poId).single());
     if (po.paid) return null;
     const bal = await supplierBalance(po.supplier_id);
     if (!(bal > 0)) return null;
@@ -2247,8 +2265,8 @@ const budgetLeftText = (s) => `${t(s.left < 0 ? 'budget_over_by' : 'budget_left'
 async function budgetNoticeHtml(whId, value) {
   const b = state.refs.buildings.find((x) => x.warehouse_id === whId);
   if (!b || !budgetOf(b.id) || !(value > 0)) return '';
-  const pos = await q(sb.from('purchase_orders').select('discount, purchase_order_lines(quantity,unit_price)').eq('warehouse_id', whId).not('status', 'in', '(draft,cancelled)'));
-  const spent = pos.reduce((s2, o) => s2 + poNet(o), 0);
+  const pos = await q(sb.from('purchase_orders').select('discount, purchase_order_lines(quantity,unit_price), purchase_returns(discount, purchase_return_lines(quantity,unit_price))').eq('warehouse_id', whId).not('status', 'in', '(draft,cancelled)'));
+  const spent = pos.reduce((s2, o) => s2 + poNet(o) - returnsValue(o.purchase_returns), 0);
   const after = budgetState(b, spent + value);
   if (after.lvl === 'ok') return '';
   return `<div class="notice ${after.lvl === 'over' ? 'danger' : ''}"><strong>${after.lvl === 'over' ? '⚠️' : '💰'} ${esc(t(after.lvl === 'over' ? 'budget_will_over' : 'budget_will_near'))}</strong><br>
@@ -2363,12 +2381,12 @@ async function pageBuildingDetail(el, id) {
   const seeOrders = canReadPo();
   const noMoney = mpriceHidden();
   const [orders, units, spend0] = await Promise.all([
-    !seeOrders ? [] : q(sb.from('purchase_orders').select('id, number, status, order_date, unit_id, direct_unit, suppliers(name), discount, purchase_order_lines(quantity,unit_price)')
+    !seeOrders ? [] : q(sb.from('purchase_orders').select('id, number, status, order_date, unit_id, direct_unit, suppliers(name), discount, purchase_order_lines(quantity,unit_price), purchase_returns(discount, purchase_return_lines(quantity,unit_price))')
       .eq('warehouse_id', wh).order('created_at', { ascending: false })),
     q(sb.from('building_units').select('*').eq('building_id', b.id).order('id')),
     q(sb.rpc('plot_spending')),
   ]);
-  // المصروف = قيمة أوامر الشراء (بدون المسودة والملغاة)
+  // المصروف = قيمة أوامر الشراء بعد المرتجع (بدون المسودة والملغاة)
   const spentPos = orders.filter(poCounts);
   const spend = spend0.filter((x) => x.warehouse_id === wh);
   const sumSpend = (list, k = 'spent') => list.reduce((s2, x) => s2 + Number(x[k]), 0);
@@ -2414,7 +2432,7 @@ async function pageBuildingDetail(el, id) {
     <div class="card" id="tab-orders" hidden><div class="table-wrap"><table><thead><tr>
       <th>${esc(t('number'))}</th><th>${esc(t('order_date'))}</th><th>${esc(t('supplier'))}</th><th>${esc(t('pr_dest'))}</th><th class="num">${esc(t('total'))}</th><th>${esc(t('status'))}</th></tr></thead><tbody>
       ${orders.map((o) => `<tr style="cursor:pointer" onclick="location.hash='#/orders/${o.id}'"><td><strong>${esc(o.number)}</strong></td><td>${esc(dt(o.order_date))}</td>
-        <td>${esc(o.suppliers?.name)}</td><td>${esc(destText(o))}</td><td class="num">${num(poNet(o))}</td><td>${badge(o.status)}</td></tr>`).join('')
+        <td>${esc(o.suppliers?.name)}</td><td>${esc(destText(o))}</td><td class="num">${num(poNet(o))}${returnsValue(o.purchase_returns) > 0 ? `<br><small class="muted">${esc(t('po_returned'))}: ${num(returnsValue(o.purchase_returns))}</small>` : ''}</td><td>${badge(o.status)}</td></tr>`).join('')
         || `<tr><td colspan="99" class="empty">${esc(t('no_data'))}</td></tr>`}
     </tbody>${spentPos.length ? `<tfoot><tr><td colspan="4">${esc(t('plot_spent'))}</td><td class="num">${esc(money(spent))}</td><td></td></tr></tfoot>` : ''}</table></div></div>
     <div class="card" id="tab-units">
@@ -2472,8 +2490,8 @@ async function pageBuildingDetail(el, id) {
     const act = btn.dataset.act;
     try {
       if (act === 'excel') {
-        downloadExcel(`plot_${b.code}`, [t('number'), t('order_date'), t('supplier'), t('pr_dest'), t('total'), t('status')],
-          spentPos.map((o) => [o.number, o.order_date, o.suppliers?.name, destText(o), poNet(o), t(`st_${o.status}`)]),
+        downloadExcel(`plot_${b.code}`, [t('number'), t('order_date'), t('supplier'), t('pr_dest'), t('total'), t('returned_value'), t('rp_net'), t('status')],
+          spentPos.map((o) => [o.number, o.order_date, o.suppliers?.name, destText(o), poNet(o), returnsValue(o.purchase_returns), poNet(o) - returnsValue(o.purchase_returns), t(`st_${o.status}`)]),
           `${t('plot_spent')} — ${nm(b)}`);
         return;
       }
@@ -3048,8 +3066,8 @@ function importStock() {
             }))).select(ITEM_COLS));
             created.forEach((it) => items.set(it.sku.toLowerCase(), it));
           }
-          // update item cost when the file gives one
-          if (can('items_edit')) {
+          // counting the stock: the file's cost becomes the item cost. Adding stock: it goes into the average with the movement
+          if (mode === 'set' && can('items_edit')) {
             const costs = new Map(good.filter((l) => l.cost !== null && l.item).map((l) => [l.item.id, l.cost]));
             for (const [id, cost] of costs) await q(sb.from('items').update({ unit_cost: cost }).eq('id', id));
           }
@@ -3385,7 +3403,7 @@ function movementEditForm(m) {
     ${m.ref_type === 'transfer' ? `<div class="hint">${esc(t('mv_transfer_hint'))}</div>` : ''}
     <div class="form-grid">
       <label class="field req"><span>${esc(t('quantity'))}</span><input name="qty" type="number" step="any" ${isAdj ? '' : 'min="0"'} value="${qty}" required></label>
-      ${m.movement_type === 'receipt' ? `<label class="field"><span>${esc(t('unit_cost'))}</span><input name="cost" type="number" step="0.001" min="0" value="${m.unit_cost ?? ''}"></label>` : ''}
+      ${m.movement_type === 'receipt' ? `<label class="field"><span>${esc(t('unit_cost'))}</span><input name="cost" type="number" step="0.001" min="0" value="${m.unit_cost == null ? '' : Number(Number(m.unit_cost).toFixed(3))}"></label>` : ''}
       <label class="field req"><span>${esc(t('date'))}</span><input name="when" type="datetime-local" value="${local}" required></label>
     </div>
     ${isAdj ? `<div class="hint">${esc(t('adj_hint'))}</div>` : ''}
@@ -4643,8 +4661,15 @@ function sigGrid(boxes, fitPrint = false) {
 const poTotal = (lines) => lines.reduce((s, l) => s + Number(l.quantity) * Number(l.unit_price), 0);
 // order value after the supplier discount (مبلغ بالدينار على الأمر كله)
 const poNet = (o) => poTotal(o.purchase_order_lines || []) - Number(o.discount || 0);
-// value of the order's returns: taken off what is paid from the supplier balance
-const returnsValue = (returns) => (returns || []).reduce((s, r) => s + poTotal(r.purchase_return_lines || []), 0);
+// value of one return / of the order's returns, less their share of the order's discount
+const retNet = (r) => poTotal(r.purchase_return_lines || []) - Number(r.discount || 0);
+const returnsValue = (returns) => (returns || []).reduce((s, r) => s + retNet(r), 0);
+// what a line of a return is worth after the discount, as a share of its price
+const retFactor = (r) => { const g = poTotal(r.purchase_return_lines || []); return g ? retNet(r) / g : 1; };
+// actually paid on the order: the saved amount (paid from the supplier balance = all that is due); needs purchase_returns in the query
+const poPaid = (o) => (!o.paid ? 0 : o.payment_method === 'balance' ? poNet(o) - returnsValue(o.purchase_returns) : Number(o.paid_amount ?? poNet(o)));
+// still due on the order: positive = علينا, negative = لنا. A cancelled order is worth nothing, but what was paid on it stays لنا
+const poBal = (o) => (o.status === 'cancelled' ? (o.payment_method === 'balance' ? 0 : -poPaid(o)) : poNet(o) - returnsValue(o.purchase_returns) - poPaid(o));
 // supplier discount field (amount in KWD for the whole order) + live net after discount
 const discountFieldHtml = (po = {}) => `<div class="form-grid"><label class="field"><span>${esc(t('po_discount'))} (${esc(CURRENCY[state.lang])})</span>
   <input type="number" name="discount" step="0.001" min="0" value="${Number(po.discount) > 0 ? Number(po.discount) : ''}" placeholder="0.000"></label>
@@ -4669,7 +4694,7 @@ const poTotalLines = (o) => (Number(o.discount) > 0
 async function pageOrders(el, id) {
   if (id) return pageOrderDetail(el, Number(id));
   const rows = await q(sb.from('purchase_orders')
-    .select('*, suppliers(name), warehouses(code,name_ar,name_en), purchase_order_lines(quantity,unit_price)')
+    .select('*, suppliers(name), warehouses(code,name_ar,name_en), purchase_order_lines(quantity,unit_price), purchase_returns(discount, purchase_return_lines(quantity,unit_price))')
     .order('created_at', { ascending: false }));
   el.innerHTML = `
     <div class="page-head"><h1>${esc(t('orders'))}</h1>
@@ -4687,13 +4712,13 @@ async function pageOrders(el, id) {
         <tbody id="tbody"></tbody><tfoot id="po-foot"></tfoot></table></div>
     </div>`;
   let list = rows;
-  // count and total of the orders shown, split into paid and unpaid; cancelled orders are left out unless they are what is being filtered
+  // count and total of the orders shown, with what was actually paid and what is still due (after returns); cancelled orders are left out unless they are what is being filtered
   const listSum = () => {
     const counted = $('#f-st', el).value === 'cancelled' ? list : list.filter((r) => r.status !== 'cancelled');
-    const sum = (l) => Math.round(l.reduce((s, r) => s + poNet(r), 0) * 1000) / 1000;
-    return { count: counted.length, skipped: list.length - counted.length, total: sum(counted), paid: sum(counted.filter((r) => r.paid)), unpaid: sum(counted.filter((r) => !r.paid)) };
+    const sum = (f) => Math.round(counted.reduce((s, r) => s + f(r), 0) * 1000) / 1000;
+    return { count: counted.length, skipped: list.length - counted.length, total: sum(poNet), paid: sum(poPaid), unpaid: sum((r) => (r.status === 'cancelled' ? 0 : Math.max(poBal(r), 0))), returned: sum((r) => returnsValue(r.purchase_returns)) };
   };
-  const sumNote = (s) => (s.skipped ? t('po_sum_skipped').replace('{n}', num(s.skipped)) : '');
+  const sumNote = (s) => [s.skipped ? t('po_sum_skipped').replace('{n}', num(s.skipped)) : '', s.returned > 0 ? `${t('returned_value')}: ${money(s.returned)}` : ''].filter(Boolean).join(' · ');
   const draw = () => {
     const st = $('#f-st', el).value;
     const term = $('#search', el).value.trim().toLowerCase();
@@ -4702,9 +4727,9 @@ async function pageOrders(el, id) {
     $('#tbody', el).innerHTML = list.length ? list.map((r) => `<tr style="cursor:pointer" data-id="${r.id}">
       <td><strong>${esc(r.number)}</strong></td><td>${rtBadge(r.request_type) || '—'}</td><td><span class="rm-date">${esc(poOrderDt(r))}</span></td><td>${rmUser(r.suppliers?.name)}</td>
       <td>${r.warehouses ? `<span class="rm-place">${esc(nm(r.warehouses))}</span>` : ''}${r.unit_id ? `<br><small class="muted">${esc(t('bunit'))}: ${esc(unitLabel(unitById(r.unit_id)))}</small>` : ''}</td><td>${r.received_date ? `<span class="rm-date">${esc(poRecvDt(r))}</span>` : '—'}</td><td class="num"><span class="rm-num">${num(poNet(r))}</span></td>
-      <td>${badge(r.status)}</td><td>${r.payment_method ? `<small>${esc(t(`pm_${r.payment_method}`))}</small> ` : ''}${paidBadge(r)}${r.due_date && !r.paid ? `<br><small class="muted">${esc(t('due_date'))}: ${esc(dt(r.due_date))}</small>${dueBadge(r)}` : ''}</td></tr>`).join('') : `<tr><td colspan="99" class="empty">${esc(t('no_data'))}</td></tr>`;
+      <td>${badge(r.status)}</td><td>${r.payment_method ? `<small>${esc(t(`pm_${r.payment_method}`))}</small> ` : ''}${paidBadge(r)}${payLeft(r)}${r.due_date && !r.paid ? `<br><small class="muted">${esc(t('due_date'))}: ${esc(dt(r.due_date))}</small>${dueBadge(r)}` : ''}</td></tr>`).join('') : `<tr><td colspan="99" class="empty">${esc(t('no_data'))}</td></tr>`;
     const s = listSum();
-    $('#po-foot', el).innerHTML = list.length ? `<tr><td colspan="6">${esc(t('po_count'))}: ${num(s.count)}${s.skipped ? ` <small class="muted">${esc(sumNote(s))}</small>` : ''}</td>
+    $('#po-foot', el).innerHTML = list.length ? `<tr><td colspan="6">${esc(t('po_count'))}: ${num(s.count)}${sumNote(s) ? ` <small class="muted">${esc(sumNote(s))}</small>` : ''}</td>
       <td class="num" data-label="${esc(t('po_sum'))}"><span class="rm-num">${esc(money(s.total))}</span></td>
       ${[true, false].map((paid) => `<td data-label=""><div class="po-split">${paidBadge({ paid })}<span class="rm-num">${esc(money(paid ? s.paid : s.unpaid))}</span></div></td>`).join('')}</tr>` : '';
   };
@@ -5244,6 +5269,7 @@ async function pageOrderDetail(el, id) {
   const returns = await q(sb.from('purchase_returns')
     .select('*, creator:profiles!purchase_returns_created_by_fkey(full_name), purchase_return_lines(*, items(sku,name_ar,name_en,unit))')
     .eq('order_id', po.id).order('created_at'));
+  po.purchase_returns = returns;
   const returnedOf = (lineId) => returns.reduce((s2, r) => s2 + r.purchase_return_lines.filter((x) => x.po_line_id === lineId).reduce((s3, x) => s3 + Number(x.quantity), 0), 0);
   const canReturn = po.status !== 'cancelled' && can('po_return')
     && po.purchase_order_lines.some((l) => Number(l.received_qty) - returnedOf(l.id) > 0);
@@ -5266,7 +5292,7 @@ async function pageOrderDetail(el, id) {
         ${s === 'draft' && can('po_del') ? `<button class="btn danger" data-act="delete">${esc(t('delete'))}</button>` : ''}
         <button class="btn wa-main" data-act="wa">📲 ${esc(t('whatsapp'))}</button>
         ${s !== 'cancelled' && canDoc(po.request_type, 'invoice') ? `<button class="btn" data-act="invoice">📄 ${esc(t('supplier_invoice'))}</button>` : ''}
-        ${s !== 'cancelled' && canDoc(po.request_type, 'pay') ? `<button class="btn" data-act="payment">💳 ${esc(t('payment'))}</button>` : ''}
+        ${(s !== 'cancelled' || po.paid) && canDoc(po.request_type, 'pay') ? `<button class="btn" data-act="payment">💳 ${esc(t('payment'))}</button>` : ''}
         ${canReturn ? `<button class="btn" data-act="return">↩ ${esc(t('ret_new'))}</button>` : ''}
         ${s !== 'draft' && isAdmin() ? `<button class="btn" data-act="admin-edit">✎ ${esc(t('admin_edit'))}</button>
           <button class="btn danger" data-act="admin-del">✕ ${esc(t('admin_delete'))}</button>` : ''}
@@ -5310,7 +5336,7 @@ async function pageOrderDetail(el, id) {
         <th class="num">${esc(t('lines'))}</th><th class="num">${esc(t('total'))}</th><th></th></tr></thead><tbody>
         ${returns.map((r) => `<tr style="cursor:pointer" data-ret-open="${r.id}"><td><strong>${esc(r.number)}</strong></td><td>${esc(dt(r.return_date))}</td>
           <td>${esc(r.invoice_no ?? '—')}</td><td class="num">${num(r.purchase_return_lines.length, 0)}</td>
-          <td class="num">${esc(money(poTotal(r.purchase_return_lines)))}</td><td><a class="btn sm" href="#/returns/${r.id}">${esc(t('view'))}</a></td></tr>`).join('')}
+          <td class="num">${esc(money(retNet(r)))}</td><td><a class="btn sm" href="#/returns/${r.id}">${esc(t('view'))}</a></td></tr>`).join('')}
       </tbody></table></div></div>` : ''}`;
 
   bindInvoiceLinks($('.meta', el));
@@ -5370,14 +5396,14 @@ async function pageOrderDetail(el, id) {
       }
       if (act === 'invoice') { if (await docInvoiceDialog('po', po)) refresh(); return; }
       if (act === 'payment') {
-        const pick = po.paid ? null : await offerBalancePay(po.id);
+        const pick = po.paid || s === 'cancelled' ? null : await offerBalancePay(po.id);
         if (pick === 'balance') { refresh(); return; }
         const avail = canBalance() ? await supplierBalance(po.supplier_id) : null;
         const ok = await openModal({
           title: `${t('payment')} — ${po.number}`,
           body: `${avail != null ? `<div class="hint">💰 ${esc(t('sb_available'))}: <strong>${esc(money(avail))}</strong> — ${esc(t('total'))}: <strong>${esc(money(poNet(po) - returnsValue(returns)))}</strong>${returns.length ? ` <small class="muted">(${esc(t('sb_after_ret').replace('{r}', money(returnsValue(returns))))})</small>` : ''}</div>` : ''}
-            ${paymentFieldsHtml(po, { balance: true })}
-            ${can('po_edit') ? discountFieldHtml(po) : ''}`,
+            ${paymentFieldsHtml(po, { balance: s !== 'cancelled', amount: s !== 'cancelled' })}
+            ${s !== 'cancelled' && can('po_edit') ? discountFieldHtml(po) : ''}`,
           onOpen: (form) => { bindPaymentFields(form); if (form.discount) bindDiscountField(form, () => poTotal(po.purchase_order_lines)); },
           onSubmit: async (form) => {
             if (!checkPayment(form)) return false;
@@ -5483,7 +5509,7 @@ async function pageOrderDetail(el, id) {
       if (act === 'wa-store') { await sendPoPdf(po, 'storekeeper'); return; }
       if (act === 'wa-supplier') { await sendPoPdf(po, 'supplier'); return; }
       if (act === 'pdf') { await sendPoPdf(po, 'supplier'); return; }
-      if (act === 'cancelled' && !(await confirmBox(`${t('cancel_order')}?`))) return;
+      if (act === 'cancelled' && !(await confirmBox(`${t('cancel_order')}?${po.paid && po.payment_method !== 'balance' ? ` ${t('cancel_paid_note').replace('{a}', money(poPaid(po)))}` : ''}`))) return;
       await q(sb.rpc('set_po_status', { p_id: po.id, p_status: act }));
       toast(t('saved')); await refresh();
       // after "sent to supplier": send the order by WhatsApp, then tell the storekeeper
@@ -5505,6 +5531,7 @@ async function pageReturnDetail(el, id) {
     .select('*, suppliers(name, phone), warehouses(code,name_ar,name_en), purchase_orders(number, order_date), creator:profiles!purchase_returns_created_by_fkey(full_name, signature), purchase_return_lines(*, items(sku,name_ar,name_en,unit))')
     .eq('id', id).single());
   const ls = r.purchase_return_lines.sort((a, b) => a.id - b.id);
+  const rDisc = Number(r.discount || 0);
   el.innerHTML = `
     <div class="page-head"><a class="btn no-print" href="#/orders/${r.order_id}">${state.lang === 'ar' ? '→' : '←'} ${esc(t('back'))}</a>
       <h1>${esc(t('ret_doc'))} — ${esc(r.number)}</h1>
@@ -5527,14 +5554,17 @@ async function pageReturnDetail(el, id) {
       <th class="num">${esc(t('unit_price'))}</th><th class="num">${esc(t('total'))}</th></tr></thead><tbody>
       ${ls.map((x, i) => `<tr><td class="ln">${i + 1}</td><td>${esc(x.items?.sku)} — ${esc(nm(x.items))}</td><td class="num">${num(x.quantity, 3)}</td>
         <td>${esc(x.unit || x.items?.unit || '')}</td><td class="num">${num(x.unit_price)}</td><td class="num">${num(x.quantity * x.unit_price)}</td></tr>`).join('')}
-    </tbody><tfoot><tr><td colspan="5">${esc(t('total'))}</td><td class="num">${esc(money(poTotal(ls)))}</td></tr></tfoot></table></div></div>
+    </tbody><tfoot>${rDisc > 0 ? `<tr><td colspan="5">${esc(t('total'))}</td><td class="num">${esc(money(poTotal(ls)))}</td></tr>
+      <tr><td colspan="5">${esc(t('ret_discount'))}</td><td class="num">- ${esc(money(rDisc))}</td></tr>` : ''}
+      <tr><td colspan="5">${esc(t(rDisc > 0 ? 'po_net' : 'total'))}</td><td class="num">${esc(money(retNet(r)))}</td></tr></tfoot></table></div></div>
     <div class="card card-pad" style="margin-top:16px">${sigGrid([{ label: t('ret_by'), name: r.creator?.full_name, sig: r.creator?.signature, at: r.created_at }]).replace('--sig-cols:1', '--sig-cols:4')}</div>`;
 
   $$('[data-act]', el).forEach((b) => { b.onclick = async () => {
     try {
       if (b.dataset.act === 'excel') {
         downloadExcel(r.number, [t('line_no'), t('sku'), t('item'), t('ret_qty'), t('unit'), t('unit_price'), t('total')],
-          ls.map((x, i) => [i + 1, x.items?.sku, nm(x.items), Number(x.quantity), x.unit || x.items?.unit, Number(x.unit_price), Number(x.quantity) * Number(x.unit_price)]),
+          [...ls.map((x, i) => [i + 1, x.items?.sku, nm(x.items), Number(x.quantity), x.unit || x.items?.unit, Number(x.unit_price), Number(x.quantity) * Number(x.unit_price)]),
+            ...(rDisc > 0 ? [['', '', t('ret_discount'), '', '', '', -rDisc], ['', '', t('po_net'), '', '', '', retNet(r)]] : [])],
           `${t('ret_doc')} ${r.number} — ${r.suppliers?.name ?? ''} — ${t('invoice_no')}: ${r.invoice_no ?? ''}`);
         return;
       }
@@ -5550,7 +5580,8 @@ async function pageReturnDetail(el, id) {
         ],
         cols: [['#', 0.06, 'start'], [t('item'), 0.42, 'start'], [t('ret_qty'), 0.12, 'end'], [t('unit'), 0.1, 'start'], [t('unit_price'), 0.14, 'end'], [t('total'), 0.16, 'end']],
         rows: ls.map((x, i) => [i + 1, `${x.items?.sku ?? ''} — ${nm(x.items)}`, num(x.quantity, 3), x.unit || x.items?.unit || '', num(x.unit_price), num(Number(x.quantity) * Number(x.unit_price))]),
-        total: { label: t('total'), value: money(poTotal(ls)) },
+        subtotals: rDisc > 0 ? [{ label: t('total'), value: money(poTotal(ls)) }, { label: t('ret_discount'), value: `- ${money(rDisc)}` }] : [],
+        total: { label: t(rDisc > 0 ? 'po_net' : 'total'), value: money(retNet(r)) },
         notes: [r.notes ? `${t('notes')}: ${r.notes}` : ''],
         sigs: [{ label: t('ret_by'), name: r.creator?.full_name, sig: r.creator?.signature, at: r.created_at }],
       });
@@ -5581,12 +5612,13 @@ const periodOptions = () => `<option value="">${esc(t('per_custom'))}</option>
   <optgroup label="${esc(t('per_g_other'))}">${['9m', 'year'].map((k) => `<option value="${k}">${esc(t(`per_${k}`))}</option>`).join('')}</optgroup>`;
 
 // Supplier account movements (كشف حساب المورد) for the given suppliers (all when empty), sorted by date.
+// The payment is the amount actually paid; what was paid on an order cancelled later stays لنا until it is marked unpaid (refunded).
 // علينا (due): purchase orders and manual withdrawals from our prepaid balance; لنا (our): PO payments, deposits and returns.
 // A PO paid "from the supplier balance" is covered by the deposit already counted, so neither it nor its withdrawal is counted again.
 async function supplierEntries(sids = null) {
-  let pq = sb.from('purchase_orders').select('id, number, order_date, supplier_id, invoice_no, payment_method, cheque_no, paid, paid_at, discount, purchase_order_lines(quantity,unit_price)')
-    .not('status', 'in', '(draft,cancelled)');
-  let rq = sb.from('purchase_returns').select('id, number, return_date, supplier_id, invoice_no, purchase_orders(number), purchase_return_lines(quantity,unit_price)');
+  let pq = sb.from('purchase_orders').select('id, number, status, order_date, supplier_id, invoice_no, payment_method, cheque_no, paid, paid_at, paid_amount, discount, purchase_order_lines(quantity,unit_price)')
+    .neq('status', 'draft');
+  let rq = sb.from('purchase_returns').select('id, number, return_date, supplier_id, invoice_no, discount, purchase_orders(number), purchase_return_lines(quantity,unit_price)');
   let lq = sb.from('supplier_ledger').select('id, supplier_id, kind, amount, entry_date, order_id, payment_method, cheque_no, notes');
   if (sids?.length) { pq = pq.in('supplier_id', sids); rq = rq.in('supplier_id', sids); lq = lq.in('supplier_id', sids); }
   const [pos, rets, led] = await Promise.all([q(pq), q(rq), q(lq)]);
@@ -5596,13 +5628,14 @@ async function supplierEntries(sids = null) {
   const ents = [];
   pos.forEach((o) => {
     const v = poNet(o);
-    if (!v) return;
+    const off = o.status === 'cancelled';
     const fromBal = o.paid && o.payment_method === 'balance';
-    ents.push({ sid: o.supplier_id, date: day(o.order_date), desc: t('ss_purchase') + (fromBal ? ` (${t('ss_paid_bal')})` : ''), doc: o.number, inv: o.invoice_no ?? '', our: 0, due: v, href: `#/orders/${o.id}`, k: 0 });
-    if (o.paid && !fromBal) ents.push({ sid: o.supplier_id, date: day(o.paid_at || o.order_date), desc: [t('ss_payment'), pm(o.payment_method, o.cheque_no)].filter(Boolean).join(' — '), doc: o.number, inv: o.invoice_no ?? '', our: v, due: 0, href: `#/orders/${o.id}`, k: 1 });
+    if (v && !off) ents.push({ sid: o.supplier_id, date: day(o.order_date), desc: t('ss_purchase') + (fromBal ? ` (${t('ss_paid_bal')})` : ''), doc: o.number, inv: o.invoice_no ?? '', our: 0, due: v, href: `#/orders/${o.id}`, k: 0 });
+    const paid = fromBal ? 0 : poPaid(o);
+    if (paid) ents.push({ sid: o.supplier_id, date: day(o.paid_at || o.order_date), desc: [t('ss_payment'), pm(o.payment_method, o.cheque_no), off ? t('ss_cancelled') : ''].filter(Boolean).join(' — '), doc: o.number, inv: o.invoice_no ?? '', our: paid, due: 0, href: `#/orders/${o.id}`, k: 1 });
   });
   rets.forEach((r) => {
-    const v = r.purchase_return_lines.reduce((s2, l) => s2 + Number(l.quantity) * Number(l.unit_price), 0);
+    const v = retNet(r);
     if (v) ents.push({ sid: r.supplier_id, date: day(r.return_date), desc: `${t('ss_return')}${r.purchase_orders?.number ? ` — ${r.purchase_orders.number}` : ''}`, doc: r.number, inv: r.invoice_no ?? '', our: v, due: 0, href: `#/returns/${r.id}`, k: 2 });
   });
   led.filter((x) => !x.order_id).forEach((x) => {
@@ -5628,7 +5661,7 @@ async function directDeliveries(from, to, whIds) {
   let pq = sb.from('purchase_orders').select('id, warehouse_id, unit_id, discount, purchase_order_lines(item_id,quantity,received_qty,unit_price)')
     .eq('direct_unit', true).not('status', 'in', '(draft,cancelled)').in('warehouse_id', whIds);
   if (from || to) pq = pq.or(`and(${range('received_date').join(',')}),and(received_date.is.null,${range('order_date').join(',')})`);
-  let rq = sb.from('purchase_returns').select('id, warehouse_id, purchase_orders!inner(direct_unit,unit_id), purchase_return_lines(item_id,quantity,unit_price)')
+  let rq = sb.from('purchase_returns').select('id, warehouse_id, discount, purchase_orders!inner(direct_unit,unit_id), purchase_return_lines(item_id,quantity,unit_price)')
     .eq('purchase_orders.direct_unit', true).in('warehouse_id', whIds);
   if (from) rq = rq.gte('return_date', from);
   if (to) rq = rq.lte('return_date', to);
@@ -5643,7 +5676,7 @@ async function directDeliveries(from, to, whIds) {
     });
   });
   rets.forEach((r) => r.purchase_return_lines.forEach((l) => out.push({ warehouse_id: r.warehouse_id, unit_id: r.purchase_orders?.unit_id ?? null, item_id: l.item_id,
-    sup: 0, supVal: 0, ret: Number(l.quantity), retVal: Number(l.quantity) * Number(l.unit_price) })));
+    sup: 0, supVal: 0, ret: Number(l.quantity), retVal: Number(l.quantity) * Number(l.unit_price) * retFactor(r) })));
   return out;
 }
 
@@ -5824,18 +5857,18 @@ async function pageReports(el, tab = 'valuation') {
     if (tab === 'item') return runItem(from, to);
     if (tab === 'plots') return runPlots(from, to);
     if (tab === 'returns') {
-      let qry = sb.from('purchase_returns').select('id, number, return_date, invoice_no, order_id, supplier_id, purchase_orders(number), suppliers(name), purchase_return_lines(id, quantity, unit_price, unit, items(sku,name_ar,name_en,unit))')
+      let qry = sb.from('purchase_returns').select('id, number, return_date, invoice_no, order_id, supplier_id, discount, purchase_orders(number), suppliers(name), purchase_return_lines(id, quantity, unit_price, unit, items(sku,name_ar,name_en,unit))')
         .order('return_date').order('id');
       if (from) qry = qry.gte('return_date', from);
       if (to) qry = qry.lte('return_date', to);
       if ($('#rsup', el).value) qry = qry.eq('supplier_id', $('#rsup', el).value);
       const rets = await q(qry);
-      const lines = rets.flatMap((r) => r.purchase_return_lines.sort((a, b) => a.id - b.id).map((x) => ({ r, x })));
-      const total = lines.reduce((s2, { x }) => s2 + Number(x.quantity) * Number(x.unit_price), 0);
+      const lines = rets.flatMap((r) => r.purchase_return_lines.sort((a, b) => a.id - b.id).map((x) => ({ r, x, v: Number(x.quantity) * Number(x.unit_price) * retFactor(r) })));   // after the order's discount
+      const total = lines.reduce((s2, { v }) => s2 + v, 0);
       $('#rep', el).innerHTML = `<div class="rep-sub">${esc(t('ret_count'))}: <strong>${num(rets.length, 0)}</strong> · ${esc(t('total'))}: <strong>${esc(money(total))}</strong></div>`
-        + table([t('ret_doc'), t('date'), t('po_doc'), t('invoice_no'), t('supplier'), t('sku'), t('item'), t('ret_qty'), t('unit'), t('unit_price'), t('value')],
-          lines.map(({ r, x }) => [r.number, { v: xlDate(r.return_date), d: dt(r.return_date) }, r.purchase_orders?.number ?? '', r.invoice_no ?? '', r.suppliers?.name ?? '',
-            x.items?.sku, nm(x.items), N(x.quantity, 3), x.unit || x.items?.unit || '', N(x.unit_price), N(Number(x.quantity) * Number(x.unit_price))]),
+        + table([t('ret_doc'), t('date'), t('po_doc'), t('invoice_no'), t('supplier'), t('sku'), t('item'), t('ret_qty'), t('unit'), t('unit_price'), rets.some((r) => Number(r.discount) > 0) ? t('po_net') : t('value')],
+          lines.map(({ r, x, v }) => [r.number, { v: xlDate(r.return_date), d: dt(r.return_date) }, r.purchase_orders?.number ?? '', r.invoice_no ?? '', r.suppliers?.name ?? '',
+            x.items?.sku, nm(x.items), N(x.quantity, 3), x.unit || x.items?.unit || '', N(x.unit_price), N(v)]),
           [7, 9, 10], [t('total'), '', '', '', '', '', '', '', '', '', money(total)]);
       $$('#rep tbody tr', el).forEach((tr, i) => { if (!lines[i]) return; tr.style.cursor = 'pointer'; tr.onclick = () => { location.hash = `#/returns/${lines[i].r.id}`; }; });
       return;
@@ -5899,10 +5932,10 @@ async function pageReports(el, tab = 'valuation') {
         [t('total'), '', '', sum('sup'), sum('use'), sum('ret')]);
     } else {
       // one line per purchase order: supplier, order date, value, delivery place (plot / warehouse + unit), لنا / علينا
-      // علينا: what is still unpaid on the order (value − its returns); لنا: returns on a paid order, or returns above an unpaid order's value
+      // علينا: what is still unpaid on the order (value − its returns − what was paid); لنا: paid more than that
       const rt = $('#rtype', el).value;
       const sids = pickedSuppliers($('#rep-filters', el));
-      let qry = sb.from('purchase_orders').select('id, number, order_date, status, request_type, supplier_id, warehouse_id, unit_id, paid, invoice_no, suppliers(name), warehouses(code,name_ar,name_en), discount, purchase_order_lines(quantity,unit_price), purchase_returns(purchase_return_lines(quantity,unit_price))')
+      let qry = sb.from('purchase_orders').select('id, number, order_date, status, request_type, supplier_id, warehouse_id, unit_id, paid, paid_amount, payment_method, invoice_no, suppliers(name), warehouses(code,name_ar,name_en), discount, purchase_order_lines(quantity,unit_price), purchase_returns(discount, purchase_return_lines(quantity,unit_price))')
         .not('status', 'in', '(draft,cancelled)').order('order_date').order('id');
       if (from) qry = qry.gte('order_date', from);
       if (to) qry = qry.lte('order_date', to);
@@ -5916,8 +5949,7 @@ async function pageReports(el, tab = 'valuation') {
       };
       rows.forEach((o) => {
         o.val = poNet(o);
-        const ret = (o.purchase_returns ?? []).reduce((s2, r) => s2 + poTotal(r.purchase_return_lines ?? []), 0);
-        const bal = (o.paid ? 0 : o.val) - ret;
+        const bal = poBal(o);
         o.due = bal > 0.0005 ? bal : 0; o.our = bal < -0.0005 ? -bal : 0;
       });
       const tot = (f) => rows.reduce((s2, o) => s2 + o[f], 0);
@@ -6042,7 +6074,7 @@ async function pageReports(el, tab = 'valuation') {
   }
   // ---- Paid / unpaid invoices (الفواتير المدفوعة وغير المدفوعة): purchase orders filtered by payment status, plot, unit and supplier ----
   async function runPayments(from, to) {
-    let qry = sb.from('purchase_orders').select('id, number, order_date, status, warehouse_id, unit_id, supplier_id, invoice_no, payment_method, cheque_no, paid, paid_at, due_date, suppliers(name), warehouses(code,name_ar,name_en), discount, purchase_order_lines(quantity,unit_price)')
+    let qry = sb.from('purchase_orders').select('id, number, order_date, status, warehouse_id, unit_id, supplier_id, invoice_no, payment_method, cheque_no, paid, paid_at, paid_amount, due_date, suppliers(name), warehouses(code,name_ar,name_en), discount, purchase_order_lines(quantity,unit_price), purchase_returns(discount, purchase_return_lines(quantity,unit_price))')
       .not('status', 'in', '(draft,cancelled)').order('order_date').order('id');
     if (from) qry = qry.gte('order_date', from);
     if (to) qry = qry.lte('order_date', to);
@@ -6057,24 +6089,25 @@ async function pageReports(el, tab = 'valuation') {
     const rows = await q(qry);
     const place = (o) => { const x = state.refs.buildings.find((y) => y.warehouse_id === o.warehouse_id); return x ? `${x.code} — ${nm(x)}` : nm(o.warehouses); };
     const val = (o) => poNet(o);
-    const paidSum = rows.filter((o) => o.paid).reduce((s2, o) => s2 + val(o), 0);
-    const unpaidSum = rows.filter((o) => !o.paid).reduce((s2, o) => s2 + val(o), 0);
+    const paidSum = rows.reduce((s2, o) => s2 + poPaid(o), 0);                    // actually paid
+    const unpaidSum = rows.reduce((s2, o) => s2 + Math.max(poBal(o), 0), 0);     // still due, after returns
+    const retSum = rows.reduce((s2, o) => s2 + returnsValue(o.purchase_returns), 0);
     const sup = state.refs.suppliers.find((x) => String(x.id) === sid);
     const u = uid ? unitById(uid) : null;
     const parts = [ps ? t(ps === 'yes' ? 'paid_yes' : 'paid_no') : '', b ? `${b.code} ${nm(b)}` : '', u ? `${t('bunit')} ${u.unit_no}` : '', sup ? sup.name : ''].filter(Boolean);
     csvTitle = [t('rep_payments'), ...parts].join(' — ');
     $('#rep', el).innerHTML = `<div class="rep-sub">${esc(t('po_count'))}: <strong>${num(rows.length, 0)}</strong>
         · ${esc(t('paid_yes'))}: <strong>${esc(money(paidSum))}</strong>
-        · ${esc(t('paid_no'))}: <strong>${esc(money(unpaidSum))}</strong></div>`
+        · ${esc(t('paid_no'))}: <strong>${esc(money(unpaidSum))}</strong>${retSum > 0 ? ` · ${esc(t('returned_value'))}: <strong>${esc(money(retSum))}</strong>` : ''}</div>`
       + table([t('po_doc'), t('order_date'), t('supplier'), t('building'), t('bunit'), t('invoice_no'), t('pay_method'), t('cheque_no'), t('pay_status'), t('due_date'), t('paid_date'), t('value')],
         rows.map((o) => [o.number, { v: xlDate(o.order_date), d: dt(o.order_date) }, o.suppliers?.name ?? '', place(o), o.unit_id ? (unitById(o.unit_id)?.unit_no ?? '') : '',
           o.invoice_no ?? '', o.payment_method ? t(`pm_${o.payment_method}`) : '', o.cheque_no ?? '', t(o.paid ? 'paid_yes' : 'paid_no'),
           o.due_date ? { v: xlDate(o.due_date), d: dt(o.due_date) } : '', o.paid_at ? { v: xlDate(o.paid_at), d: dt(o.paid_at) } : '', N(val(o))]),
-        [11], [t('total'), '', '', '', '', '', '', '', '', '', '', money(paidSum + unpaidSum)]);
+        [11], [t('total'), '', '', '', '', '', '', '', '', '', '', money(rows.reduce((s2, o) => s2 + val(o), 0))]);
     // payment status as a coloured badge on screen; each row opens its purchase order
     $$('#rep tbody tr', el).forEach((tr, i) => {
       const o = rows[i]; if (!o) return;
-      tr.children[8].innerHTML = paidBadge(o);
+      tr.children[8].innerHTML = paidBadge(o) + payLeft(o);
       const due = dueBadge(o); if (due) tr.children[9].insertAdjacentHTML('beforeend', `<br>${due}`);   // under the date, keeps the table narrow
       tr.style.cursor = 'pointer'; tr.onclick = () => { location.hash = `#/orders/${o.id}`; };
     });
@@ -6361,7 +6394,7 @@ async function pageReports(el, tab = 'valuation') {
     const one = state.refs.buildings.find((x) => String(x.id) === $('#mbld', el).value);
     let oq = sb.from('purchase_orders').select('id, order_date, warehouse_id, discount, purchase_order_lines(item_id,quantity,unit_price)')
       .not('status', 'in', '(draft,cancelled)').gte('order_date', from).lte('order_date', to);
-    let rq = sb.from('purchase_returns').select('id, return_date, warehouse_id, purchase_return_lines(item_id,quantity,unit_price)')
+    let rq = sb.from('purchase_returns').select('id, return_date, warehouse_id, discount, purchase_return_lines(item_id,quantity,unit_price)')
       .gte('return_date', from).lte('return_date', to);
     if (one) { oq = oq.eq('warehouse_id', one.warehouse_id); rq = rq.eq('warehouse_id', one.warehouse_id); }
     const [pos, rets] = await Promise.all([q(oq), q(rq)]);
@@ -6385,7 +6418,7 @@ async function pageReports(el, tab = 'valuation') {
       const f = gross ? poNet(o) / gross : 0;
       o.purchase_order_lines.forEach((l) => add(o.order_date, o.warehouse_id, l.item_id, Number(l.quantity) * Number(l.unit_price) * f, o.id));
     });
-    rets.forEach((r) => r.purchase_return_lines.forEach((l) => add(r.return_date, r.warehouse_id, l.item_id, -Number(l.quantity) * Number(l.unit_price), null)));
+    rets.forEach((r) => r.purchase_return_lines.forEach((l) => add(r.return_date, r.warehouse_id, l.item_id, -Number(l.quantity) * Number(l.unit_price) * retFactor(r), null)));
 
     const diffCell = (a) => { const v = Number((a.cur - a.prev).toFixed(3)) || 0; return { v, d: `${v > 0 ? '\u200e+' : ''}${num(v)}` }; };
     const pct = (v) => (v == null ? { v: '', d: '—' } : { v: Number(v.toFixed(1)), d: `${num(v, 1)}%` });
