@@ -4600,7 +4600,7 @@ function adminPrForm(r) {
 }
 
 // Approval signatures block (printed on purchase orders created from a request)
-async function approvalSignatures(requestId, printAll = false) {
+async function approvalSignatures(requestId) {
   const [ev, rq] = await Promise.all([
     q(sb.from('purchase_request_events').select('action, created_at, profiles(full_name, signature)').eq('request_id', requestId).order('id')),
     q(sb.from('purchase_requests').select('request_type').eq('id', requestId).maybeSingle()).catch(() => null),
@@ -4611,10 +4611,8 @@ async function approvalSignatures(requestId, printAll = false) {
   const boxes = [['sig_requester', last('submit')], ['sig_purchasing', last('price')], ...(maint ? [['sig_prop', last('prop_approve')]] : []),
     ['sig_gm', last('gm_approve')], ['sig_finance', last('fin_approve')], ['sig_final', last('final_approve')]];
   const lbl = (k) => t(maint && ['sig_purchasing', 'sig_final'].includes(k) ? `m${k}` : k);
-  // all shown on screen; when printing only the purchasing manager's (final approval; pricing step if there is none),
-  // except a fully received order, which prints every signature that was actually given
-  const keep = last('final_approve') ? 'sig_final' : 'sig_purchasing';
-  return sigGrid(boxes.map(([k, e]) => ({ label: lbl(k), name: e?.profiles?.full_name, sig: e?.profiles?.signature, at: e?.created_at, noPrint: printAll ? !e : k !== keep })), printAll);
+  // all shown on screen; printing (before or after receiving) shows every signature that was actually given
+  return sigGrid(boxes.map(([k, e]) => ({ label: lbl(k), name: e?.profiles?.full_name, sig: e?.profiles?.signature, at: e?.created_at, noPrint: !e })), true);
 }
 // fitPrint: printed boxes share the full row (columns = boxes that are printed, not all boxes)
 function sigGrid(boxes, fitPrint = false) {
@@ -5274,9 +5272,9 @@ async function pageOrderDetail(el, id) {
       <tr><td colspan="5">${esc(t('po_discount'))}</td><td class="num">- ${esc(money(po.discount))}</td><td colspan="3" class="no-print"></td></tr>` : ''}
       <tr><td colspan="5">${esc(t(Number(po.discount) > 0 ? 'po_net' : 'total'))}</td><td class="num">${esc(money(poNet(po)))}</td><td colspan="3" class="no-print"></td></tr></tfoot>
     </table></div></div>
-    <div style="margin-top:16px">${po.request_id ? await approvalSignatures(po.request_id, s === 'received')
+    <div style="margin-top:16px">${po.request_id ? await approvalSignatures(po.request_id)
       : sigGrid([{ label: t('sig_created'), name: po.creator?.full_name, sig: po.creator?.signature, at: po.created_at },
-        { label: t('sig_gm'), name: po.approver?.full_name, sig: po.approver?.signature, noPrint: !(s === 'received' && po.approver) }])}</div>
+        { label: t('sig_gm'), name: po.approver?.full_name, sig: po.approver?.signature, noPrint: !po.approver }])}</div>
     ${returns.length ? `<div class="card card-pad no-print" style="margin-top:16px"><h3>↩ ${esc(t('ret_docs'))}</h3>
       <div class="table-wrap"><table><thead><tr><th>${esc(t('ret_doc'))}</th><th>${esc(t('date'))}</th><th>${esc(t('invoice_no'))}</th>
         <th class="num">${esc(t('lines'))}</th><th class="num">${esc(t('total'))}</th><th></th></tr></thead><tbody>
@@ -5326,7 +5324,7 @@ async function pageOrderDetail(el, id) {
           ...ls.slice(0, 15).map((l, i) => `${i + 1}) ${nm(l.items)} — ${num(l.quantity, 3)} ${l.unit || l.items.unit || ''}`),
           ls.length > 15 ? `… +${ls.length - 15}` : '', ...poTotalLines(po)];
         const internal = [...head, `${t('wa_link')}: ${appLink(`#/orders/${po.id}`)}`].filter(Boolean).join('\n');
-        // same PO PDF as the print layout, sent with the message (share on phone / download / signed link)
+        // PO PDF like the print layout (before full receiving it carries the purchasing signature only), sent with the message (share on phone / download / signed link)
         const buyer = isMaint(po.request_type) ? 'maint_purchasing' : 'purchasing';
         const roles = ['sent', 'approved', 'partially_received'].includes(s) ? ['storekeeper', buyer] : [buyer];
         const people = (await q(sb.from('profiles').select('id, full_name, role, whatsapp, active').order('full_name')))
