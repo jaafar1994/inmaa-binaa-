@@ -146,3 +146,20 @@
 @media (hover: hover) and (min-width: 761px) {
   :is(#content, #modal-root) table tbody tr:nth-child(n):hover { background: var(--row-on); }
 }
+
+/* =====================================================================
+   كل الجداول: العنوان والبيانات في وسط العمود. بطاقات الجوال والشاشة الضيقة تبقى «العنوان ثم القيمة»
+   ===================================================================== */
+@media print {
+  :is(#content, #modal-root) table :is(th, td) { text-align: center; }
+  :is(#content, #modal-root) table td[colspan]:not(.empty) { text-align: start; }
+}
+@media screen and (min-width: 761px) {
+  :is(#content, #modal-root) .table-wrap:not([data-fit="cards"], .users-cards) {
+    & :is(th, td) { text-align: center; }
+    & td[colspan]:not(.empty) { text-align: start; }   /* «الإجمالي» الممتد على عدة أعمدة */
+    & td input[type="number"] { text-align: center; }
+    & td :is(.btn-row, .act-btns, .w-acts, .ph, .stays) { justify-content: center; }
+    & td .w-acts { margin-inline: auto; }
+  }
+}
