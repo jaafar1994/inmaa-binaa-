@@ -4,6 +4,8 @@
 //  auto filter, column widths, numbers as numbers, right-to-left for Arabic.
 // =====================================================================
 
+import { ROW_COLOR_COUNT, rowTint, rowInk } from './row-colors.js';
+
 const enc = new TextEncoder();
 
 // CRC32 (needed by the ZIP container)
@@ -63,8 +65,9 @@ const colName = (i) => { let s = ''; let n = i + 1; while (n > 0) { const m = (n
  * @param {string[]} headers  column titles
  * @param {Array<Array<string|number|null>>} rows
  * @param {{ rtl?: boolean, sheetName?: string, title?: string, foot?: Array<Array<string|number|null>> }} opts  foot: bold totals rows under the data (outside the filter)
+ * opts.looks: look of each data row (reportRowLooks): a colour index, 'title', 'head', 'total' or nothing for plain
  */
-export function buildXlsx(headers, rows, { rtl = true, sheetName = 'Sheet1', title = '', lists = {}, foot = [] } = {}) {
+export function buildXlsx(headers, rows, { rtl = true, sheetName = 'Sheet1', title = '', lists = {}, foot = [], looks = [] } = {}) {
   const hasTitle = !!title;
   const first = hasTitle ? 3 : 1; // header row number
   const lastCol = colName(Math.max(headers.length - 1, 0));
@@ -85,7 +88,16 @@ export function buildXlsx(headers, rows, { rtl = true, sheetName = 'Sheet1', tit
   sheetRows += `<row r="${first}">${headers.map((h, i) => cell(h, `${colName(i)}${first}`, 1)).join('')}</row>`;
   rows.forEach((r, ri) => {
     const n = first + 1 + ri;
-    sheetRows += `<row r="${n}">${headers.map((_, ci) => cell(r[ci], `${colName(ci)}${n}`, 0)).join('')}</row>`;
+    // coloured rows: three styles per colour (first column, text, number) after the 6 fixed ones
+    const look = looks[ri];
+    const base = 6 + (look % ROW_COLOR_COUNT) * 3;
+    const style = (ci) => {
+      if (typeof look === 'number') return base + (ci === 0 ? 0 : typeof r[ci] === 'number' ? 2 : 1);
+      if (look === 'total') return typeof r[ci] === 'number' ? 5 : 4;
+      if (look === 'head') return ci < r.length ? 1 : 0;
+      return look === 'title' && ci === 0 ? 4 : 0;
+    };
+    sheetRows += `<row r="${n}">${headers.map((_, ci) => cell(r[ci], `${colName(ci)}${n}`, style(ci))).join('')}</row>`;
   });
 
   foot.forEach((r, ri) => {
@@ -108,20 +120,25 @@ ${Object.keys(lists).length ? `<dataValidations count="${Object.keys(lists).leng
 <pageSetup orientation="landscape" fitToWidth="1" fitToHeight="0"/>
 </worksheet>`;
 
+  const colors = Array.from({ length: ROW_COLOR_COUNT }, (_, i) => i);
+  const argb = (hex) => `FF${hex.slice(1).toUpperCase()}`;
   const styles = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
 <numFmts count="1"><numFmt numFmtId="164" formatCode="#,##0.###"/></numFmts>
-<fonts count="4"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font><font><b/><sz val="14"/><color rgb="FF03234A"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font></fonts>
-<fills count="4"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF0B3A75"/><bgColor indexed="64"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FFF3EAD6"/><bgColor indexed="64"/></patternFill></fill></fills>
+<fonts count="${4 + ROW_COLOR_COUNT}"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font><font><b/><sz val="14"/><color rgb="FF03234A"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font>${colors.map((i) => `<font><b/><sz val="11"/><color rgb="${argb(rowInk(i))}"/><name val="Calibri"/></font>`).join('')}</fonts>
+<fills count="${4 + ROW_COLOR_COUNT}"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF0B3A75"/><bgColor indexed="64"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FFF3EAD6"/><bgColor indexed="64"/></patternFill></fill>${colors.map((i) => `<fill><patternFill patternType="solid"><fgColor rgb="${argb(rowTint(i))}"/><bgColor indexed="64"/></patternFill></fill>`).join('')}</fills>
 <borders count="2"><border/><border><left style="thin"><color rgb="FFD9CBB0"/></left><right style="thin"><color rgb="FFD9CBB0"/></right><top style="thin"><color rgb="FFD9CBB0"/></top><bottom style="thin"><color rgb="FFD9CBB0"/></bottom></border></borders>
 <cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>
-<cellXfs count="6">
+<cellXfs count="${6 + ROW_COLOR_COUNT * 3}">
 <xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyBorder="1"><alignment vertical="center"/></xf>
 <xf numFmtId="0" fontId="1" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>
 <xf numFmtId="164" fontId="0" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyBorder="1"/>
 <xf numFmtId="0" fontId="2" fillId="0" borderId="0" xfId="0" applyFont="1"><alignment horizontal="center" vertical="center"/></xf>
 <xf numFmtId="0" fontId="3" fillId="3" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1"><alignment vertical="center"/></xf>
 <xf numFmtId="164" fontId="3" fillId="3" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1"/>
+${colors.map((i) => `<xf numFmtId="164" fontId="${4 + i}" fillId="${4 + i}" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1"><alignment vertical="center"/></xf>
+<xf numFmtId="0" fontId="0" fillId="${4 + i}" borderId="1" xfId="0" applyFill="1" applyBorder="1"><alignment vertical="center"/></xf>
+<xf numFmtId="164" fontId="0" fillId="${4 + i}" borderId="1" xfId="0" applyNumberFormat="1" applyFill="1" applyBorder="1"/>`).join('\n')}
 </cellXfs>
 <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
 </styleSheet>`;
