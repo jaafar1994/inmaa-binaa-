@@ -6192,7 +6192,9 @@ async function pageReports(el, tab = 'valuation') {
     const stays = (r) => PARTIES.filter((k) => r.at[k] >= 1).map((k) => ({ k, txt: `${t(`rs_st_${k}`)}: ${span(r.at[k])}` }));
     const staysTxt = (r) => stays(r).map((x) => x.txt).join(' · ');
     // total row: the time of each party over all the requests shown, in hours and not in days
-    const sums = PARTIES.map((k) => [k, rows.reduce((s2, r) => s2 + (r.at[k] ?? 0), 0)]).filter(([, m]) => m >= 1).map(([k, m]) => `${t(`rs_st_${k}`)}: ${hours(m)}`);
+    const sums = PARTIES.map((k) => [k, rows.reduce((s2, r) => s2 + (r.at[k] ?? 0), 0)]).filter(([, m]) => m >= 1);
+    const sumsTxt = sums.map(([k, m]) => `${t(`rs_st_${k}`)}: ${hours(m)}`).join(' · ');
+    const sumTop = Math.max(...sums.map(([, m]) => m));
     const late = rows.filter((r) => r.min > dayMin);
     // average: over the requests that have left the party
     const parties = [...PARTIES, 'na'].map((k) => {
@@ -6229,7 +6231,7 @@ async function pageReports(el, tab = 'valuation') {
       rows.map((r) => [r.o.purchase_requests?.number ?? r.o.number, rateTxt(r), [staysTxt(r), ...r.why].filter(Boolean).join(' — '), txt(r), r.o.suppliers?.name ?? '', place(r.o),
         { v: xlDate(r.o.requested_at), d: dt(r.o.requested_at, true) }, !r.done ? '' : { v: r.o.received_at ? xlDate(r.o.received_at) : r.o.received_date, d: poRecvDt(r.o) },
         { v: Number(r.saved.toFixed(3)), d: r.saved > 0 ? `${num(r.saved)} (${pctTxt((r.saved / r.before) * 100, 1)})` : '0' }]), [8],
-      [t('total'), '', sums.join(' · '), '', '', '', '', '', money(saved)]);
+      [t('total'), '', sumsTxt, '', '', '', '', '', money(saved)]);
     $('#rep', el).innerHTML = `<div class="rep-sub">${esc(from ? dt(from) : '…')} – ${esc(to ? dt(to) : '…')}</div>
       ${rows.length ? `<div class="perf">
         ${card('speed', t('rs_speed'), [pctTxt(share('fast'), 0), t('rs_r_fast')], CATS.map((k) => [k, share(k)]), t('rs_speed_rule'), [...CATS.map((k) => [t(`rs_r_${k}`), `${num(count(k))} (${pctTxt(share(k), 0)})`, k]), [t('rs_avg'), avg]])}
@@ -6243,18 +6245,22 @@ async function pageReports(el, tab = 'valuation') {
     // PDF: the reason goes under its request at full width, so it is never cut
     if (rows.length) {
       const pt = pdfTabs[0]; const drop = (x) => x.filter((_, i) => i !== 2);
-      pdfTabs[0] = { ...pt, cols: drop(pt.cols), rows: pt.rows.map(drop), foot: drop(pt.foot), subs: rows.map((r) => [staysTxt(r), ...r.why].filter(Boolean)), footSub: sums.join(' · ') };
+      pdfTabs[0] = { ...pt, cols: drop(pt.cols), rows: pt.rows.map(drop), foot: drop(pt.foot), subs: rows.map((r) => [staysTxt(r), ...r.why].filter(Boolean)), footSub: sumsTxt };
       pdfTabs.push({ title: t('rs_late'), cols: [[t('rs_party'), 0.3, 'start'], [t('rs_late_n'), 0.3, 'start'], [t('rs_late_avg'), 0.4, 'start']],
         rows: parties.map((p) => [p.name, reqs(p.list.length), avgTxt(p)]), subs: parties.map((p) => (p.list.length ? [numbers(p)] : [])) });
     }
     pdfMeta = rows.length ? [[t('rs_speed'), speedTxt], [t('rs_save'), pctTxt(save, 1)], [t('rs_avg'), avg]] : [];
     // Excel: the time also in hours, so it can be sorted and averaged; the two ratings under the table
     csv = { headers: [...csv.headers, t('rs_hours')], rows: [...csv.rows.map((c, i) => [...c, !rows[i].done ? '' : Number((rows[i].min / 60).toFixed(2))]),
-      ...(rows.length ? [[t('total'), '', sums.join(' · '), '', '', '', '', '', Number(saved.toFixed(3))]] : []),
+      ...(rows.length ? [[t('total'), '', sumsTxt, '', '', '', '', '', Number(saved.toFixed(3))]] : []),
       ...(rows.length ? [[''], [t('rs_speed'), speedTxt, t('rs_speed_rule')], [dayRule], [t('rs_save'), pctTxt(save, 1), saveRule], [t('rs_save_src')]] : []),
       ...(rows.length ? [[''], [t('rs_late')], [t('rs_party'), t('rs_late_n'), t('rs_late_avg'), t('request_doc')], ...parties.map((p) => [p.name, p.list.length, avgTxt(p), numbers(p)])] : [])] };
     const ft = $('#perf-rows tfoot tr', el);
-    if (ft) { ft.children[2].className = 'rs-why'; ft.children[2].innerHTML = sums.length ? `<div>${sums.map((x) => `<p class="sum">${esc(x)}</p>`).join('')}</div>` : ''; }
+    if (ft && sums.length) {   // the parties side by side, from the rating column up to the savings
+      [...ft.children].slice(2, 8).forEach((td) => td.remove());
+      ft.children[1].colSpan = 7;
+      ft.children[1].innerHTML = `<div class="rs-sums">${sums.map(([k, m]) => `<div class="${m === sumTop ? 'top' : ''}"><span>${esc(t(`rs_st_${k}`))}</span><strong>${esc(hours(m))}</strong></div>`).join('')}</div>`;
+    }
     $$('#perf-rows tbody tr', el).forEach((tr, i) => {
       const r = rows[i]; if (!r) return;
       tr.children[1].innerHTML = `<span class="rm-pill ${RATE_CLS[r.rate] ?? 'off'}">${esc(rateTxt(r))}</span>`;

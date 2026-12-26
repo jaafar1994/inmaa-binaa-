@@ -1346,8 +1346,13 @@ table.rep-modern .rm-pill.off { background: var(--sand-soft); color: var(--muted
 .late-row a { padding: 2px 10px; border: 1px solid var(--border); border-radius: 8px; color: var(--text); font-weight: 600; text-decoration: none; } .late-row a:hover { border-color: var(--primary); }
 .rs-why { min-width: 270px; white-space: normal; overflow-wrap: anywhere; } .rs-why p { margin: 0; } .rs-why .stays { display: flex; flex-wrap: wrap; gap: 2px 14px; color: var(--muted); font-size: calc(13px * var(--fs, 1)); } .rs-why .stays span { white-space: nowrap; }
 .rs-why .top { color: var(--text); font-weight: 700; } .rs-why .top.held { color: #a35c00; } html[data-theme="dark"] .rs-why .top.held { color: #f0c56a; }
-.rs-why p + p { margin-top: 4px; color: var(--muted); } .rs-why p.sum { color: var(--text); }
-@media screen and (max-width: 760px) { .rs-why { min-width: 0; } .rs-why .stays span { white-space: normal; } }
+.rs-why p + p { margin-top: 4px; color: var(--muted); }
+.rs-sums { display: flex; flex-wrap: wrap; gap: 10px; }
+.rs-sums > div { min-width: 158px; padding: 10px 16px; border: 1px solid var(--border); border-inline-start: 4px solid var(--primary); border-radius: 12px; background: var(--surface); }
+.rs-sums > div.top { border-inline-start-color: #d99a1c; }
+.rs-sums span { display: block; margin-bottom: 3px; color: var(--muted); font-size: calc(13px * var(--fs, 1)); font-weight: 500; }
+.rs-sums strong { font-size: calc(16px * var(--fs, 1)); font-weight: 800; white-space: nowrap; }
+@media screen and (max-width: 760px) { .rs-why { min-width: 0; } .rs-why .stays span { white-space: normal; } .rs-sums { display: grid; grid-template-columns: 1fr 1fr; width: 100%; gap: 8px; } .rs-sums > div { min-width: 0; padding: 8px 10px; text-align: start; } .rs-sums strong { font-size: calc(14px * var(--fs, 1)); white-space: normal; } }
 .delay-form { display: flex; align-items: flex-end; gap: 10px; margin-top: 14px; } .delay-form .field { flex: 1; margin: 0; }
 @media screen and (max-width: 1100px) { .perf { grid-template-columns: 1fr; } }
 @media screen and (max-width: 560px) {
