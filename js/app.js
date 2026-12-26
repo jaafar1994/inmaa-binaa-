@@ -194,7 +194,7 @@ function badge(status) {
 }
 
 // Export a table to a real Excel (.xlsx) file
-function downloadExcel(filename, headers, rows, title = '', lists = {}, foot = null) {
+function downloadExcel(filename, headers, rows, title = '', lists = {}, foot = []) {
   const clean = rows.map((r) => r.map((v) => (typeof v === 'boolean' ? (v ? t('yes') : t('no')) : v)));
   const fullTitle = `${COMPANY_NAME[state.lang]}${title ? ` — ${title}` : ''} — ${today()}`;
   const blob = buildXlsx(headers, clean, { rtl: state.lang === 'ar', sheetName: title || filename, title: fullTitle, lists, foot });
@@ -4674,10 +4674,11 @@ async function pageOrders(el, id) {
         <tbody id="tbody"></tbody><tfoot id="po-foot"></tfoot></table></div>
     </div>`;
   let list = rows;
-  // count and total of the orders shown; cancelled orders are left out unless they are what is being filtered
+  // count and total of the orders shown, split into paid and unpaid; cancelled orders are left out unless they are what is being filtered
   const listSum = () => {
     const counted = $('#f-st', el).value === 'cancelled' ? list : list.filter((r) => r.status !== 'cancelled');
-    return { count: counted.length, skipped: list.length - counted.length, total: Math.round(counted.reduce((s, r) => s + poNet(r), 0) * 1000) / 1000 };
+    const sum = (l) => Math.round(l.reduce((s, r) => s + poNet(r), 0) * 1000) / 1000;
+    return { count: counted.length, skipped: list.length - counted.length, total: sum(counted), paid: sum(counted.filter((r) => r.paid)), unpaid: sum(counted.filter((r) => !r.paid)) };
   };
   const sumNote = (s) => (s.skipped ? t('po_sum_skipped').replace('{n}', num(s.skipped)) : '');
   const draw = () => {
@@ -4691,7 +4692,8 @@ async function pageOrders(el, id) {
       <td>${badge(r.status)}</td><td>${r.payment_method ? `<small>${esc(t(`pm_${r.payment_method}`))}</small> ` : ''}${paidBadge(r)}${r.due_date && !r.paid ? `<br><small class="muted">${esc(t('due_date'))}: ${esc(dt(r.due_date))}</small>${dueBadge(r)}` : ''}</td></tr>`).join('') : `<tr><td colspan="99" class="empty">${esc(t('no_data'))}</td></tr>`;
     const s = listSum();
     $('#po-foot', el).innerHTML = list.length ? `<tr><td colspan="6">${esc(t('po_count'))}: ${num(s.count)}${s.skipped ? ` <small class="muted">${esc(sumNote(s))}</small>` : ''}</td>
-      <td class="num" data-label="${esc(t('po_sum'))}"><span class="rm-num">${esc(money(s.total))}</span></td><td colspan="2"></td></tr>` : '';
+      <td class="num" data-label="${esc(t('po_sum'))}"><span class="rm-num">${esc(money(s.total))}</span></td>
+      ${[true, false].map((paid) => `<td data-label=""><div class="po-split">${paidBadge({ paid })}<span class="rm-num">${esc(money(paid ? s.paid : s.unpaid))}</span></div></td>`).join('')}</tr>` : '';
   };
   draw();
   $('#f-st', el).onchange = draw; $('#search', el).oninput = draw;
@@ -4700,7 +4702,8 @@ async function pageOrders(el, id) {
     [t('number'), t('req_type'), t('order_date'), t('supplier'), t('warehouse'), t('received_date'), t('total'), t('status'), t('pay_method'), t('cheque_no'), t('pay_status'), t('due_date')],
     list.map((r) => [r.number, r.request_type ? t(`rt_${r.request_type}`) : '', poOrderDt(r), r.suppliers?.name, nm(r.warehouses), poRecvDt(r), poNet(r), t(`st_${r.status}`),
       r.payment_method ? t(`pm_${r.payment_method}`) : '', r.cheque_no ?? '', t(r.paid ? 'paid_yes' : 'paid_no'), r.due_date ? dt(r.due_date) : '']), t('orders'), {},
-    list.length ? [t('po_sum'), '', `${t('po_count')}: ${s.count}`, sumNote(s), '', '', s.total] : null); };
+    list.length ? [[t('po_sum'), '', `${t('po_count')}: ${s.count}`, sumNote(s), '', '', s.total],
+      [t('paid_yes'), '', '', '', '', '', s.paid], [t('paid_no'), '', '', '', '', '', s.unpaid]] : []); };
   $('#add', el)?.addEventListener('click', async () => {
     const newId = await orderForm();
     if (newId) { toast(t('saved')); await offerBalancePay(newId); location.hash = `#/orders/${newId}`; }

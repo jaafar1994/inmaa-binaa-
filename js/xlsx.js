@@ -62,9 +62,9 @@ const colName = (i) => { let s = ''; let n = i + 1; while (n > 0) { const m = (n
  * Build an .xlsx Blob.
  * @param {string[]} headers  column titles
  * @param {Array<Array<string|number|null>>} rows
- * @param {{ rtl?: boolean, sheetName?: string, title?: string, foot?: Array<string|number|null> }} opts  foot: bold totals row under the data (outside the filter)
+ * @param {{ rtl?: boolean, sheetName?: string, title?: string, foot?: Array<Array<string|number|null>> }} opts  foot: bold totals rows under the data (outside the filter)
  */
-export function buildXlsx(headers, rows, { rtl = true, sheetName = 'Sheet1', title = '', lists = {}, foot = null } = {}) {
+export function buildXlsx(headers, rows, { rtl = true, sheetName = 'Sheet1', title = '', lists = {}, foot = [] } = {}) {
   const hasTitle = !!title;
   const first = hasTitle ? 3 : 1; // header row number
   const lastCol = colName(Math.max(headers.length - 1, 0));
@@ -77,7 +77,7 @@ export function buildXlsx(headers, rows, { rtl = true, sheetName = 'Sheet1', tit
   };
 
   // column widths from the longest value in each column
-  const widths = headers.map((h, i) => Math.min(60, Math.max(8, ...[h, ...rows.map((r) => r[i]), foot?.[i]]
+  const widths = headers.map((h, i) => Math.min(60, Math.max(8, ...[h, ...rows.map((r) => r[i]), ...foot.map((r) => r[i])]
     .map((v) => (typeof v === 'number' ? String(Math.round(v * 1000) / 1000).length + 3 : String(v ?? '').length + 2)))));
 
   let sheetRows = '';
@@ -88,10 +88,10 @@ export function buildXlsx(headers, rows, { rtl = true, sheetName = 'Sheet1', tit
     sheetRows += `<row r="${n}">${headers.map((_, ci) => cell(r[ci], `${colName(ci)}${n}`, 0)).join('')}</row>`;
   });
 
-  if (foot) {
-    const n = lastRow + 1;
-    sheetRows += `<row r="${n}">${headers.map((_, ci) => cell(foot[ci], `${colName(ci)}${n}`, typeof foot[ci] === 'number' ? 5 : 4)).join('')}</row>`;
-  }
+  foot.forEach((r, ri) => {
+    const n = lastRow + 1 + ri;
+    sheetRows += `<row r="${n}">${headers.map((_, ci) => cell(r[ci], `${colName(ci)}${n}`, typeof r[ci] === 'number' ? 5 : 4)).join('')}</row>`;
+  });
 
   const sheet = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
