@@ -5,6 +5,7 @@ import { buildXlsx, reportRowLooks } from './xlsx.js';
 import { itemArt } from './rfq-art.js';
 import { PERM_SECTIONS, PERM_KEYS, permItem, permOpens, PO_REPORTS, makePerms } from './perms.js';
 import { readSpreadsheet, mapColumns, normalizeHeader } from './import.js';
+import { makeMfa } from './mfa.js';
 
 // =====================================================================
 //  State & helpers
@@ -158,6 +159,7 @@ function toast(msg, isError = false) {
 
 function errMsg(e) {
   const m = e?.message || String(e);
+  if (m.includes('MFA_REQUIRED')) { if (!state.mfa && state.session) setTimeout(() => onSession(state.session), 0); return t('mfa_title'); }   // the code was turned on elsewhere
   for (const code of ['INSUFFICIENT_STOCK', 'NOT_ALLOWED', 'OVER_RECEIPT', 'SAME_WAREHOUSE', 'LAST_ADMIN', 'PERM_CHANGED', 'NEED_PLOTS',
     'PR_NOT_APPROVED', 'INVALID_STATUS', 'PO_NOT_RECEIVABLE', 'NEED_SUPPLIER', 'NEED_PRICES', 'NEED_LINES', 'RFQ_EMPTY', 'RFQ_CLOSED', 'RFQ_LINK_EXPIRED', 'RFQ_CHANGED', 'RFQ_HAS_PR', 'NEED_COMMENT', 'NEED_CHEQUE', 'UNIT_MISMATCH', 'DIRECT_NEEDS_UNIT', 'PR_HAS_PO', 'LINE_RECEIVED', 'QTY_BELOW_RECEIVED', 'PO_RECEIVED_WH', 'OVER_RETURN', 'NO_LINES', 'INSUFFICIENT_BALANCE', 'BALANCE_NEED_PO', 'DISCOUNT_OVER_TOTAL', 'DISCOUNT_PAID_BALANCE', 'DISCOUNT_INVALID', 'AMOUNT_POSITIVE', 'MV_LINKED_RETURN', 'MV_BELOW_RETURNED', 'MV_NOT_FOUND', 'OLD_XLS', 'NOT_XLSX', 'NO_HEADER', 'EMAIL_DOMAIN_NOT_ALLOWED', 'REMIND_TOO_SOON', 'ARRIVED_LATE']) {
     if (m.includes(code)) return t(`err_${code}`);
@@ -1316,6 +1318,7 @@ async function pageSettings(el) {
       </div>
       <div class="set-foot">${esc(t('set_hint'))}</div>
     </div>
+    <div class="set-panel" style="margin-top:14px" id="mfa-panel" hidden></div>
     ${state.profile?.role === 'admin' ? `
     <div class="set-panel" style="margin-top:14px">
       <div class="set-row">
@@ -1364,6 +1367,7 @@ async function pageSettings(el) {
       showLast();
     };
   }
+  mfa.settings($('#mfa-panel', el));
   const pick = $('#acc-pick', el);
   // تحديث الحالة بدون إعادة رسم الصفحة (حركة أنعم)
   const sync = () => {
@@ -1472,6 +1476,7 @@ async function route() {
   el.innerHTML = `<div class="page-loader"><div class="logo-loader" role="status" aria-label="${esc(t('loading'))}"><span class="ll-ring"></span><span class="ll-glow"></span><img src="assets/logo-mark.svg" alt=""><span class="ll-shine"></span></div><span class="ll-bar"></span></div>`;
   try {
     await ROUTES[page](el, id);
+    if (page === 'dashboard') mfa.nudge(el).catch(() => {});
   } catch (e) {
     console.error(e);
     el.innerHTML = `<div class="notice">${esc(errMsg(e))}</div>`;
@@ -1485,6 +1490,7 @@ function render() {
     return;
   }
   if (!state.session) return renderAuth();
+  if (state.mfa) return mfa.renderChallenge(() => onSession(state.session));
   if (!state.profile) {
     $('#app').innerHTML = `<div class="auth"><div class="card"><p>${esc(t('err_NOT_ALLOWED'))}</p>
       <button class="btn" id="logout-btn">${esc(t('logout'))}</button></div></div>`;
@@ -1500,8 +1506,8 @@ window.addEventListener('hashchange', route);
 // =====================================================================
 //  Auth
 // =====================================================================
-function renderAuth(mode = 'login') {
-  const isLogin = mode === 'login';
+// the sign-in screen around a form (password, or the verification code)
+function authFrame(inner) {
   $('#app').innerHTML = `
     <div class="auth">
       ${FLAG}
@@ -1510,6 +1516,16 @@ function renderAuth(mode = 'login') {
       <form class="card" id="auth-form">
         ${SADU}
         <img class="auth-logo" src="${LOGO.dark}" alt="${esc(COMPANY_NAME[state.lang])}">
+        ${inner}
+      </form>
+    </div>`;
+  $('#lang-btn').onclick = toggleLang;
+}
+const mfa = makeMfa({ sb, state, $, $$, t, esc, toast, errMsg, openModal, confirmBox, frame: authFrame });
+
+function renderAuth(mode = 'login') {
+  const isLogin = mode === 'login';
+  authFrame(`
         <h2>${esc(SYSTEM_NAME[state.lang])}</h2>
         <p class="sub">${esc(isLogin ? t('login') : t('signup'))}</p>
         ${isLogin ? '' : `<label class="field"><span>${esc(t('full_name'))}</span><input name="full_name" required></label>`}
@@ -1517,10 +1533,7 @@ function renderAuth(mode = 'login') {
         <label class="field"><span>${esc(t('password'))}</span><input name="password" type="password" required minlength="6" autocomplete="${isLogin ? 'current-password' : 'new-password'}"></label>
         <button class="btn primary" style="width:100%;justify-content:center" type="submit">${esc(isLogin ? t('login') : t('signup'))}</button>
         <div class="switch">${esc(isLogin ? t('no_account') : t('have_account'))}
-          <a href="#" id="switch-mode">${esc(isLogin ? t('signup') : t('login'))}</a></div>
-      </form>
-    </div>`;
-  $('#lang-btn').onclick = toggleLang;
+          <a href="#" id="switch-mode">${esc(isLogin ? t('signup') : t('login'))}</a></div>`);
   $('#switch-mode').onclick = (e) => { e.preventDefault(); renderAuth(isLogin ? 'signup' : 'login'); };
   if (!isLogin) {
     // fill the name automatically from the GRG employee directory when the e-mail matches
@@ -1570,14 +1583,19 @@ async function onSession(session) {
   stopNotifications();
   state.session = session;
   state.profile = null;
+  state.mfa = false;
   if (session) {
     try {
+      if (await mfa.needed()) { state.mfa = true; render(); return; }
       state.profile = await q(sb.from('profiles').select('*').eq('id', session.user.id).single());
       await loadRefs();
       startNotifications();
       startPresence();
       if (navigator.serviceWorker) navigator.serviceWorker.ready.then(() => syncPush());
-    } catch (e) { toast(errMsg(e), true); }
+    } catch (e) {
+      if (String(e?.message).includes('MFA_REQUIRED')) state.mfa = true;
+      else toast(errMsg(e), true);
+    }
   } else stopPush();
   render();
 }
@@ -7371,7 +7389,7 @@ function signatureDialog(profile) {
 //  Notifications (الإشعارات): bell, live updates, device alerts
 // =====================================================================
 const notif = { list: [], unread: 0, channel: null, timer: null, open: false };
-const NOTIF_ICON = { pr_submitted: '📝', pr_priced: '⏳', pr_approved: '✅', pr_returned: '↩️', pr_rejected: '⛔', po_issued: '🧾', po_received: '📦', po_shortage: '⚠️', rfq_quote: '💰', low_stock: '⚠️', pr_remind: '⏰', budget_near: '💰', budget_over: '⚠️', budget_pr: '⚠️', invoice_due: '💳' };
+const NOTIF_ICON = { pr_submitted: '📝', pr_priced: '⏳', pr_approved: '✅', pr_returned: '↩️', pr_rejected: '⛔', po_issued: '🧾', po_received: '📦', po_shortage: '⚠️', rfq_quote: '💰', low_stock: '⚠️', pr_remind: '⏰', budget_near: '💰', budget_over: '⚠️', budget_pr: '⚠️', invoice_due: '💳', security: '🔐' };
 const nTitle = (n) => (state.lang === 'ar' ? n.title_ar : n.title_en || n.title_ar);
 function timeAgo(v) {
   const sec = Math.round((Date.now() - new Date(v).getTime()) / 1000);
@@ -7662,8 +7680,11 @@ if (!configured) render();
 else {
   sb.auth.onAuthStateChange((event, session) => {
     if (['SIGNED_IN', 'SIGNED_OUT', 'INITIAL_SESSION', 'USER_UPDATED'].includes(event)) {
-      if (event === 'SIGNED_IN' && state.session?.user.id === session?.user.id && state.profile) { state.session = session; return; }
+      if (event === 'SIGNED_IN' && state.session?.user.id === session?.user.id && (state.profile || state.mfa)) { state.session = session; return; }
       setTimeout(() => onSession(session), 0);
-    } else if (session) state.session = session;
+    } else if (session) {
+      state.session = session;
+      if (event === 'MFA_CHALLENGE_VERIFIED' && state.mfa) setTimeout(() => onSession(session), 0);
+    }
   });
 }
