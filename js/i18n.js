@@ -92,7 +92,7 @@ export const dict = {
     err_OVER_RETURN: 'الكمية المرتجعة أكبر من المستلم', err_NO_LINES: 'أدخل كمية مرتجعة لصنف واحد على الأقل', date_from: 'من تاريخ', date_to: 'إلى تاريخ', run: 'عرض',
     period: 'الفترة', year: 'السنة', per_custom: 'فترة مخصصة', per_q1: 'الربع الأول', per_q2: 'الربع الثاني', per_q3: 'الربع الثالث', per_q4: 'الربع الرابع', per_h1: 'النصف الأول', per_h2: 'النصف الثاني', per_9m: 'ثلاثة أرباع السنة (9 أشهر)', per_year: 'السنة كاملة',
     per_g_quarter: 'ربع سنوي', per_g_half: 'نصف سنوي', per_g_other: 'ثلاثة أرباع وسنوي',
-    po_count: 'عدد الأوامر', po_total: 'إجمالي القيمة',
+    po_count: 'عدد الأوامر', po_total: 'إجمالي القيمة', po_sum: 'المجموع', po_sum_skipped: '(غير محسوب: {n} ملغي)',
     // errors
     err_INSUFFICIENT_STOCK: 'الكمية المتاحة في المخزن غير كافية',
     err_line_incomplete: 'البند {n}: اختر الصنف واكتب كميته، أو احذف السطر', err_not_found: 'غير موجود، أو ليست لديك صلاحية لرؤيته', err_network: 'تعذّر الاتصال. تأكد من الإنترنت ثم حاول مرة أخرى',
@@ -399,7 +399,7 @@ export const dict = {
     err_OVER_RETURN: 'Returned quantity exceeds what was received', err_NO_LINES: 'Enter a return quantity for at least one item', date_from: 'From', date_to: 'To', run: 'Run',
     period: 'Period', year: 'Year', per_custom: 'Custom range', per_q1: 'Q1', per_q2: 'Q2', per_q3: 'Q3', per_q4: 'Q4', per_h1: 'First half (H1)', per_h2: 'Second half (H2)', per_9m: 'Three quarters (9 months)', per_year: 'Full year',
     per_g_quarter: 'Quarterly', per_g_half: 'Half-yearly', per_g_other: 'Nine months & annual',
-    po_count: 'Orders', po_total: 'Total value',
+    po_count: 'Orders', po_total: 'Total value', po_sum: 'Total', po_sum_skipped: '(not counted: {n} cancelled)',
     err_INSUFFICIENT_STOCK: 'Not enough stock available in this warehouse',
     err_line_incomplete: 'Line {n}: choose the item and type its quantity, or remove the line', err_not_found: 'Not found, or you do not have permission to see it', err_network: 'Could not connect. Check the internet and try again',
     // أسماء الحقول في سجل النشاط
