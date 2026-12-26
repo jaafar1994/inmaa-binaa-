@@ -1456,3 +1456,31 @@ html[data-theme="dark"] .pf-pill.fast, html[data-theme="dark"] .pf-pill.save { b
 html[data-theme="dark"] .sr-pill.our { background: #12321f; color: #7fd4a1; } html[data-theme="dark"] .sr-pill.mid { background: #3d2f10; color: #f0c56a; } html[data-theme="dark"] .sr-pill.due { background: #3a1419; color: #f29aa4; }
 html[data-theme="dark"] :is(.sr-opt, .sr-hint).our { color: #7fd4a1; } html[data-theme="dark"] :is(.sr-opt, .sr-hint).mid { color: #f0c56a; } html[data-theme="dark"] :is(.sr-opt, .sr-hint).due { color: #f29aa4; }
 .table-wrap + .arrived-f { margin-top: 14px; }
+
+/* ---------- رمز التحقق عند الدخول (js/mfa.js) ---------- */
+.mfa-ico { width: 60px; height: 60px; margin: 0 auto 12px; display: grid; place-items: center; font-size: 28px; border-radius: 50%; background: var(--sand-soft); border: 1px solid var(--border); }
+.auth .mfa-ico ~ :is(h2, .sub) { text-align: center; }
+input.mfa-code { width: 100%; text-align: center; font-size: calc(28px * var(--fs, 1)); font-weight: 700; letter-spacing: .38em; padding: 10px 8px; line-height: 1.3; font-variant-numeric: tabular-nums; }
+input.mfa-code.rec { font-size: calc(22px * var(--fs, 1)); letter-spacing: .14em; text-transform: uppercase; }
+.mfa-err { min-height: 1.5em; margin: 8px 0; text-align: center; color: #a10d1e; font-weight: 700; font-size: calc(13px * var(--fs, 1)); }
+.mfa-steps { display: flex; gap: 10px; list-style: none; margin: 0 0 16px; padding: 0; }
+.mfa-steps li { flex: 1; display: flex; align-items: center; gap: 8px; padding-bottom: 10px; border-bottom: 3px solid var(--border); color: var(--muted); font-weight: 700; }
+.mfa-steps li.on, .mfa-steps li.done { border-color: var(--primary); color: inherit; }
+.mfa-steps i { flex: none; width: 26px; height: 26px; display: grid; place-items: center; border-radius: 50%; background: var(--border); font-style: normal; font-size: 13px; }
+.mfa-steps li:is(.on, .done) i { background: var(--primary); color: #fff; }
+.mfa-lead { margin: 0 0 12px; line-height: 1.8; }
+.mfa-codes { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 12px; }
+.mfa-codes code { text-align: center; padding: 9px; border: 1px dashed var(--border); border-radius: 10px; background: var(--sand-soft); font-size: calc(16px * var(--fs, 1)); font-weight: 700; letter-spacing: .08em; }
+.mfa-tools { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-bottom: 14px; }
+.mfa-saved { font-weight: 700; }
+.mfa-qr { width: 250px; margin: 0 auto 12px; padding: 10px; background: #fff; border: 1px solid var(--border); border-radius: 14px; }
+.mfa-qr img { display: block; width: 100%; }
+.mfa-btns { display: flex; flex-wrap: wrap; gap: 8px; }
+.set-label small.mfa-low { color: #a10d1e; font-weight: 700; }
+#mfa-panel .set-label { flex: 1 1 260px; }
+.mfa-nudge { display: flex; align-items: center; gap: 14px; margin: 14px 0; padding: 14px 18px; background: var(--surface); border: 1px solid var(--border); border-inline-start: 4px solid var(--gold); border-radius: 14px; box-shadow: var(--shadow); }
+.mfa-nudge > div { flex: 1; display: flex; flex-direction: column; gap: 2px; } .mfa-nudge small { color: var(--muted); }
+.mfa-nudge-ico { font-size: 26px; }
+html[data-theme="dark"] :is(.mfa-err, .set-label small.mfa-low) { color: #ffb3bc; }
+@media (hover: hover) and (pointer: fine) { .mfa-open { display: none; } }
+@media screen and (max-width: 600px) { .mfa-nudge { flex-wrap: wrap; } .mfa-nudge > div { flex: 1 1 70%; } .mfa-nudge .btn { flex: 1; justify-content: center; } }

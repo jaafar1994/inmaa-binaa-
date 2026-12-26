@@ -185,6 +185,11 @@ Deno.serve(async (req) => {
     const jwt = (req.headers.get('Authorization') ?? '').replace(/^Bearer\s+/i, '');
     const { data: u } = jwt ? await admin.auth.getUser(jwt) : { data: { user: null } };
     if (!u?.user) return json({ ok: false, error: 'UNAUTHORIZED' }, 401);
+    // حساب مفعّل عليه رمز التحقق: كلمة السر وحدها لا تكفي هنا أيضاً (supabase/mfa_login.sql)
+    const mfa = await fetch(`${Deno.env.get('SUPABASE_URL')}/rest/v1/rpc/mfa_status`, {
+      method: 'POST', headers: { apikey: Deno.env.get('SUPABASE_ANON_KEY')!, Authorization: `Bearer ${jwt}`, 'Content-Type': 'application/json' }, body: '{}',
+    }).then((r) => r.json()).catch(() => null);
+    if (mfa?.ok !== true) return json({ ok: false, error: 'MFA_REQUIRED' }, 403);
     const { data: isAdmin } = await admin.rpc('backup_is_admin', { p_uid: u.user.id });
     if (!isAdmin) return json({ ok: false, error: 'NOT_ALLOWED' }, 403);
     trigger = 'manual';

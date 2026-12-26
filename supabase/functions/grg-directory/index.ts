@@ -46,6 +46,11 @@ async function isAdmin(req: Request): Promise<boolean> {
   if (!jwt) return false;
   const { data } = await admin.auth.getUser(jwt);
   if (!data?.user) return false;
+  // حساب مفعّل عليه رمز التحقق: كلمة السر وحدها لا تكفي هنا أيضاً (supabase/mfa_login.sql)
+  const mfa = await fetch(`${Deno.env.get('SUPABASE_URL')}/rest/v1/rpc/mfa_status`, {
+    method: 'POST', headers: { apikey: Deno.env.get('SUPABASE_ANON_KEY')!, Authorization: `Bearer ${jwt}`, 'Content-Type': 'application/json' }, body: '{}',
+  }).then((r) => r.json()).catch(() => null);
+  if (mfa?.ok !== true) return false;
   const { data: ok } = await admin.rpc('backup_is_admin', { p_uid: data.user.id });
   return ok === true;
 }
