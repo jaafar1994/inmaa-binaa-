@@ -1486,7 +1486,7 @@ function render() {
   }
   if (!state.session) return renderAuth();
   if (!state.profile) {
-    $('#app').innerHTML = `<div class="auth"><div class="card"><p>${esc(t('err_NOT_ALLOWED'))}</p>
+    $('#app').innerHTML = `<div class="auth"><div class="card"><p>${esc(t('acc_inactive'))}</p>
       <button class="btn" id="logout-btn">${esc(t('logout'))}</button></div></div>`;
     $('#logout-btn').onclick = () => sb.auth.signOut();
     return;
@@ -1572,7 +1572,12 @@ async function onSession(session) {
   state.profile = null;
   if (session) {
     try {
-      state.profile = await q(sb.from('profiles').select('*').eq('id', session.user.id).single());
+      const [me, sig] = await Promise.all([
+        q(sb.from('profiles').select('*').eq('id', session.user.id).maybeSingle()),
+        q(sb.from('profile_signatures').select('signature').eq('user_id', session.user.id).maybeSingle()),
+      ]);
+      if (!me) { render(); return; }   // the account isn't active yet: render() says so
+      state.profile = { ...me, signature: sig?.signature ?? null };
       await loadRefs();
       startNotifications();
       startPresence();
@@ -4599,11 +4604,15 @@ function adminPrForm(r) {
   });
 }
 
+// Signatures of the people on one document (kind: pr | po | ret), only for whoever can see it: user id → image
+const docSigs = async (kind, id) => new Map((await q(sb.rpc('doc_signatures', { p_kind: kind, p_id: Number(id) }))).map((x) => [x.user_id, x.signature]));
+
 // Approval signatures block (printed on purchase orders created from a request)
 async function approvalSignatures(requestId) {
-  const [ev, rq] = await Promise.all([
-    q(sb.from('purchase_request_events').select('action, created_at, profiles(full_name, signature)').eq('request_id', requestId).order('id')),
+  const [ev, rq, sigOf] = await Promise.all([
+    q(sb.from('purchase_request_events').select('action, created_at, user_id, profiles(full_name)').eq('request_id', requestId).order('id')),
     q(sb.from('purchase_requests').select('request_type').eq('id', requestId).maybeSingle()).catch(() => null),
+    docSigs('pr', requestId),
   ]);
   const last = (a) => [...ev].reverse().find((e) => e.action === a);
   // طلب الصيانة: توقيع مسؤول قسم العقار بعد التسعير، والمشتريات = مسؤول مشتريات الصيانة
@@ -4612,7 +4621,7 @@ async function approvalSignatures(requestId) {
     ['sig_gm', last('gm_approve')], ['sig_finance', last('fin_approve')], ['sig_final', last('final_approve')]];
   const lbl = (k) => t(maint && ['sig_purchasing', 'sig_final'].includes(k) ? `m${k}` : k);
   // all shown on screen; printing (before or after receiving) shows every signature that was actually given
-  return sigGrid(boxes.map(([k, e]) => ({ label: lbl(k), name: e?.profiles?.full_name, sig: e?.profiles?.signature, at: e?.created_at, noPrint: !e })), true);
+  return sigGrid(boxes.map(([k, e]) => ({ label: lbl(k), name: e?.profiles?.full_name, sig: sigOf.get(e?.user_id), at: e?.created_at, noPrint: !e })), true);
 }
 // fitPrint: printed boxes share the full row (columns = boxes that are printed, not all boxes)
 function sigGrid(boxes, fitPrint = false) {
@@ -5047,19 +5056,20 @@ function deliveryMeta(rec) {
 
 async function buildPoPdf(po) {
   let sigs;
+  const sigOf = await docSigs('po', po.id);
   const maint = isMaint(po.request_type);   // نفس توقيعات الشاشة: مسؤول قسم العقار ومسؤول مشتريات الصيانة
   if (po.request_id) {
-    const ev = await q(sb.from('purchase_request_events').select('action, created_at, profiles(full_name, signature)').eq('request_id', po.request_id).order('id'));
+    const ev = await q(sb.from('purchase_request_events').select('action, created_at, user_id, profiles(full_name)').eq('request_id', po.request_id).order('id'));
     const last = (a) => [...ev].reverse().find((e) => e.action === a);
     // only the purchasing manager's signature (final approval; pricing step if there is none);
     // a fully received order carries every signature that was given
     sigs = (po.status === 'received'
       ? [['sig_requester', last('submit')], ['sig_purchasing', last('price')], ...(maint ? [['sig_prop', last('prop_approve')]] : []), ['sig_gm', last('gm_approve')], ['sig_finance', last('fin_approve')], ['sig_final', last('final_approve')]].filter(([, e]) => e)
       : [last('final_approve') ? ['sig_final', last('final_approve')] : ['sig_purchasing', last('price')]])
-      .map(([k, e]) => ({ label: t(maint && ['sig_purchasing', 'sig_final'].includes(k) ? `m${k}` : k), name: e?.profiles?.full_name, sig: e?.profiles?.signature, at: e?.created_at }));
+      .map(([k, e]) => ({ label: t(maint && ['sig_purchasing', 'sig_final'].includes(k) ? `m${k}` : k), name: e?.profiles?.full_name, sig: sigOf.get(e?.user_id), at: e?.created_at }));
   } else {
-    sigs = [{ label: t('sig_created'), name: po.creator?.full_name, sig: po.creator?.signature, at: po.created_at }];
-    if (po.status === 'received' && po.approver) sigs.push({ label: t('sig_gm'), name: po.approver.full_name, sig: po.approver.signature });
+    sigs = [{ label: t('sig_created'), name: po.creator?.full_name, sig: sigOf.get(po.created_by), at: po.created_at }];
+    if (po.status === 'received' && po.approver) sigs.push({ label: t('sig_gm'), name: po.approver.full_name, sig: sigOf.get(po.approved_by) });
   }
   const ls = po.purchase_order_lines;
   return renderDocPdf({
@@ -5225,9 +5235,10 @@ const sendPoToStorekeeper = (po) => whatsappDialog({
 
 async function pageOrderDetail(el, id) {
   const po = await q(sb.from('purchase_orders')
-    .select('*, suppliers(*), warehouses(code,name_ar,name_en,kind), purchase_requests(number), creator:profiles!purchase_orders_created_by_fkey(full_name, signature), approver:profiles!purchase_orders_approved_by_fkey(full_name, signature), purchase_order_lines(*, items(sku,name_ar,name_en,unit))')
+    .select('*, suppliers(*), warehouses(code,name_ar,name_en,kind), purchase_requests(number), creator:profiles!purchase_orders_created_by_fkey(full_name), approver:profiles!purchase_orders_approved_by_fkey(full_name), purchase_order_lines(*, items(sku,name_ar,name_en,unit))')
     .eq('id', id).single());
   po.purchase_order_lines.sort((a, b) => a.id - b.id);
+  const sigOf = await docSigs('po', po.id);
   const returns = await q(sb.from('purchase_returns')
     .select('*, creator:profiles!purchase_returns_created_by_fkey(full_name), purchase_return_lines(*, items(sku,name_ar,name_en,unit))')
     .eq('order_id', po.id).order('created_at'));
@@ -5290,8 +5301,8 @@ async function pageOrderDetail(el, id) {
       <tr><td colspan="5">${esc(t(Number(po.discount) > 0 ? 'po_net' : 'total'))}</td><td class="num">${esc(money(poNet(po)))}</td><td colspan="3" class="no-print"></td></tr></tfoot>
     </table></div></div>
     <div style="margin-top:16px">${po.request_id ? await approvalSignatures(po.request_id)
-      : sigGrid([{ label: t('sig_created'), name: po.creator?.full_name, sig: po.creator?.signature, at: po.created_at },
-        { label: t('sig_gm'), name: po.approver?.full_name, sig: po.approver?.signature, noPrint: !po.approver }])}</div>
+      : sigGrid([{ label: t('sig_created'), name: po.creator?.full_name, sig: sigOf.get(po.created_by), at: po.created_at },
+        { label: t('sig_gm'), name: po.approver?.full_name, sig: sigOf.get(po.approved_by), noPrint: !po.approver }])}</div>
     ${returns.length ? `<div class="card card-pad no-print" style="margin-top:16px"><h3>↩ ${esc(t('ret_docs'))}</h3>
       <div class="table-wrap"><table><thead><tr><th>${esc(t('ret_doc'))}</th><th>${esc(t('date'))}</th><th>${esc(t('invoice_no'))}</th>
         <th class="num">${esc(t('lines'))}</th><th class="num">${esc(t('total'))}</th><th></th></tr></thead><tbody>
@@ -5489,8 +5500,9 @@ async function pageOrderDetail(el, id) {
 async function pageReturnDetail(el, id) {
   if (!id) { location.hash = '#/orders'; return; }
   const r = await q(sb.from('purchase_returns')
-    .select('*, suppliers(name, phone), warehouses(code,name_ar,name_en), purchase_orders(number, order_date), creator:profiles!purchase_returns_created_by_fkey(full_name, signature), purchase_return_lines(*, items(sku,name_ar,name_en,unit))')
+    .select('*, suppliers(name, phone), warehouses(code,name_ar,name_en), purchase_orders(number, order_date), creator:profiles!purchase_returns_created_by_fkey(full_name), purchase_return_lines(*, items(sku,name_ar,name_en,unit))')
     .eq('id', id).single());
+  const sigOf = await docSigs('ret', r.id);
   const ls = r.purchase_return_lines.sort((a, b) => a.id - b.id);
   el.innerHTML = `
     <div class="page-head"><a class="btn no-print" href="#/orders/${r.order_id}">${state.lang === 'ar' ? '→' : '←'} ${esc(t('back'))}</a>
@@ -5515,7 +5527,7 @@ async function pageReturnDetail(el, id) {
       ${ls.map((x, i) => `<tr><td class="ln">${i + 1}</td><td>${esc(x.items?.sku)} — ${esc(nm(x.items))}</td><td class="num">${num(x.quantity, 3)}</td>
         <td>${esc(x.unit || x.items?.unit || '')}</td><td class="num">${num(x.unit_price)}</td><td class="num">${num(x.quantity * x.unit_price)}</td></tr>`).join('')}
     </tbody><tfoot><tr><td colspan="5">${esc(t('total'))}</td><td class="num">${esc(money(poTotal(ls)))}</td></tr></tfoot></table></div></div>
-    <div class="card card-pad" style="margin-top:16px">${sigGrid([{ label: t('ret_by'), name: r.creator?.full_name, sig: r.creator?.signature, at: r.created_at }]).replace('--sig-cols:1', '--sig-cols:4')}</div>`;
+    <div class="card card-pad" style="margin-top:16px">${sigGrid([{ label: t('ret_by'), name: r.creator?.full_name, sig: sigOf.get(r.created_by), at: r.created_at }]).replace('--sig-cols:1', '--sig-cols:4')}</div>`;
 
   $$('[data-act]', el).forEach((b) => { b.onclick = async () => {
     try {
@@ -5539,7 +5551,7 @@ async function pageReturnDetail(el, id) {
         rows: ls.map((x, i) => [i + 1, `${x.items?.sku ?? ''} — ${nm(x.items)}`, num(x.quantity, 3), x.unit || x.items?.unit || '', num(x.unit_price), num(Number(x.quantity) * Number(x.unit_price))]),
         total: { label: t('total'), value: money(poTotal(ls)) },
         notes: [r.notes ? `${t('notes')}: ${r.notes}` : ''],
-        sigs: [{ label: t('ret_by'), name: r.creator?.full_name, sig: r.creator?.signature, at: r.created_at }],
+        sigs: [{ label: t('ret_by'), name: r.creator?.full_name, sig: sigOf.get(r.created_by), at: r.created_at }],
       });
       const a = document.createElement('a'); a.href = URL.createObjectURL(file); a.download = file.name;
       document.body.appendChild(a); a.click(); a.remove();
@@ -6905,7 +6917,8 @@ function fitUsers(el) {
 }
 async function pageUsers(el) {
   if (!can('users')) { location.hash = '#/dashboard'; return; }
-  const rows = await q(sb.from('profiles').select('*').order('created_at'));
+  const [rows, sigRows] = await Promise.all([q(sb.from('profiles').select('*').order('created_at')), q(sb.from('profile_signatures').select('user_id, signature'))]);
+  rows.forEach((u) => { u.signature = sigRows.find((x) => x.user_id === u.id)?.signature ?? null; });
   const onlineCount = (list) => list.filter((u) => u.active && (u.id === state.session.user.id || (u.last_seen_at && Date.now() - new Date(u.last_seen_at).getTime() < ONLINE_MS))).length;
   el.innerHTML = `
     <div class="page-head"><h1>${esc(t('users'))}</h1><span class="presence on big" id="online-count"><i></i>${esc(t('online_count'))}: ${onlineCount(rows)}</span>
@@ -7359,7 +7372,7 @@ function signatureDialog(profile) {
       else if (mode === 'draw') value = drawn ? trimCanvas($('#sig-canvas', form)) : undefined;
       else value = uploaded || undefined;
       if (value === undefined) { toast(t('sig_empty'), true); return false; }
-      await q(sb.from('profiles').update({ signature: value }).eq('id', profile.id));
+      await q(sb.rpc('set_signature', { p_user: profile.id, p_signature: value }));
       if (state.profile.id === profile.id) state.profile.signature = value;
       toast(t('saved'));
       return true;
