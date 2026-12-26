@@ -132,17 +132,17 @@
 @media (prefers-reduced-motion: reduce) { .btn, .content table tbody tr { transition: none; } }
 
 /* =====================================================================
-   التقارير: سطر أبيض وسطر بيج فاتح بالتناوب، على الشاشة والطباعة
+   كل جداول الموقع والنوافذ: سطر أبيض وسطر بيج فاتح بالتناوب، على الشاشة والطباعة
    ===================================================================== */
-#rep { --row-a: #fff; --row-b: #f8f1e3; }
-#rep table.rep-modern tbody tr { background: var(--row-a); }
-#rep table.rep-modern tbody tr:nth-child(even) { background: var(--row-b); }
+:root { --row-a: #fff; --row-b: #f8f1e3; --row-on: color-mix(in srgb, var(--primary) 9%, #fff); }
+:is(#content, #modal-root) table tbody tr { background: var(--row-a); }
+:is(#content, #modal-root) table tbody tr:nth-child(even) { background: var(--row-b); }
+:is(#content, #modal-root) .crud-table tbody td.act { background: inherit; }   /* خانة الأزرار الثابتة بلون سطرها */
 @media screen {
-  html[data-theme="dark"] #rep { --row-a: transparent; --row-b: rgba(255, 255, 255, .06); }
+  html[data-theme="dark"] { --row-a: #1a2431; --row-b: #283548; --row-on: #30415a; }
+  /* بطاقة لكل بند في محرّر البنود: مسافة بين النص وحافة اللون */
+  :is(#content, #modal-root) .table-wrap[data-fit="cards"] .lines-table tbody tr { padding-inline-start: 12px; }
 }
 @media (hover: hover) and (min-width: 761px) {
-  #rep table.rep-modern tbody tr:nth-child(n):hover { background: color-mix(in srgb, var(--primary) 9%, var(--rl-sheet)); }
-}
-@media screen and (max-width: 760px) {
-  html[data-theme="dark"] #rep { --row-a: var(--rl-sheet-2); --row-b: #2a374a; }
+  :is(#content, #modal-root) table tbody tr:nth-child(n):hover { background: var(--row-on); }
 }

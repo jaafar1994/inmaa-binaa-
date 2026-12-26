@@ -193,8 +193,8 @@ function badge(status) {
   return `<span class="badge ${cls}">${esc(t(`st_${status}`))}</span>`;
 }
 
-// Export a table to a real Excel (.xlsx) file
-function downloadExcel(filename, headers, rows, title = '', lists = {}, foot = [], looks = []) {
+// Export a table to a real Excel (.xlsx) file: white and beige rows in turn; looks = [] leaves them plain (import templates)
+function downloadExcel(filename, headers, rows, title = '', lists = {}, foot = [], looks = reportRowLooks(rows, t('total'))) {
   const clean = rows.map((r) => r.map((v) => (typeof v === 'boolean' ? (v ? t('yes') : t('no')) : v)));
   const fullTitle = `${COMPANY_NAME[state.lang]}${title ? ` — ${title}` : ''} — ${today()}`;
   const blob = buildXlsx(headers, clean, { rtl: state.lang === 'ar', sheetName: title || filename, title: fullTitle, lists, foot, looks });
@@ -2466,7 +2466,7 @@ async function pageBuildingDetail(el, id) {
       }
       if (act === 'po') { const nid = await orderForm(null, { warehouse_id: wh }); if (nid) { toast(t('saved')); await offerBalancePay(nid); location.hash = `#/orders/${nid}`; } }
       if (act === 'unit' && await unitForm(b)) refresh('units');
-      if (act === 'units-tpl') { const tp = unitsTemplate(b); downloadExcel(tp.name, tp.headers, tp.rows, `${t('bunits')} — ${nm(b)}`, tp.lists); return; }
+      if (act === 'units-tpl') { const tp = unitsTemplate(b); downloadExcel(tp.name, tp.headers, tp.rows, `${t('bunits')} — ${nm(b)}`, tp.lists, [], []); return; }
       if (act === 'units-imp' && await importUnits(b)) refresh('units');
       if (act === 'budget' && await budgetForm(b)) refresh();
       if (act === 'edit' && await buildingForm(b)) refresh();
@@ -2531,7 +2531,7 @@ function importDialog({ title, template, optionsHtml = '', analyze, columns }) {
     onOpen: (form) => {
       const submit = $('button[type=submit]', form);
       submit.disabled = true;
-      $('#imp-template', form).onclick = () => downloadExcel(template.name, template.headers, template.rows, title, template.lists || {});
+      $('#imp-template', form).onclick = () => downloadExcel(template.name, template.headers, template.rows, title, template.lists || {}, [], []);
       const render = async () => {
         if (!rows) return;
         const box = $('#imp-result', form);
@@ -4959,7 +4959,7 @@ async function renderDocPdf(spec) {
     rows.forEach((vals, n) => {
       const sub = (subs?.[n] ?? []).flatMap((x) => wrap(x, FS, M + CW - cellX(1) - 10)); const SL = FS + 12;
       if (y + RH + sub.length * SL > LIMIT - 60) { newPage(); y += 30; head(); }
-      if (spec.striped && n % 2) { ctx.fillStyle = '#f8f1e3'; ctx.fillRect(M, y, CW, RH + sub.length * SL); }   // one white row, one beige
+      if (n % 2) { ctx.fillStyle = '#f8f1e3'; ctx.fillRect(M, y, CW, RH + sub.length * SL); }   // one white row, one beige
       vals.forEach((v, k) => text(v, cellX(k), y + RH / 2 + 8, { size: FS, weight: k === 0 ? 700 : 500, color: k === 0 ? NAVY : INK, align: cols[k][2], max: cols[k][1] * CW - 20 }));
       // empty cells to be filled by hand get a dotted line
       vals.forEach((v, k) => {
@@ -5676,7 +5676,7 @@ async function pageReports(el, tab = 'valuation') {
   };
   $('#csv', el).onclick = () => {
     const p = periodText();
-    downloadExcel(`report_${tab}`, csv.headers, csv.rows, (csvTitle || t(labels[tab])) + (p ? ` — ${p}` : ''), {}, [], reportRowLooks(csv.rows, t('total')));
+    downloadExcel(`report_${tab}`, csv.headers, csv.rows, (csvTitle || t(labels[tab])) + (p ? ` — ${p}` : ''));
   };
   // PDF: the tables shown on screen, as displayed (same engine as the purchase order PDF)
   let pdfTabs = [];
@@ -5693,7 +5693,7 @@ async function pageReports(el, tab = 'valuation') {
         number: '', title: csvTitle || t(labels[tab]), fileName: `report_${tab}_${today()}.pdf`,
         subtitle: [per, sub || periodText()].filter(Boolean).join(' · '),
         meta: [[t('date'), dt(today())], ...pdfMeta],
-        tables: pdfTabs, striped: true, landscape: many, fontSize: wide ? 16 : 20,
+        tables: pdfTabs, landscape: many, fontSize: wide ? 16 : 20,
       });
       const a = document.createElement('a'); a.href = URL.createObjectURL(file); a.download = file.name;
       document.body.appendChild(a); a.click(); a.remove();
