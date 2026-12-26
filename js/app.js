@@ -1,8 +1,7 @@
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
 import { SUPABASE_URL, SUPABASE_ANON_KEY, COMPANY_NAME, SYSTEM_NAME, LOGO, CURRENCY } from './config.js';
 import { dict } from './i18n.js';
-import { buildXlsx } from './xlsx.js';
-import { rowColor, rowTint, rowInk, reportRowLooks } from './row-colors.js';
+import { buildXlsx, reportRowLooks } from './xlsx.js';
 import { itemArt } from './rfq-art.js';
 import { PERM_SECTIONS, PERM_KEYS, permItem, permOpens, PO_REPORTS, makePerms } from './perms.js';
 import { readSpreadsheet, mapColumns, normalizeHeader } from './import.js';
@@ -4960,13 +4959,8 @@ async function renderDocPdf(spec) {
     rows.forEach((vals, n) => {
       const sub = (subs?.[n] ?? []).flatMap((x) => wrap(x, FS, M + CW - cellX(1) - 10)); const SL = FS + 12;
       if (y + RH + sub.length * SL > LIMIT - 60) { newPage(); y += 30; head(); }
-      if (spec.rowColors) {
-        const h = RH + sub.length * SL;
-        ctx.fillStyle = rowTint(n); ctx.fillRect(M, y, CW, h);
-        ctx.fillStyle = rowColor(n); ctx.fillRect(rtl ? PW - M - 7 : M, y, 7, h);
-      }
-      const first = spec.rowColors ? rowInk(n) : NAVY;
-      vals.forEach((v, k) => text(v, cellX(k), y + RH / 2 + 8, { size: FS, weight: k === 0 ? 700 : 500, color: k === 0 ? first : INK, align: cols[k][2], max: cols[k][1] * CW - 20 }));
+      if (spec.striped && n % 2) { ctx.fillStyle = '#f8f1e3'; ctx.fillRect(M, y, CW, RH + sub.length * SL); }   // one white row, one beige
+      vals.forEach((v, k) => text(v, cellX(k), y + RH / 2 + 8, { size: FS, weight: k === 0 ? 700 : 500, color: k === 0 ? NAVY : INK, align: cols[k][2], max: cols[k][1] * CW - 20 }));
       // empty cells to be filled by hand get a dotted line
       vals.forEach((v, k) => {
         if (v !== '' || !spec.fillBlanks) return;
@@ -5699,7 +5693,7 @@ async function pageReports(el, tab = 'valuation') {
         number: '', title: csvTitle || t(labels[tab]), fileName: `report_${tab}_${today()}.pdf`,
         subtitle: [per, sub || periodText()].filter(Boolean).join(' · '),
         meta: [[t('date'), dt(today())], ...pdfMeta],
-        tables: pdfTabs, rowColors: true, landscape: many, fontSize: wide ? 16 : 20,
+        tables: pdfTabs, striped: true, landscape: many, fontSize: wide ? 16 : 20,
       });
       const a = document.createElement('a'); a.href = URL.createObjectURL(file); a.download = file.name;
       document.body.appendChild(a); a.click(); a.remove();
@@ -5711,7 +5705,6 @@ async function pageReports(el, tab = 'valuation') {
     pdfTabs.push({ cols: headers.map((h, i) => [h, null, numCols.includes(i) ? 'end' : 'start']),
       rows: rows.map((r) => r.map((c) => String((typeof c === 'object' && c ? c.d : c) ?? ''))), foot: foot?.map((c) => String(c ?? '')) });
     if (!rows.length) return `<div class="empty">${esc(t('no_data'))}</div>`;
-    // every row has its own colour (--rc), the same one in print, PDF and Excel
     // modern look for every report: numbers bold, لنا (green) / علينا (red) pills, zero faded
     const pillCol = headers.map((h) => (h === t('ss_our_col') ? 'our' : h === t('ss_due_col') ? 'due' : ''));
     const cell = (c, i) => {
@@ -5722,7 +5715,7 @@ async function pageReports(el, tab = 'valuation') {
       return `<span class="rm-num">${d}</span>`;
     };
     return `<div class="table-wrap"><table class="rep-modern"><thead><tr>${headers.map((h, i) => `<th class="${numCols.includes(i) ? 'num' : ''}">${esc(h)}</th>`).join('')}</tr></thead>
-      <tbody>${rows.map((r, n) => `<tr style="--rc:${rowColor(n)}">${r.map((c, i) => `<td class="${numCols.includes(i) ? 'num' : ''}">${cell(c, i)}</td>`).join('')}</tr>`).join('')}</tbody>
+      <tbody>${rows.map((r) => `<tr>${r.map((c, i) => `<td class="${numCols.includes(i) ? 'num' : ''}">${cell(c, i)}</td>`).join('')}</tr>`).join('')}</tbody>
       ${foot ? `<tfoot><tr>${foot.map((c, i) => `<td class="${numCols.includes(i) ? 'num' : ''}">${esc(c)}</td>`).join('')}</tr></tfoot>` : ''}</table></div>`;
   };
   const N = (v, d = 3) => ({ v, d: num(v, d) });

@@ -3,7 +3,7 @@
 // Libraries & fonts from CDNs: served from cache, refreshed in the background.
 // Supabase data requests are never cached.
 const CACHE = 'inv-v229';
-const SHELL = ['./', 'index.html', 'css/styles.css', 'css/real.css', 'css/fit.css', 'js/app.js', 'js/i18n.js', 'js/config.js', 'js/xlsx.js', 'js/row-colors.js', 'js/import.js', 'js/rfq-art.js', 'js/perms.js',
+const SHELL = ['./', 'index.html', 'css/styles.css', 'css/real.css', 'css/fit.css', 'js/app.js', 'js/i18n.js', 'js/config.js', 'js/xlsx.js', 'js/import.js', 'js/rfq-art.js', 'js/perms.js',
   'quote.html', 'css/quote.css', 'js/quote.js',
   'assets/logo.svg', 'assets/logo-light.svg', 'assets/logo-mark.svg', 'assets/icon-192.png', 'manifest.webmanifest'];
 
