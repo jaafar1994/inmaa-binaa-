@@ -678,7 +678,7 @@ async function quickAddItem(name = '') {
     title: t('qa_add_item'), stack: true, submitLabel: t('save'),
     body: `<div class="form-grid">
       <label class="field req full"><span>${esc(t('name_ar'))}</span><input name="qa_name" required value="${esc(name)}"></label>
-      <label class="field req"><span>${esc(t('unit'))}</span><select name="qa_unit">${unitOptions('حبة')}</select></label>
+      <label class="field req"><span>${esc(t('unit'))}</span><select name="qa_unit">${pickUnitOptions('حبة')}</select></label>
       <label class="field"><span>${esc(t('sku'))}</span><input name="qa_sku" value="${esc(nextSku())}" placeholder="${esc(nextSku())}" dir="ltr"></label>
       <div class="hint full">${esc(t('qa_sku_hint'))}</div>
       <div class="qa-warn full" hidden></div></div>`,
@@ -692,6 +692,7 @@ async function quickAddItem(name = '') {
         warn.textContent = msg; warn.hidden = !msg;
         return !msg;
       };
+      bindUnitSelect(form.elements.qa_unit);
       form.elements.qa_name.oninput = check; form.elements.qa_sku.oninput = check;
       form.qa_check = check;
       check();
@@ -716,22 +717,31 @@ function unitOptions(current) {
   const list = all.some(([ar]) => ar === v) ? all : [...all, [v, v]]; // keep an older unit when editing
   return list.map(([ar, en]) => `<option value="${esc(ar)}" ${ar === v ? 'selected' : ''}>${esc(state.lang === 'ar' || ar === en ? ar : `${ar} (${en})`)}</option>`).join('');
 }
-// unit list in the lines, with "➕ add new unit" at the end
+// unit list in the lines and the item forms, with "➕ add new unit" at the end
 const ADD_UNIT = '__add_unit__';
-const lineUnitOptions = (current) => unitOptions(current) + (canQuickAddUnit() ? `<option value="${ADD_UNIT}">➕ ${esc(t('qa_add_unit'))}</option>` : '');
+const pickUnitOptions = (current) => unitOptions(current) + (canQuickAddUnit() ? `<option value="${ADD_UNIT}">➕ ${esc(t('qa_add_unit'))}</option>` : '');
 async function quickAddUnit() {
   return openModal({
     title: t('qa_add_unit'), stack: true,
-    body: `<label class="field req"><span>${esc(t('unit'))}</span><input name="qu_name" required></label><div class="qa-warn" hidden></div>`,
-    onOpen: (form) => {
+    body: `<label class="field req"><span>${esc(t('unit'))}</span><input name="qu_name" required maxlength="30" autocomplete="off" placeholder="${esc(t('qa_unit_ph'))}"></label>
+      <div class="qa-warn" hidden></div>
+      <div class="qu-have"><small>${esc(t('qa_unit_have'))}</small><div class="qu-chips"></div></div>`,
+    onOpen: (form, close) => {
       const warn = $('.qa-warn', form);
+      const have = $('.qu-have', form);
       form.qu_check = () => {
         const k = normName(form.elements.qu_name.value);
         const d = k && allUnits().find(([ar, en]) => normName(ar) === k || normName(en) === k);
         warn.textContent = d ? `⚠ ${t('err_DUP_UNIT')}: ${d[0]}` : ''; warn.hidden = !d;
+        // the units that already exist and look like what is typed: one tap picks it instead of adding it again
+        const like = allUnits().filter(([ar, en]) => !k || normName(ar).includes(k) || normName(en).includes(k));
+        $('.qu-chips', form).innerHTML = like.map(([ar, en]) => `<button type="button" class="qu-chip ${d?.[0] === ar ? 'on' : ''}" data-u="${esc(ar)}">${esc(state.lang === 'ar' ? ar : en)}</button>`).join('');
+        have.hidden = !like.length;
         return !d;
       };
       form.elements.qu_name.oninput = form.qu_check;
+      have.onclick = (e) => { const b = e.target.closest('[data-u]'); if (b) close({ name_ar: b.dataset.u }); };
+      form.qu_check();
     },
     onSubmit: async (form) => {
       if (!form.qu_check()) { toast($('.qa-warn', form).textContent, true); return false; }
@@ -783,16 +793,18 @@ function bindSupplierAdd(sel) {
   searchableSelect(sel);
   bindSupplierRating(sel);
 }
-// wire a line's unit <select>: picking "add new unit" opens the dialog, then the new unit is chosen
-function bindLineUnit(sel) {
+// wire a unit <select>: picking "add new unit" opens the dialog, then the new unit is chosen
+function bindUnitSelect(sel) {
+  sel.dataset.munit = '1';
   sel.dataset.prev = sel.value;
   sel.addEventListener('change', async () => {
     if (sel.value !== ADD_UNIT) { sel.dataset.prev = sel.value; return; }
     sel.value = sel.dataset.prev;
     const u = await quickAddUnit();
     if (!u) return;
-    // refresh every line's unit list on the screen, keeping what each line had
-    $$('select[name=lunit]').forEach((s2) => { const v = s2 === sel ? u.name_ar : s2.value; s2.innerHTML = lineUnitOptions(v); s2.value = v; s2.dataset.prev = v; });
+    // refresh every unit list on the screen, keeping what each one had
+    $$('select[data-munit]').forEach((s2) => { const v = s2 === sel ? u.name_ar : s2.value; s2.innerHTML = pickUnitOptions(v); s2.value = v; s2.dataset.prev = v; });
+    sel.focus();
   });
 }
 // Purchase price history per item: last / min / max / average
@@ -1654,6 +1666,7 @@ async function crudPage(el, cfg) {
     const done = await openModal({
       title: `${t(row ? 'edit' : 'add')} — ${t(cfg.title)}`,
       body: `<div class="form-grid">${cfg.fields.map((f) => fieldHtml(f, row?.[f.k])).join('')}</div>`,
+      onOpen: (form) => cfg.fields.forEach((f) => f.bind?.(form.elements[f.k])),
       onSubmit: async (form) => {
         const data = readFields(form, cfg.fields);
         const bad = cfg.validate?.(data, row);
@@ -1964,7 +1977,7 @@ async function pageItems(el) {
       { k: 'min_price', num: true, render: (r) => (pstat(r.id) ? num(pstat(r.id).min_price) : '—'), text: (r) => pstat(r.id)?.min_price ?? '' },
       { k: 'avg_price', num: true, render: (r) => (pstat(r.id) ? num(pstat(r.id).avg_price) : '—'), text: (r) => pstat(r.id)?.avg_price ?? '' }]),
       { k: 'active', render: (r) => yesNo(r.active), text: (r) => (r.active ? t('yes') : t('no')) }],
-    fields: [{ k: 'sku', req: true, default: nextSku }, { k: 'unit', req: true, type: 'select', numeric: false, options: unitOptions },
+    fields: [{ k: 'sku', req: true, default: nextSku }, { k: 'unit', req: true, type: 'select', numeric: false, options: pickUnitOptions, bind: bindUnitSelect },
       { k: 'name_ar', req: true }, { k: 'name_en' },
       { k: 'category_id', label: 'category', type: 'select', options: (v) => options(state.refs.categories, { label: nm, selected: v, empty: '—' }) },
       { k: 'reorder_level', type: 'number', step: 'any', default: QTY_LIMIT },
@@ -3604,7 +3617,7 @@ function initLinesEditor(form, withPrice, initial = [], { keepIds = false, lineS
       <td><select name="litem">${options(activeI(), { label: itemLabel, selected: l.item_id, empty: '—' })}</select></td>
       ${lineSup ? `<td class="lsup"><select name="lsup">${options(activeS().some((x) => x.id === l.supplier_id) || !l.supplier_id ? activeS() : [...activeS(), ...state.refs.suppliers.filter((x) => x.id === l.supplier_id)], { label: (x) => x.name, selected: l.supplier_id, empty: t('sup_same_as_pr') })}</select></td>` : ''}
       <td><input name="lqty" type="number" step="any" min="0" placeholder="${esc(t('quantity'))}" value="${esc(l.quantity ?? '')}"></td>
-      <td class="lunit"><select name="lunit">${lineUnitOptions(l.unit || state.refs.items.find((i) => i.id === l.item_id)?.unit)}</select></td>
+      <td class="lunit"><select name="lunit">${pickUnitOptions(l.unit || state.refs.items.find((i) => i.id === l.item_id)?.unit)}</select></td>
       ${withPrice ? `<td><input name="lprice" type="number" step="0.001" min="0" placeholder="${esc(t('unit_price'))}" value="${esc(l.unit_price ?? '')}"></td><td class="lhist"></td><td class="num ltotal"></td>` : ''}
       <td><button type="button" class="btn sm danger" data-rm>✕</button></td>`;
     body.appendChild(tr);
@@ -3625,11 +3638,11 @@ function initLinesEditor(form, withPrice, initial = [], { keepIds = false, lineS
       const si = $('.lsup .ss-input', tr); if (si) si.placeholder = t('sup_same_as_pr');   // فارغ = مورد الطلب
       $('[name=lsup]', tr).addEventListener('change', recalc);
     }
-    bindLineUnit($('[name=lunit]', tr));
+    bindUnitSelect($('[name=lunit]', tr));
     // when the item changes, the unit list jumps to that item's unit (still changeable)
     const showUnit = () => {
       const it = state.refs.items.find((i) => String(i.id) === $('[name=litem]', tr).value);
-      if (it) { $('[name=lunit]', tr).innerHTML = lineUnitOptions(it.unit); $('[name=lunit]', tr).dataset.prev = $('[name=lunit]', tr).value; }
+      if (it) { $('[name=lunit]', tr).innerHTML = pickUnitOptions(it.unit); $('[name=lunit]', tr).dataset.prev = $('[name=lunit]', tr).value; }
     };
     if (withPrice) $('.lhist', tr).onclick = (e) => { if (e.target.dataset.use) { $('[name=lprice]', tr).value = e.target.dataset.use; recalc(); } };
     $('[name=litem]', tr).onchange = (e) => {
