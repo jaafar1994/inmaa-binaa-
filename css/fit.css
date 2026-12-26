@@ -6,7 +6,7 @@
    ===================================================================== */
 @media screen {
   :root { --sp-page: clamp(12px, 1.9vw, 32px); --sp-gap: clamp(12px, 1.25vw, 20px); --sp-card: clamp(14px, 1.4vw, 22px); }
-  html { scrollbar-gutter: stable; }   /* ظهور شريط التمرير لا يغيّر عرض الصفحة */
+  html { overflow-y: scroll; }   /* شريط التمرير ثابت، فلا يتغير عرض الصفحة ولا يعاد القياس */
 
   /* ---- هوامش الصفحة والبطاقات ---- */
   .content { max-width: 1760px; padding: var(--sp-gap) var(--sp-page) 40px; }
