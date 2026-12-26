@@ -4926,7 +4926,7 @@ async function renderDocPdf(spec) {
       return out;
     }, []);
   };
-  // one table: { title, cols: [[label, widthFraction|null, align]], rows, foot, subs }; null widths are fitted to the content
+  // one table: { title, cols: [[label, widthFraction|null]], rows, foot, subs }; null widths are fitted to the content
   // subs: for each row, the lines written under it from the second column to the end of the table; footSub: the same under the total
   const FS = spec.fontSize ?? 20; const HS = Math.max(FS - 2, 13);
   const drawTable = ({ title, cols: cols0, rows, foot, subs, footSub }) => {
@@ -4947,20 +4947,21 @@ async function renderDocPdf(spec) {
     }
     const colX = []; let acc = M;
     cols.forEach(([, f]) => { colX.push(acc); acc += f * CW; });
-    const cellX = (i) => (cols[i][2] === 'end' ? colX[i] + cols[i][1] * CW - 10 : colX[i] + 10);
+    const cellX = (i) => colX[i] + (cols[i][1] * CW) / 2;   // headers and cells in the middle of their column
+    const subX = colX[1] + 10;                              // the lines under a row start with the second column
     const head = () => {
       ctx.fillStyle = SAND; ctx.fillRect(M, y, CW, 50);
-      cols.forEach(([h], i) => text(h, cellX(i), y + 33, { size: HS, weight: 700, color: '#5b4a2a', align: cols[i][2], max: cols[i][1] * CW - 20 }));
+      cols.forEach(([h], i) => text(h, cellX(i), y + 33, { size: HS, weight: 700, color: '#5b4a2a', align: 'center', max: cols[i][1] * CW - 20 }));
       y += 50;
     };
     head();
     const RH = spec.rowHeight ?? (FS >= 20 ? 48 : 42);
     if (!rows.length) { text(t('no_data'), M + 10, y + 34, { size: FS, color: MUTED }); y += RH; }
     rows.forEach((vals, n) => {
-      const sub = (subs?.[n] ?? []).flatMap((x) => wrap(x, FS, M + CW - cellX(1) - 10)); const SL = FS + 12;
+      const sub = (subs?.[n] ?? []).flatMap((x) => wrap(x, FS, M + CW - subX - 10)); const SL = FS + 12;
       if (y + RH + sub.length * SL > LIMIT - 60) { newPage(); y += 30; head(); }
       if (n % 2) { ctx.fillStyle = '#f8f1e3'; ctx.fillRect(M, y, CW, RH + sub.length * SL); }   // one white row, one beige
-      vals.forEach((v, k) => text(v, cellX(k), y + RH / 2 + 8, { size: FS, weight: k === 0 ? 700 : 500, color: k === 0 ? NAVY : INK, align: cols[k][2], max: cols[k][1] * CW - 20 }));
+      vals.forEach((v, k) => text(v, cellX(k), y + RH / 2 + 8, { size: FS, weight: k === 0 ? 700 : 500, color: k === 0 ? NAVY : INK, align: 'center', max: cols[k][1] * CW - 20 }));
       // empty cells to be filled by hand get a dotted line
       vals.forEach((v, k) => {
         if (v !== '' || !spec.fillBlanks) return;
@@ -4969,15 +4970,15 @@ async function renderDocPdf(spec) {
         ctx.moveTo(rtl ? PW - x1 : x0, y + RH - 12); ctx.lineTo(rtl ? PW - x0 : x1, y + RH - 12); ctx.stroke(); ctx.setLineDash([]);
       });
       y += RH;
-      sub.forEach((x) => { text(x, cellX(1), y + FS - 4, { size: FS, color: MUTED, max: M + CW - cellX(1) - 10 }); y += SL; });
+      sub.forEach((x) => { text(x, subX, y + FS - 4, { size: FS, color: MUTED, max: M + CW - subX - 10 }); y += SL; });
       hline(y, '#ece3d2', 1);
     });
     if (foot && rows.length) {
-      const sub = footSub ? wrap(footSub, FS, M + CW - cellX(1) - 10) : []; const SL = FS + 12; const FH = RH + sub.length * SL;
+      const sub = footSub ? wrap(footSub, FS, M + CW - subX - 10) : []; const SL = FS + 12; const FH = RH + sub.length * SL;
       if (y + FH > LIMIT) { newPage(); y += 30; }
       ctx.fillStyle = SAND; ctx.fillRect(M, y, CW, FH); hline(y, NAVY, 2);
-      foot.forEach((v, k) => text(v, cellX(k), y + RH / 2 + 8, { size: FS, weight: 800, color: NAVY, align: cols[k][2], max: cols[k][1] * CW - 20 }));
-      sub.forEach((x, n) => text(x, cellX(1), y + RH + FS - 4 + n * SL, { size: FS, weight: 700, color: NAVY, max: M + CW - cellX(1) - 10 }));
+      foot.forEach((v, k) => text(v, cellX(k), y + RH / 2 + 8, { size: FS, weight: 800, color: NAVY, align: 'center', max: cols[k][1] * CW - 20 }));
+      sub.forEach((x, n) => text(x, subX, y + RH + FS - 4 + n * SL, { size: FS, weight: 700, color: NAVY, max: M + CW - subX - 10 }));
       y += FH;
     }
   };
@@ -6870,7 +6871,7 @@ async function domainsDialog() {
       const draw = async () => {
         list = await q(sb.from('allowed_domains').select('domain, created_at').order('domain'));
         $('#dom-list', form).innerHTML = list.length ? `<div class="table-wrap"><table><tbody>${list.map((d) => `<tr>
-          <td dir="ltr" style="text-align:start">@${esc(d.domain)}</td><td>${esc(dt(d.created_at))}</td>
+          <td dir="ltr">@${esc(d.domain)}</td><td>${esc(dt(d.created_at))}</td>
           <td class="act"><button type="button" class="btn sm danger" data-dom="${esc(d.domain)}">✕ ${esc(t('delete'))}</button></td></tr>`).join('')}</tbody></table></div>`
           : `<div class="empty">${esc(t('no_data'))}</div>`;
         $$('[data-dom]', form).forEach((b) => { b.onclick = async () => {
