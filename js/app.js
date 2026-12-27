@@ -146,7 +146,7 @@ const reportTabs = () => REPORT_TABS.filter((k) => can(`view_rep_${k}`) && (k !=
 // Purchase orders data (same rule as public.can_read_po in the database): the orders page, or work / reports built on it
 const canReadPo = () => ['view_orders', 'po', 'price', 'price_final', 'mprice', 'mprice_final', 'invoice', 'pay', 'minvoice', 'mpay', 'sup_balance'].some((k) => can(k))
   || (can('view_reports') && can('view_po_details') && ['item', 'consumption', 'units', 'purchases', 'payments', 'returns', 'transport', 'monthly'].some((k) => can(`view_rep_${k}`)));
-const canView = (page) => page === 'settings' || (page === 'dashboard' ? can('view_dashboard') : (page === 'audit' ? state.profile?.role === 'admin' : page === 'users' ? can('users') : page === 'reports' ? can('view_reports') && reportTabs().length > 0 : page === 'rfq' ? can('view_requests') || can('view_mrequests') : can(`view_${page === 'returns' ? 'orders' : page}`)));
+const canView = (page) => page === 'settings' || (page === 'mytasks' ? hasTasks() : page === 'dashboard' ? can('view_dashboard') : (page === 'audit' ? state.profile?.role === 'admin' : page === 'users' ? can('users') : page === 'reports' ? can('view_reports') && reportTabs().length > 0 : page === 'rfq' ? can('view_requests') || can('view_mrequests') : can(`view_${page === 'returns' ? 'orders' : page}`)));
 
 function toast(msg, isError = false) {
   const el = document.createElement('div');
@@ -1187,6 +1187,7 @@ const supNameOf = (id) => (id ? state.refs.suppliers.find((x) => String(x.id) ==
 //  Layout & router
 // =====================================================================
 const NAV = [
+  { k: 'mytasks', ico: '✓' },
   { k: 'dashboard', ico: '◧' },
   { sec: 'sec_inventory' },
   { k: 'stock', ico: '▦' },
@@ -1209,6 +1210,7 @@ const NAV = [
 
 // Line icons for the side menu (24x24, stroke = currentColor)
 const NAV_ICO = {
+  mytasks: '<rect x="4" y="4" width="16" height="17" rx="2.5"/><path d="M9 3v3h6V3M8.5 13l2.5 2.5 4.5-5"/>',
   dashboard: '<rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/>',
   stock: '<path d="M21 8 12 3 3 8v8l9 5 9-5V8Z"/><path d="m3 8 9 5 9-5"/><path d="M12 13v8"/>',
   movements: '<path d="M7 4 3 8l4 4"/><path d="M3 8h14"/><path d="m17 12 4 4-4 4"/><path d="M21 16H7"/>',
@@ -1464,7 +1466,7 @@ function renderLayout() {
         <nav class="nav">
           ${NAV.filter((n) => n.sec || canOpen(n.k)).filter((n, i, a) => !n.sec || (a[i + 1] && !a[i + 1].sec)).map((n) => n.sec
             ? `<div class="nav-section">${esc(t(n.sec))}</div>`
-            : `<a href="#/${n.k}" data-nav="${n.k}"><span class="ico">${navIco(n.k, n.ico)}</span><span class="lbl">${esc(t(n.k))}</span></a>`).join('')}
+            : `<a href="#/${n.k}" data-nav="${n.k}"><span class="ico">${navIco(n.k, n.ico)}</span><span class="lbl">${esc(t(n.k))}</span>${n.k === 'mytasks' ? '<b class="nav-count" id="tk-count" hidden></b>' : ''}</a>`).join('')}
         </nav>
         <div class="side-foot"><div class="side-avatar">${esc([...(p.full_name || p.email || '?').trim()][0] || '?')}</div><div class="side-user"><strong>${esc(p.full_name || p.email)}</strong><small>${esc(t(`role_${p.role}`))}</small></div><div class="side-towers" title="${esc(t('tagline'))}">${TOWERS_SVG}</div></div>
       </aside>
@@ -1503,6 +1505,7 @@ function renderLayout() {
 }
 
 const ROUTES = {
+  mytasks: pageMyTasks,
   dashboard: pageDashboard, buildings: pageBuildings, stock: pageStock, movements: pageMovements, items: pageItems,
   categories: pageCategories, warehouses: pageWarehouses, suppliers: pageSuppliers,
   requests: pageRequests, mrequests: (el, id) => pageRequests(el, id, 'maintenance'), orders: pageOrders, returns: pageReturnDetail, reports: pageReports, users: pageUsers, rfq: pageRfq, audit: pageAudit,
@@ -1514,12 +1517,14 @@ async function route() {
   document.body.classList.remove('nav-open');
   closeNotifPanel();
   $('#modal-root [data-close]')?.click(); // close any open dialog when the page changes (phone back button)
-  const [name = 'dashboard', id] = location.hash.replace(/^#\/?/, '').split('/');
+  const [name, id] = location.hash.replace(/^#\/?/, '').split('/');
   // a page the account can't open → its first allowed page (the dashboard, unless hidden by permissions)
   // صفحة طلب واحد: تُفتح من أي رابط (طلبات المقاولات أو الصيانة) إذا كان للحساب أحد القسمين — الصفحة تعرض نوع الطلب نفسه
   const prDoc = id && ['requests', 'mrequests'].includes(name) && (canOpen('requests') || canOpen('mrequests'));
   const page = ROUTES[name] && (canOpen(name) || prDoc) ? name : homePage();
+  state.page = page;
   $$('[data-nav]').forEach((a) => a.classList.toggle('active', a.dataset.nav === page));
+  if (page !== 'mytasks') refreshTaskCount();
   // الساعة في القائمة تظهر في كل الصفحات ما عدا لوحة المؤشرات (فيها ساعتها الخاصة)
   const sc = $('#side-clock');
   if (sc) sc.hidden = page === 'dashboard';
@@ -3121,6 +3126,187 @@ function importStock() {
 }
 
 // =====================================================================
+//  المطلوب مني اليوم: only what waits for this account, by its permissions and its plots
+//  (the database already limits the rows to the account's plots)
+// =====================================================================
+const TASK_KINDS = ['approve', 'price', 'final', 'send', 'receive', 'pay', 'rfq', 'draft'];
+const TASK_ICO = {
+  approve: '<circle cx="12" cy="12" r="9"/><path d="m8 12.5 2.7 2.7L16 9.5"/>',
+  price: '<path d="M20.6 13.4 13.4 20.6a2 2 0 0 1-2.8 0L3 13V3h10l7.6 7.6a2 2 0 0 1 0 2.8Z"/><circle cx="7.5" cy="7.5" r="1.3"/>',
+  final: '<path d="M6 3h9l4 4v14H6z"/><path d="M15 3v4h4M9 14l2.2 2.2L15.5 12"/>',
+  send: '<path d="M21 3 10 14M21 3l-7 18-4-7-7-4 18-7Z"/>',
+  receive: '<path d="M21 8 12 3 3 8v8l9 5 9-5V8Z"/><path d="m3 8 9 5 9-5M12 13v8"/>',
+  pay: '<rect x="2.5" y="5" width="19" height="14" rx="2.5"/><path d="M2.5 10h19M6 15h4"/>',
+  rfq: '<path d="M4 5h16v11H9l-5 4V5Z"/><path d="M8 9h8M8 12h5"/>',
+  draft: '<path d="M4 20h4L19 9l-4-4L4 16v4Z"/><path d="m13 7 4 4"/>',
+};
+const taskIco = (k) => `<span class="tk-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${TASK_ICO[k]}</svg></span>`;
+const PR_KINDS = ['contracting', 'maintenance'];
+const canPayAny = () => canDoc('contracting', 'pay') || canDoc('maintenance', 'pay');
+const canPoTasks = () => canView('orders') && ['approve', 'po', 'receive'].some((k) => can(k));
+// accounts that can have something waiting: an approval step, purchase order work, quotations, or their own drafts
+const hasTasks = () => canPoTasks() || (canPayAny() && canReadPo()) || can('pr_store')
+  || PR_KINDS.some((k) => myInbox(k).length || canT(k, 'rfq') || canT(k, 'pr'));
+const PAY_SOON_DAYS = 3;      // same as the payment reminder
+const TASK_LATE_DAYS = 3;     // a step waiting this long is marked
+const daysTo = (d) => Math.round((new Date(d) - new Date(today())) / 86400000);
+
+async function loadTasks() {
+  const uid = state.session.user.id;
+  const step = { submitted: 'price', returned: 'price', priced: 'approve', prop_approved: 'approve', gm_approved: 'approve', fin_approved: 'final' };
+  const place = (r) => [r.warehouses ? whLabel(r.warehouses) : '', r.unit_id ? unitLabel(unitById(r.unit_id)) : ''].filter(Boolean).join(' · ');
+  const inboxOf = (kind) => {
+    const st = myInbox(kind);
+    if (!st.length) return [];
+    const x = sb.from('purchase_requests').select(`${PR_SELECT}, purchase_request_lines(quantity,unit_price), purchase_request_events(id,from_status,to_status,created_at)`).in('status', st);
+    return q(kind === 'maintenance' ? x.eq('request_type', 'maintenance') : x.or('request_type.is.null,request_type.neq.maintenance'));
+  };
+  const poAct = canPoTasks(); const poPay = canPayAny() && canReadPo();
+  const poRows = () => qAll(() => {
+    const x = sb.from('purchase_orders').select('id, number, status, order_date, created_at, received_at, request_id, request_type, warehouse_id, unit_id, discount, paid, paid_amount, payment_method, due_date, suppliers(name), warehouses(code,name_ar,name_en,kind), purchase_order_lines(quantity,unit_price), purchase_returns(discount, purchase_return_lines(quantity,unit_price))').order('id');
+    return poPay ? x.neq('status', 'cancelled') : x.in('status', ['draft', 'approved', 'sent', 'partially_received']);
+  });
+  const rfqKinds = canView('rfq') ? PR_KINDS.filter((k) => canT(k, 'rfq')) : [];
+  const [prsC, prsM, drafts, pos, rfqs] = await Promise.all([
+    inboxOf('contracting'), inboxOf('maintenance'),
+    q(sb.from('purchase_requests').select('id, number, status, created_at, needed_by, request_type, warehouse_id, unit_id, warehouses(code,name_ar,name_en,kind), purchase_request_lines(id)').eq('status', 'draft').eq('requested_by', uid)),
+    poAct || poPay ? poRows() : [],
+    rfqKinds.length ? q(sb.from('rfqs').select('id, number, created_at, needed_by, request_type, warehouse_id, unit_id, warehouses(code,name_ar,name_en,kind), creator:profiles!rfqs_created_by_fkey(full_name), rfq_suppliers(id, sent_at, quoted_at)').eq('status', 'open')) : [],
+  ]);
+  const tasks = [];
+  const add = (kind, r, o) => tasks.push({ kind, id: r.id, number: r.number, rt: r.request_type, place: place(r), level: 0, ...o });
+
+  [...prsC, ...prsM].forEach((r) => {
+    // since when it is at this step (reminders and edits do not change the step)
+    const ev = r.purchase_request_events.filter((e) => e.to_status === r.status && e.from_status !== e.to_status).sort((a, b) => b.id - a.id)[0];
+    const since = ev?.created_at ?? r.created_at;
+    const total = prTotal(r.purchase_request_lines);
+    const need = r.needed_by ? daysTo(r.needed_by) : null;
+    const waited = Math.floor((Date.now() - new Date(since)) / 86400000);
+    add(step[r.status], r, { href: prPath(r.request_type, r.id), act: 'panel', since, need: r.needed_by, needIn: need, who: r.requester?.full_name, supplier: r.suppliers?.name,
+      amount: total ? total - Number(r.discount || 0) : null, lines: r.purchase_request_lines.length,
+      note: r.status === 'returned' ? `${t('pst_returned')}${r.last_comment ? `: ${r.last_comment}` : ''}` : '',
+      level: need != null && need < 0 ? 2 : (need === 0 || waited >= TASK_LATE_DAYS) ? 1 : 0 });
+  });
+
+  let later = [];
+  pos.forEach((o) => {
+    const s = o.status; const base = { href: `#/orders/${o.id}`, supplier: o.suppliers?.name, since: o.created_at, lines: o.purchase_order_lines.length };
+    if (poAct) {
+      if (s === 'draft' && can('approve')) add('approve', o, { ...base, amount: poNet(o), direct: true });
+      else if (s === 'approved' && can('po')) add('send', o, base);
+      else if (['approved', 'sent', 'partially_received'].includes(s) && can('receive')) add('receive', o, { ...base, act: 'receive_all', note: s === 'partially_received' ? t('st_partially_received') : '' });
+    }
+    // paying: goods arrived, or the due date is near. A payment due later is only counted
+    if (!poPay || !canDoc(o.request_type, 'pay') || s === 'draft') return;
+    const left = poBal(o);
+    if (left < 0.0005) return;
+    const due = o.due_date ? daysTo(o.due_date) : null;
+    const arrived = ['partially_received', 'received'].includes(s);
+    // accounts without the orders page pay from the request page
+    const href = canView('orders') ? base.href : o.request_id && (canOpen('requests') || canOpen('mrequests')) ? prPath(o.request_type, o.request_id) : null;
+    if (!href) return;
+    if (due != null && due > PAY_SOON_DAYS) { later.push({ due: o.due_date, left }); return; }
+    if (due == null && !arrived) return;
+    add('pay', o, { ...base, href, act: 'payment', amount: left, since: o.received_at ?? o.created_at, due: o.due_date, dueIn: due, note: o.paid ? t('pay_left') : '', level: due != null && due < 0 ? 2 : due != null ? 1 : 0 });
+  });
+
+  rfqs.filter((r) => rfqKinds.includes(prKind(r.request_type))).forEach((r) => {
+    const sup = r.rfq_suppliers; const got = sup.filter((x) => x.quoted_at).length;
+    const over = r.needed_by && daysTo(r.needed_by) <= 0;
+    const unsent = !sup.some((x) => x.sent_at || x.quoted_at);
+    const ready = got > 0 && (got === sup.length || over) && !(isMaint(r.request_type) && mpriceHidden());
+    if (unsent || ready) add('rfq', r, { href: `#/rfq/${r.id}`, who: r.creator?.full_name, since: r.created_at, ready, note: ready ? srFill('tk_quotes', { n: num(got, 0), m: num(sup.length, 0) }) : t('tk_rfq_unsent') });
+  });
+  drafts.forEach((r) => add('draft', r, { href: prPath(r.request_type, r.id), since: r.created_at, lines: r.purchase_request_lines.length }));
+
+  tasks.sort((a, b) => b.level - a.level || new Date(a.since) - new Date(b.since));
+  later = later.sort((a, b) => a.due.localeCompare(b.due));
+  showTaskCount(tasks.length);
+  return { tasks, later };
+}
+
+// the number beside the page in the side menu
+let taskCountAt = 0;
+function showTaskCount(n) {
+  taskCountAt = Date.now();
+  const c = $('#tk-count');
+  if (c) { c.hidden = !n; c.textContent = n > 99 ? '99+' : num(n, 0); }
+}
+function refreshTaskCount(force = false) {
+  if (!hasTasks() || (!force && Date.now() - taskCountAt < 20000)) return;
+  taskCountAt = Date.now();
+  loadTasks().catch(() => { /* the page itself shows the error */ });
+}
+// something new arrived: update the open page (unless a window is open over it) or the number only
+function tasksChanged() {
+  if (state.page === 'mytasks' && !$('.modal-back')) pageMyTasks($('#content')).catch(() => {});
+  else refreshTaskCount(true);
+}
+// A task opens its page at the step itself: the receiving / payment window, or the approval box
+function runTaskAct(el) {
+  const a = state.taskAct;
+  state.taskAct = null;
+  if (!a || a.href !== location.hash) return;
+  if (a.act === 'panel') $('.action-panel', el)?.scrollIntoView({ block: 'center' });
+  else $(`[data-act="${a.act}"]`, el)?.click();
+}
+
+const countText = (key, n) => { const [one, two, few, many] = t(key).split('|'); return n === 1 ? one : n === 2 ? two : `${num(n, 0)} ${n % 100 >= 3 && n % 100 <= 10 ? few : many}`; };
+function taskCard(x) {
+  const when = x.kind === 'pay' && x.due ? { cls: x.dueIn <= 0 ? 'danger' : 'warn', txt: x.dueIn < 0 ? `${t('due_late')} · ${dt(x.due)}` : x.dueIn === 0 ? t('tk_due_today') : `${t('due_date')}: ${dt(x.due)}` }
+    : x.need && x.needIn <= 0 ? { cls: 'danger', txt: x.needIn === 0 ? t('tk_need_today') : `${t('tk_need_late')} · ${dt(x.need)}` }
+      : { cls: x.level ? 'warn' : '', txt: `${t(x.kind === 'pay' ? 'tk_arrived' : x.kind === 'draft' ? 'tk_started' : ['receive', 'send', 'rfq'].includes(x.kind) ? 'tk_created' : 'tk_waiting')} ${timeAgo(x.since)}` };
+  const doc = ['send', 'receive', 'pay'].includes(x.kind) || x.direct ? 'po_doc' : x.kind === 'rfq' ? 'rfq_doc' : 'request_doc';
+  const info = [x.supplier && ['supplier', x.supplier], x.who && ['requested_by', x.who], x.lines && ['lines', num(x.lines, 0)]].filter(Boolean);
+  return `<a class="tk-card tk-${x.kind} lv-${x.level}" href="${esc(x.href)}" data-act-open="${esc(x.act ?? '')}">
+    ${taskIco(x.kind)}
+    <div class="tk-main">
+      <div class="tk-title"><strong>${esc(t(doc))} <bdi>${esc(x.number)}</bdi></strong>${rtBadge(x.rt)}<span class="badge ${when.cls}">${esc(when.txt)}</span></div>
+      ${x.place ? `<div class="tk-place">${esc(x.place)}</div>` : ''}
+      <div class="tk-info">${info.map(([k, v]) => `<span>${esc(t(k))}: <b>${esc(v)}</b></span>`).join('')}</div>
+      ${x.note ? `<div class="tk-note">${esc(x.note)}</div>` : ''}
+    </div>
+    <div class="tk-end">${x.amount != null ? `<span class="tk-amount">${esc(money(x.amount))}</span>` : ''}
+      <span class="btn primary">${esc(t(x.kind === 'rfq' && x.ready ? 'tk_do_rfq_pick' : `tk_do_${x.kind}`))}</span></div></a>`;
+}
+
+async function pageMyTasks(el) {
+  const { tasks, later } = await loadTasks();
+  if (state.page !== 'mytasks') return;   // moved to another page meanwhile
+  const kinds = TASK_KINDS.filter((k) => tasks.some((x) => x.kind === k));
+  if (!kinds.includes(state.taskKind)) state.taskKind = null;
+  const shortcuts = ['requests', 'mrequests', 'orders', 'buildings'].filter(canView);
+  const draw = () => {
+    const shown = state.taskKind ? [state.taskKind] : kinds;
+    el.innerHTML = `<div class="tk">
+      <section class="tk-hero">
+        <div><small>${esc(heroDay())}</small>
+          <h1>${esc(greeting())}${state.lang === 'ar' ? '،' : ','} ${esc(state.profile.full_name || '')}</h1>
+          <p>${esc(tasks.length ? countText('tk_count', tasks.length) : t('tk_none'))}</p></div>
+        <div class="tk-total ${tasks.length ? '' : 'done'}" aria-hidden="true">${tasks.length ? num(tasks.length, 0) : '✓'}</div>
+        ${SADU}
+      </section>
+      ${kinds.length > 1 ? `<div class="tk-tiles">${kinds.map((k) => `<button class="tk-tile tk-${k} ${state.taskKind === k ? 'on' : ''}" data-kind="${k}" aria-pressed="${state.taskKind === k}">
+        ${taskIco(k)}<b>${num(tasks.filter((x) => x.kind === k).length, 0)}</b><span>${esc(t(`tk_${k}`))}</span></button>`).join('')}</div>` : ''}
+      ${state.taskKind ? `<button class="btn sm tk-all" data-kind="">${esc(t('tk_show_all'))}</button>` : ''}
+      ${shown.map((k) => `<section class="tk-group tk-${k}"><h2>${esc(t(`tk_${k}_title`))}</h2>${tasks.filter((x) => x.kind === k).map(taskCard).join('')}</section>`).join('')}
+      ${tasks.length ? '' : `<div class="card tk-empty"><span>✓</span><h2>${esc(t('tk_none'))}</h2><p>${esc(t('tk_none_sub'))}</p>
+        ${shortcuts.length ? `<div class="btn-row">${shortcuts.map((k) => `<a class="btn" href="#/${k}">${esc(t(k))}</a>`).join('')}</div>` : ''}</div>`}
+      ${later.length ? `<p class="tk-later">💳 ${esc(srFill('tk_later', { n: countText('tk_pays', later.length), d: dt(later[0].due) }))}</p>` : ''}
+    </div>`;
+  };
+  draw();
+  el.onclick = (e) => {
+    if (state.page !== 'mytasks') return;
+    const b = e.target.closest('[data-kind]');
+    if (b) { state.taskKind = b.dataset.kind && b.dataset.kind !== state.taskKind ? b.dataset.kind : null; draw(); return; }
+    const a = e.target.closest('[data-act-open]');
+    if (a && !e.ctrlKey && !e.metaKey) state.taskAct = a.dataset.actOpen ? { href: a.getAttribute('href'), act: a.dataset.actOpen } : null;
+  };
+}
+
+// =====================================================================
 //  Dashboard
 // =====================================================================
 const DASH_ICO = {
@@ -4622,6 +4808,7 @@ async function pageRequestDetail(el, id) {
     try { await q(sb.rpc('admin_delete_pr', { p_id: r.id })); toast(t('deleted')); location.hash = prPath(rt); }
     catch (e) { toast(errMsg(e), true); }
   });
+  runTaskAct(el);
 }
 
 // Admin: correct a request at any stage
@@ -5575,6 +5762,7 @@ async function pageOrderDetail(el, id) {
       }
     } catch (e) { toast(errMsg(e), true); }
   }; });
+  runTaskAct(el);
 }
 
 // =====================================================================
@@ -7625,6 +7813,7 @@ function onNewNotification(n) {
   if (!n.read_at) notif.unread += 1;
   updateBell();
   rfqLive(n);
+  tasksChanged();
   if (document.hidden) showDeviceNotification(n);
   else toast(`${NOTIF_ICON[n.kind] || '🔔'} ${nTitle(n)}${n.body ? ` — ${n.body}` : ''}`);
 }
@@ -7649,6 +7838,7 @@ function startNotifications() {
         await loadNotifications();
         notif.list.filter((x) => !before.has(x.id) && !x.read_at).slice(0, 3).reverse()
           .forEach((x) => { rfqLive(x); if (document.hidden) showDeviceNotification(x); });
+        tasksChanged();
       }
     } catch { /* offline */ }
   }, 60000);
