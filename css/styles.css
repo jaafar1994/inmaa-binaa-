@@ -1469,7 +1469,7 @@ html[data-theme="dark"] :is(.sr-opt, .sr-hint).our { color: #7fd4a1; } html[data
 .nav-count { margin-inline-start: auto; min-width: 22px; padding: 1px 7px; border-radius: 99px; background: var(--kw-red); color: #fff; font-size: calc(12px * var(--fs, 1)); line-height: 1.6; text-align: center; text-shadow: none; }
 .nav-count[hidden] { display: none; }
 .nav a[data-nav="mytasks"] .lbl { white-space: nowrap; }
-.nav a[data-nav="mytasks"].active .nav-count { margin-inline-end: 12px; }
+.nav a[data-nav="mytasks"]:has(.nav-count:not([hidden]))::after { display: none; }   /* العدد مكان النقطة الخضراء */
 .tk { --k: var(--primary); display: grid; gap: 18px; max-width: 1180px; margin-inline: auto; }
 .tk-approve { --k: #1f7a4d; } .tk-price { --k: #a8701a; } .tk-final { --k: #0b3a75; } .tk-send { --k: #2b7f9a; }
 .tk-receive { --k: #a85a24; } .tk-pay { --k: #b3263a; } .tk-rfq { --k: #6d55a8; } .tk-draft { --k: #66738a; }
