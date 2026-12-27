@@ -376,6 +376,15 @@ tr.row-attn td:first-child { box-shadow: inset -4px 0 0 var(--kw-red); }
 .ph-use { margin-inline-start: 8px; padding: 1px 7px; font-size: calc(11.5px * var(--fs, 1)); }
 .lhist { white-space: nowrap; }
 input.above-avg { border-color: var(--kw-red); background: #fff6f7; }
+/* ارتفاع السعر عن آخر شراء */
+.rise { width: fit-content; margin: 6px auto 0; padding: 5px 10px; border-radius: 8px; background: #fdeef0; color: #a10d1e; border-inline-start: 3px solid var(--kw-red); text-align: start; white-space: normal; line-height: 1.5; font-size: calc(12.5px * var(--fs, 1)); }
+.rise small { display: block; font-size: calc(11.5px * var(--fs, 1)); opacity: .85; }
+.rise-sum { margin: 12px 0; }
+.rise-sum ul { margin: 6px 0; padding-inline-start: 20px; }
+.cmp-last { display: block; }
+.table-wrap[data-fit="cards"] .lhist .rise { margin-inline: 0; }
+@media screen and (max-width: 760px) { .rise { margin-inline: 0; } }
+html[data-theme="dark"] .rise { background: #3a171c; color: #ffb3bc; }
 
 /* =====================================================================
    Mobile & tablet (الجوال والتابلت)

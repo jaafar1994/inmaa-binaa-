@@ -827,14 +827,41 @@ function bindUnitSelect(sel) {
 }
 // Purchase price history per item: last / min / max / average
 const pstat = (itemId) => state.refs.priceStats[itemId];
-function priceHistoryHtml(itemId, price = null) {
+function priceHistoryHtml(itemId, price = null, rise = null) {
   const p = pstat(itemId);
-  if (!p) return `<span class="ph-none">${esc(t('no_price_history'))}</span>`;
-  const flag = price > 0 && Number(price) > Number(p.avg_price) ? `<span class="ph-flag up" title="${esc(t('above_avg'))}">▲ ${num(((price - p.avg_price) / p.avg_price) * 100, 1)}%</span>`
+  if (!p) return mpriceHidden() ? '' : `<span class="ph-none">${esc(t('no_price_history'))}</span>`;
+  const flag = rise ? '' : price > 0 && Number(price) > Number(p.avg_price) ? `<span class="ph-flag up" title="${esc(t('above_avg'))}">▲ ${num(((price - p.avg_price) / p.avg_price) * 100, 1)}%</span>`
     : price > 0 && Number(price) < Number(p.avg_price) ? `<span class="ph-flag down" title="${esc(t('below_avg'))}">▼ ${num(((p.avg_price - price) / p.avg_price) * 100, 1)}%</span>` : '';
   return `<div class="ph" title="${esc(`${t('last_price')}: ${p.last_supplier ?? ''} — ${p.last_po ?? ''} (${dt(p.last_date)})`)}">
     <span><small>${esc(t('ph_last'))}</small>${num(p.last_price)}</span><span><small>${esc(t('ph_min'))}</small>${num(p.min_price)}</span>
     <span><small>${esc(t('ph_max'))}</small>${num(p.max_price)}</span><span><small>${esc(t('ph_avg'))}</small>${num(p.avg_price)}</span>${flag}</div>`;
+}
+// ---- Price rise (ارتفاع السعر عن آخر شراء) ----
+// The stats come from the database, which sends nothing to accounts that prices are hidden from, so they get no alert.
+// They are re-read when a pricing screen opens: an order issued today counts even if the site was opened yesterday.
+const priceStatsQ = () => qAll(() => sb.from('v_item_price_stats').select('*').order('item_id')).then((rows) => Object.fromEntries(rows.map((r) => [r.item_id, r])));
+const refreshPriceStats = () => priceStatsQ().then((x) => { state.refs.priceStats = x; }).catch(() => {});
+// l: { item_id, unit, quantity, unit_price }; skipPo: number of the order being edited (its own price is not a previous purchase)
+function priceRise(l, skipPo = null) {
+  const p = pstat(l.item_id);
+  const price = Number(l.unit_price || 0);
+  if (!p || !(price > Number(p.last_price)) || (skipPo && p.last_po === skipPo)) return null;
+  const last = Number(p.last_price);
+  const base = itemById(l.item_id)?.unit;
+  return { p, price, last, pct: ((price - last) / last) * 100, extra: (price - last) * Number(l.quantity || 0), otherUnit: !!(l.unit && base && l.unit !== base) };
+}
+const riseText = (x) => t('rise_line').replace('{a}', num(x.last)).replace('{b}', num(x.price)) + (x.pct >= 0.05 ? ` (+${num(x.pct, 1)}%)` : '');
+const riseFrom = (x) => [x.p.last_supplier, dt(x.p.last_date)].filter(Boolean).join(' · ');
+const riseHtml = (x) => (x ? `<div class="rise"><strong>▲ ${esc(riseText(x))}</strong><small>${esc(riseFrom(x))}</small>${x.otherUnit ? `<small>⚠ ${esc(t('rise_unit'))}</small>` : ''}</div>` : '');
+// the whole document: how many items went up and what that adds to it; list = name them (where the lines table does not show it)
+function riseNoticeHtml(lines, { skipPo = null, tip = 'rise_tip', list = false } = {}) {
+  const hits = lines.map((l) => ({ l, x: priceRise(l, skipPo) })).filter((h) => h.x);
+  if (!hits.length) return '';
+  const n = new Set(hits.map((h) => Number(h.l.item_id))).size;
+  const extra = hits.reduce((s, h) => s + h.x.extra, 0);
+  return `<div class="notice danger rise-sum no-print"><strong>▲ ${esc(t(n === 1 ? 'rise_n1' : n === 2 ? 'rise_n2' : n <= 10 ? 'rise_n' : 'rise_n11').replace('{n}', n))}</strong>
+    ${list ? `<ul>${hits.map(({ l, x }) => `<li><b>${esc(nm(itemById(l.item_id) ?? l.items))}</b> — ${esc(riseText(x))} <small>${esc(riseFrom(x))}</small>${x.otherUnit ? ` <small>⚠ ${esc(t('rise_unit'))}</small>` : ''}</li>`).join('')}</ul>` : ''}
+    <div>${extra >= 0.0005 ? `${esc(t('rise_extra'))}: <b>${esc(money(extra))}</b>. ` : ''}${esc(t(tip))}</div></div>`;
 }
 // the account is tied to certain plots: its requests go to those plots only, not to the main warehouses
 const plotScoped = () => state.profile?.role !== 'admin' && (state.profile?.building_ids ?? []).length > 0;
@@ -1026,13 +1053,13 @@ function readArrived(f) {
 }
 
 async function loadRefs() {
-  const [warehouses, categories, items, suppliers, buildings, priceRows, bunits, warranties, supplierItems, munits, unitItems, utypes, budgets] = await Promise.all([
+  const [warehouses, categories, items, suppliers, buildings, priceStats, bunits, warranties, supplierItems, munits, unitItems, utypes, budgets] = await Promise.all([
     q(sb.from('warehouses').select('*').order('code')),
     q(sb.from('categories').select('*').order('name_ar')),
     qAll(() => sb.from('items').select(ITEM_COLS).order('id')).then(withCosts).then(sortSku),
     qAll(() => sb.from('suppliers').select('*').order('name').order('id')),
     q(sb.from('buildings').select('*').order('code')).then(sortCode),
-    qAll(() => sb.from('v_item_price_stats').select('*').order('item_id')),
+    priceStatsQ(),
     qAll(() => sb.from('building_units').select('*').order('id')),
     qAll(() => sb.from('unit_warranties').select('*').order('end_date').order('id')),
     qAll(() => sb.from('supplier_items').select('supplier_id, item_id, last_price, last_date').order('supplier_id').order('item_id')),
@@ -1041,7 +1068,6 @@ async function loadRefs() {
     q(sb.from('unit_types').select('id, name_ar').order('id')).catch(() => []),
     q(sb.from('building_budgets').select('building_id, amount')).catch(() => []),
   ]);
-  const priceStats = Object.fromEntries(priceRows.map((r) => [r.item_id, r]));
   await loadSupRates();
   Object.assign(state.refs, { warehouses, categories, items, suppliers, buildings, priceStats, bunits, warranties, supplierItems, munits, unitItems, utypes, budgets });
 }
@@ -3787,25 +3813,31 @@ function linesEditorHtml(withPrice, { lineSup = false } = {}) {
     </tr></thead><tbody id="lines"></tbody>
     ${withPrice ? `<tfoot id="lfoot"><tr><td colspan="${lineSup ? 7 : 6}">${esc(t('total'))}</td><td class="num" id="grand"></td><td></td></tr></tfoot>` : ''}
     </table></div>
+    ${withPrice ? '<div id="rise-box"></div>' : ''}
     <button type="button" class="btn sm" id="add-line" style="margin-top:8px">+ ${esc(t('add_line'))}</button>`;
 }
 
-function initLinesEditor(form, withPrice, initial = [], { keepIds = false, lineSup = false } = {}) {
+function initLinesEditor(form, withPrice, initial = [], { keepIds = false, lineSup = false, skipPo = null, noRise = false } = {}) {
   const body = $('#lines', form);
   const recalc = () => {
     $$('tr', body).forEach((tr, i) => { $('.ln', tr).textContent = i + 1; });   // automatic line numbers
     if (!withPrice) return;
     let g = 0;
+    const priced = [];
     $$('tr', body).forEach((tr) => {
       const v = Number($('[name=lqty]', tr).value || 0) * Number($('[name=lprice]', tr).value || 0);
       g += v;
       $('.ltotal', tr).textContent = num(v);
       const itemId = $('[name=litem]', tr).value;
       const price = Number($('[name=lprice]', tr).value || 0);
-      $('.lhist', tr).innerHTML = itemId ? priceHistoryHtml(itemId, price) + (pstat(itemId) ? `<button type="button" class="btn sm ph-use" data-use="${pstat(itemId).last_price}">${esc(t('use_last'))}</button>` : '') : '';
+      const ln = { item_id: itemId, unit: $('[name=lunit]', tr).value, quantity: $('[name=lqty]', tr).value, unit_price: price };
+      const rise = noRise ? null : priceRise(ln, skipPo);
+      if (rise) priced.push(ln);
+      $('.lhist', tr).innerHTML = itemId ? priceHistoryHtml(itemId, price, rise) + (pstat(itemId) ? `<button type="button" class="btn sm ph-use" data-use="${pstat(itemId).last_price}">${esc(t('use_last'))}</button>` : '') + riseHtml(rise) : '';
       const p = pstat(itemId);
-      $('[name=lprice]', tr).classList.toggle('above-avg', !!(p && price > Number(p.avg_price)));
+      $('[name=lprice]', tr).classList.toggle('above-avg', !!(rise || (p && price > Number(p.avg_price))));
     });
+    $('#rise-box', form).innerHTML = riseNoticeHtml(priced, { skipPo });
     $('#grand', form).textContent = money(g);
     if (lineSup) {   // مجموع كل مورد (كل مورد يصدر له أمر شراء منفصل)
       const head = form.elements.supplier_id?.value;
@@ -3848,6 +3880,7 @@ function initLinesEditor(form, withPrice, initial = [], { keepIds = false, lineS
       $('[name=lsup]', tr).addEventListener('change', recalc);
     }
     bindUnitSelect($('[name=lunit]', tr));
+    if (withPrice) $('[name=lunit]', tr).addEventListener('change', recalc);
     // when the item changes, the unit list jumps to that item's unit (still changeable)
     const showUnit = () => {
       const it = state.refs.items.find((i) => String(i.id) === $('[name=litem]', tr).value);
@@ -4005,7 +4038,7 @@ function rfqQuoteForm(r, x) {
         <th>${esc(t('unit_price'))}</th><th class="num">${esc(t('total'))}</th></tr></thead><tbody>
       ${r.rfq_lines.map((l, i) => `<tr><td class="ln">${i + 1}</td><td>${esc(`${l.items?.sku ?? ''} — ${nm(l.items)}`)}</td><td class="num">${num(l.quantity, 3)}</td>
         <td>${esc(l.unit || l.items?.unit || '')}</td>
-        <td><input type="number" step="0.001" min="0" name="p_${l.id}" value="${qp[l.id] ?? ''}" data-q="${l.quantity}" placeholder="0.000" style="max-width:140px"></td>
+        <td><input type="number" step="0.001" min="0" name="p_${l.id}" value="${qp[l.id] ?? ''}" data-q="${l.quantity}" placeholder="0.000" style="max-width:140px"><div data-rise="${l.id}"></div></td>
         <td class="num" data-tot="${l.id}">—</td></tr>`).join('')}
       </tbody><tfoot><tr><td colspan="5"><strong>${esc(t('total'))}</strong></td><td class="num"><strong id="q-sum">—</strong></td></tr></tfoot></table></div>
       <div class="form-grid" style="margin-top:12px">
@@ -4018,6 +4051,9 @@ function rfqQuoteForm(r, x) {
         $$('input[name^=p_]', form).forEach((inp) => {
           const id = inp.name.slice(2); const v = inp.value === '' ? null : Number(inp.value) * Number(inp.dataset.q);
           $(`[data-tot="${id}"]`, form).textContent = v == null ? '—' : num(v);
+          const l = r.rfq_lines.find((z) => String(z.id) === id);
+          const x = priceRise({ ...l, unit_price: inp.value });
+          $(`[data-rise="${id}"]`, form).innerHTML = x ? riseHtml(x) : pstat(l.item_id) ? `<small class="muted">${esc(t('last_price'))}: ${num(pstat(l.item_id).last_price)}</small>` : '';
           if (v != null) { sum += v; any = true; }
         });
         $('#q-sum', form).textContent = any ? money(sum) : '—';
@@ -4070,7 +4106,7 @@ function rfqComparisonHtml(r, canPick) {
   return `${ranked.length ? `<div class="podium"><div class="pod-top"><span>${esc(t('rfq_got').replace('{q}', all.length).replace('{n}', r.rfq_suppliers.length))}</span></div>
       <div class="pod-towers">${TOWERS_SVG}</div><div class="pod-row">${place(ranked[1], 1)}${place(ranked[0], 0)}${place(ranked[2], 2)}</div>${SADU}</div>` : ''}
     <div class="table-wrap"><table class="cmp-table"><thead><tr><th>${esc(t('rfq_unit_price'))}</th>${all.map((o) => `<th class="num ${ch(o)}">${isChosen(o) ? '✓ ' : ''}${esc(o.name)}</th>`).join('')}</tr></thead><tbody>
-    ${r.rfq_lines.map((l, i) => `<tr><td data-label=""><div class="cmp-item">${itemArt(l.items?.name_ar, l.items?.name_en)}<span><strong>${esc(nm(l.items))}</strong> <small class="muted">${num(l.quantity, 3)} ${esc(l.unit || l.items?.unit || '')}</small></span></div></td>
+    ${r.rfq_lines.map((l, i) => `<tr><td data-label=""><div class="cmp-item">${itemArt(l.items?.name_ar, l.items?.name_en)}<span><strong>${esc(nm(l.items))}</strong> <small class="muted">${num(l.quantity, 3)} ${esc(l.unit || l.items?.unit || '')}</small>${pstat(l.item_id) ? `<small class="muted no-print cmp-last">${esc(t('last_price'))}: ${num(pstat(l.item_id).last_price)}</small>` : ''}</span></div></td>
         ${all.map((o) => `<td class="num ${ch(o)}">${o.prices[i] == null ? '<span class="muted">—</span>' : `<span class="${o.prices[i] === lowest[i] ? 'low' : ''}">${fils(o.prices[i])}</span>`}</td>`).join('')}</tr>`).join('')}</tbody>
     <tfoot>
       <tr><td data-label=""><strong>${esc(t('total'))}</strong></td>${all.map((o) => `<td class="num ${ch(o)}"><strong>${money(o.total)}</strong>${o.complete ? '' : `<br><small class="muted">${esc(t('rfq_incomplete'))}</small>`}</td>`).join('')}</tr>
@@ -4455,6 +4491,7 @@ function prStepper(r) {
 }
 
 async function pageRequestDetail(el, id) {
+  const freshPrices = refreshPriceStats();
   // بدون السعر والمورد: قاعدة البيانات ترسل الطلب من غيرهما
   const masked = mpriceHidden() ? (await q(sb.rpc('maint_requests_masked', { p_id: id })))[0] : null;
   const r = masked ?? await q(sb.from('purchase_requests')
@@ -4497,13 +4534,16 @@ async function pageRequestDetail(el, id) {
   // ميزانية القسيمة: تنبيه لمن يوافق على الطلب قبل إصدار أمر الشراء
   const budgetHtml = PR_OPEN.includes(s) && hasPrices ? await budgetNoticeHtml(r.warehouse_id, prTotal(lines) - Number(r.discount || 0)).catch(() => '') : '';
 
+  // ارتفاع السعر عن آخر شراء: قبل صدور الأمر فقط، لأن سعر الأمر نفسه يصير بعدها «آخر سعر»
+  await freshPrices;
+  const rises = PR_OPEN.includes(s) && hasPrices;
   const readOnlyLines = `<div class="table-wrap"><table><thead><tr>
       <th class="ln-col">${esc(t('line_no'))}</th><th>${esc(t('item'))}</th><th class="num">${esc(t('quantity'))}</th><th>${esc(t('unit'))}</th>
       ${multiSup ? `<th>${esc(t('line_supplier'))}</th>` : ''}
       ${hasPrices ? `<th class="num">${esc(t('unit_price'))}</th><th class="no-print">${esc(t('price_history'))}</th><th class="num">${esc(t('total'))}</th>` : ''}</tr></thead><tbody>
       ${lines.map((l, i) => `<tr><td class="ln">${i + 1}</td><td>${esc(l.items.sku)} — ${esc(nm(l.items))}</td><td class="num">${num(l.quantity, 3)}</td><td>${esc(l.unit || l.items.unit)}</td>
         ${multiSup ? `<td>${esc(supNameOf(lineSid(l)) || '—')}</td>` : ''}
-        ${hasPrices ? `<td class="num ${pstat(l.item_id) && Number(l.unit_price) > Number(pstat(l.item_id).avg_price) ? 'neg' : ''}">${num(l.unit_price)}</td><td class="no-print">${priceHistoryHtml(l.item_id, Number(l.unit_price))}</td><td class="num">${num(Number(l.quantity) * Number(l.unit_price || 0))}</td>` : ''}</tr>`).join('')}
+        ${hasPrices ? `<td class="num ${pstat(l.item_id) && (Number(l.unit_price) > Number(pstat(l.item_id).avg_price) || (rises && priceRise(l))) ? 'neg' : ''}">${num(l.unit_price)}</td><td class="no-print lhist">${priceHistoryHtml(l.item_id, Number(l.unit_price), rises ? priceRise(l) : null)}${rises ? riseHtml(priceRise(l)) : ''}</td><td class="num">${num(Number(l.quantity) * Number(l.unit_price || 0))}</td>` : ''}</tr>`).join('')}
     </tbody>${hasPrices ? `<tfoot>${multiSup ? supIds.map((sid) => `<tr class="sup-sum"><td colspan="6">${esc(t('total'))} — ${esc(supNameOf(sid) || t('no_supplier'))}</td><td class="no-print"></td><td class="num">${esc(money(supSum(sid)))}</td></tr>`).join('') : ''}
       <tr><td colspan="${multiSup ? 6 : 5}">${esc(t('total'))}</td><td class="no-print"></td><td class="num">${esc(money(prTotal(lines)))}</td></tr>
       ${Number(r.discount) > 0 ? `<tr><td colspan="${multiSup ? 6 : 5}">${esc(t('po_discount'))}${multiSup ? ` — ${esc(supNameOf(r.supplier_id) || '')}` : ''}</td><td class="no-print"></td><td class="num">- ${esc(money(r.discount))}</td></tr>
@@ -4530,6 +4570,7 @@ async function pageRequestDetail(el, id) {
     ${prStepper(r)}
     ${s === 'draft' ? `<div class="notice">📝 ${esc(t('draft_hint'))}</div>` : ''}
     ${budgetHtml}
+    ${rises && !canPrice ? riseNoticeHtml(lines, { tip: canProp || canGM || canFin || canFinal ? 'rise_tip_ok' : 'rise_tip_info' }) : ''}
     ${PR_OPEN.includes(s) && r.unit_id ? warrantyNoticeHtml(warrantyHits(r.unit_id, lines.map((l) => l.item_id)), r.unit_id) : ''}
     ${PR_OPEN.includes(s) && r.unit_id ? '<div class="w-box" id="pr-repeat"></div>' : ''}
     ${r.last_comment && ['returned', 'rejected'].includes(s) ? `<div class="notice ${s === 'rejected' ? 'danger' : ''}"><strong>${esc(t('gm_comment'))}:</strong> ${esc(r.last_comment)}</div>` : ''}
@@ -4790,7 +4831,7 @@ function adminPrForm(r) {
       <label class="field" style="margin-top:14px"><span>${esc(t('edit_reason'))}</span><input name="comment" placeholder="${esc(t('comment_optional'))}"></label>`,
     onOpen: (form) => {
       bindSupplierAdd(form.supplier_id);
-      getLines = initLinesEditor(form, true, r.purchase_request_lines, { lineSup: true }); bindUnitField(form, 'warehouse_id', r.unit_id);
+      getLines = initLinesEditor(form, true, r.purchase_request_lines, { lineSup: true, noRise: !PR_OPEN.includes(r.status) }); bindUnitField(form, 'warehouse_id', r.unit_id);
       bindInvoiceFields(form);
       bindPaymentFields(form);
       bindWarrantyWarn(form, () => form.unit_id.value, () => getLines(), { pr: r.id });
@@ -4939,6 +4980,7 @@ async function pageOrders(el, id) {
     list.length ? [[t('po_sum'), '', `${t('po_count')}: ${s.count}`, sumNote(s), '', '', s.total],
       [t('paid_yes'), '', '', '', '', '', s.paid], [t('paid_no'), '', '', '', '', '', s.unpaid]] : []); };
   $('#add', el)?.addEventListener('click', async () => {
+    await refreshPriceStats();
     const newId = await orderForm();
     if (newId) { toast(t('saved')); await offerBalancePay(newId); location.hash = `#/orders/${newId}`; }
   });
@@ -4964,7 +5006,7 @@ function orderForm(po = null, preset = {}) {
       ${discountFieldHtml(po ?? {})}`,
     onOpen: (form) => {
       bindSupplierAdd(form.supplier_id);
-      getLines = initLinesEditor(form, true, po?.purchase_order_lines ?? [], { keepIds: admin }); bindUnitField(form, 'warehouse_id', po?.unit_id ?? preset.unit_id);
+      getLines = initLinesEditor(form, true, po?.purchase_order_lines ?? [], { keepIds: admin, skipPo: po?.number ?? null }); bindUnitField(form, 'warehouse_id', po?.unit_id ?? preset.unit_id);
       wCheck = bindWarrantyWarn(form, () => form.unit_id.value, () => getLines(), { po: po?.id, pr: po?.request_id });
       bindInvoiceFields(form);
       bindPaymentFields(form);
@@ -5475,6 +5517,7 @@ async function pageOrderDetail(el, id) {
   const canArrive = ['partially_received', 'received'].includes(po.status) && can('receive');
   const s = po.status;
   // أمر شراء مباشر لم يُعتمد بعد: تنبيه إن كان سيتجاوز ميزانية القسيمة
+  if (s === 'draft') await refreshPriceStats();
   const budgetHtml = s === 'draft' ? await budgetNoticeHtml(po.warehouse_id, poNet(po)).catch(() => '') : '';
   el.innerHTML = `
     <div class="page-head"><a class="btn no-print" href="#/orders">${state.lang === 'ar' ? '→' : '←'} ${esc(t('back'))}</a>
@@ -5498,6 +5541,7 @@ async function pageOrderDetail(el, id) {
         <button class="btn" onclick="window.print()">${esc(t('print'))}</button>
       </div></div>
     ${budgetHtml}
+    ${s === 'draft' ? riseNoticeHtml(po.purchase_order_lines, { list: true, tip: can('approve') ? 'rise_tip_ok' : 'rise_tip_info' }) : ''}
     <div class="card card-pad" style="margin-bottom:16px"><div class="meta">
       <div><small>${esc(t('supplier'))}</small><strong>${esc(po.suppliers?.name)}</strong><br>${esc(po.suppliers?.phone ?? '')} ${esc(po.suppliers?.email ?? '')}</div>
       <div><small>${esc(t('warehouse'))}</small>${esc(nm(po.warehouses))}</div>
