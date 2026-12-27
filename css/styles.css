@@ -1038,6 +1038,12 @@ html[data-theme="dark"] .dash-ok span { color: #7ee2a2; }
 .ss-add { padding: 8px 10px; margin-top: 4px; border-top: 1px dashed var(--border); color: var(--primary); font-weight: 700; cursor: pointer; border-radius: 8px; }
 .ss-add:hover { background: rgba(var(--primary-rgb), .1); }
 .qa-warn { color: var(--kw-red); font-weight: 700; margin-bottom: 8px; }
+.qu-have { margin-top: 14px; }
+.qu-have small { display: block; color: var(--muted); margin-bottom: 8px; }
+.qu-chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.qu-chip { font: inherit; font-size: calc(13px * var(--fs, 1)); padding: 6px 14px; border: 1px solid var(--border); border-radius: 999px; background: transparent; color: inherit; cursor: pointer; }
+.qu-chip:hover, .qu-chip:focus-visible { border-color: var(--primary); color: var(--primary); }
+.qu-chip.on { background: var(--primary); border-color: var(--primary); color: #fff; font-weight: 700; }
 
 /* شعار الشركة في منتصف بطاقة الترحيب */
 .dash .hero { grid-template-columns: 1fr auto 1fr; }
