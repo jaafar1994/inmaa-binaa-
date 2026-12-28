@@ -15,9 +15,9 @@ const PARENTS = {
 };
 export const permParents = (k) => PARENTS[k] ?? (k.endsWith('_edit') ? [k.slice(0, -5)] : []);
 
-// Sections: [icon, titles, page permission, items]; item: [key, [ar, en] title, [ar, en] explanation]
+// Sections: [titles, page permission, items]; item: [key, [ar, en] title, [ar, en] explanation]
 export const PERM_SECTIONS = [
-  { id: 'mrequests', ico: '🔧', title: ['طلبات شراء الصيانة', 'Maintenance requests'], page: 'view_mrequests', items: [
+  { id: 'mrequests', title: ['طلبات شراء الصيانة', 'Maintenance requests'], page: 'view_mrequests', items: [
     ['view_mrequests', ['يرى طلبات الصيانة', 'Sees maintenance requests'], ['تظهر له الصفحة، ويرى فيها الطلبات التي قدّمها هو.', 'The page opens for them, with the requests they submitted.']],
     ['see_all_mpr', ['يرى طلبات كل الموظفين', 'Sees everyone’s requests'], ['يرى أيضاً ما قدّمه غيره. إذا أوقفتها يرى طلباته فقط.', 'Also sees what others submitted. When off, only their own.']],
     ['view_mprices', ['يرى السعر والمورد', 'Sees price and supplier'], ['يظهر له سعر كل مادة واسم المورد داخل الطلب. من يسعّر أو يوافق يراهما دائماً.', 'Item prices and the supplier show inside the request. Whoever prices or approves always sees them.']],
@@ -32,7 +32,7 @@ export const PERM_SECTIONS = [
     ['mpay', ['يسجّل الدفع', 'Records the payment'], ['يكتب أننا دفعنا للمورد، ويرفق إثبات الدفع.', 'Records that we paid the supplier and attaches the proof.']],
     ['del_mpr', ['يلغي أو يحذف طلبات غيره', 'Cancels or deletes others’ requests'], ['قبل تسعيرها فقط. كل موظف يقدر أن يلغي طلبه هو.', 'Only before pricing. Everyone can cancel their own request.']],
   ] },
-  { id: 'requests', ico: '🏗️', title: ['طلبات شراء المقاولات', 'Contracting requests'], page: 'view_requests', items: [
+  { id: 'requests', title: ['طلبات شراء المقاولات', 'Contracting requests'], page: 'view_requests', items: [
     ['view_requests', ['يرى طلبات المقاولات', 'Sees contracting requests'], ['تظهر له الصفحة، ويرى فيها الطلبات التي قدّمها هو.', 'The page opens for them, with the requests they submitted.']],
     ['see_all_pr', ['يرى طلبات كل الموظفين', 'Sees everyone’s requests'], ['يرى أيضاً ما قدّمه غيره. إذا أوقفتها يرى طلباته فقط.', 'Also sees what others submitted. When off, only their own.']],
     ['pr', ['يقدّم طلب مقاولات', 'Submits a contracting request'], ['يكتب طلباً جديداً لقسيمة ويرسله للموافقة.', 'Writes a new request for a plot and sends it for approval.']],
@@ -44,7 +44,7 @@ export const PERM_SECTIONS = [
     ['price_final', ['يعتمد نهائياً', 'Gives the final approval'], ['آخر خطوة: يصدر أمر الشراء للمورد.', 'Last step: issues the purchase order.']],
     ['del_pr', ['يلغي أو يحذف طلبات غيره', 'Cancels or deletes others’ requests'], ['قبل تسعيرها فقط. كل موظف يقدر أن يلغي طلبه هو.', 'Only before pricing. Everyone can cancel their own request.']],
   ] },
-  { id: 'orders', ico: '🧾', title: ['أوامر الشراء', 'Purchase orders'], page: 'view_orders', items: [
+  { id: 'orders', title: ['أوامر الشراء', 'Purchase orders'], page: 'view_orders', items: [
     ['view_orders', ['يرى أوامر الشراء', 'Sees purchase orders'], ['تظهر له الصفحة وفيها الأوامر ومبالغها.', 'The page opens for them, with orders and amounts.']],
     ['po', ['ينشئ أمر شراء مباشر', 'Creates a direct order'], ['يكتب أمراً للمورد بدون طلب شراء قبله، ويرسله له.', 'Writes an order without a request before it, and sends it.']],
     ['po_edit', ['يعدّل أمر الشراء', 'Edits an order'], ['يغيّر المواد والأسعار قبل الاعتماد، والخصم في أي وقت.', 'Changes items and prices before approval, and the discount any time.']],
@@ -55,7 +55,7 @@ export const PERM_SECTIONS = [
     ['pay', ['يسجّل الدفع', 'Records the payment'], ['يكتب أننا دفعنا للمورد، ويرفق إثبات الدفع.', 'Records that we paid the supplier and attaches the proof.']],
     ['po_del', ['يلغي أو يحذف أمر شراء', 'Cancels or deletes an order'], ['يوقف الأمر قبل استلامه، أو يمسحه قبل اعتماده.', 'Stops an order before it is received, or removes it before approval.']],
   ] },
-  { id: 'buildings', ico: '🏢', title: ['القسائم', 'Plots'], page: 'view_buildings', items: [
+  { id: 'buildings', title: ['القسائم', 'Plots'], page: 'view_buildings', items: [
     ['view_buildings', ['يرى القسائم', 'Sees plots'], ['تظهر له الصفحة وفيها القسائم ووحداتها.', 'The page opens for them, with plots and units.']],
     ['buildings', ['يضيف قسيمة', 'Adds a plot'], ['يدخل قسيمة جديدة في النظام.', 'Enters a new plot.']],
     ['buildings_edit', ['يعدّل بيانات القسيمة', 'Edits plot details'], ['يغيّر العنوان والمالك والحارس.', 'Changes the address, owner and guard.']],
@@ -65,7 +65,7 @@ export const PERM_SECTIONS = [
     ['warranty_edit', ['يعدّل الكفالات ويحذفها', 'Edits and deletes warranties'], ['يغيّر كفالة موجودة أو يمسحها.', 'Changes or removes an existing warranty.']],
     ['del_buildings', ['يحذف قسيمة', 'Deletes a plot'], ['يمسح القسيمة نهائياً من النظام.', 'Removes the plot for good.']],
   ] },
-  { id: 'stock', ico: '📦', title: ['المخزون', 'Stock'], page: 'view_stock', items: [
+  { id: 'stock', title: ['المخزون', 'Stock'], page: 'view_stock', items: [
     ['view_stock', ['يرى المخزون', 'Sees stock'], ['يعرف كم بقي من كل مادة في كل مخزن.', 'Knows how much is left of each item.']],
     ['view_movements', ['يرى حركات المخزون', 'Sees stock movements'], ['يعرف ماذا دخل وماذا خرج، ومتى.', 'Knows what came in and went out, and when.']],
     ['move_in', ['يُدخل مواد', 'Adds materials'], ['يسجّل مواد دخلت إلى المخزن.', 'Records materials coming in.']],
@@ -73,7 +73,7 @@ export const PERM_SECTIONS = [
     ['move_transfer', ['ينقل بين المخازن', 'Moves between stores'], ['ينقل مواد من مخزن إلى مخزن آخر.', 'Moves materials from one store to another.']],
     ['move_adjust', ['يصحّح الكمية', 'Corrects quantities'], ['يعدّل الرصيد بعد الجرد.', 'Fixes the balance after a count.']],
   ] },
-  { id: 'suppliers', ico: '🚚', title: ['الموردون', 'Suppliers'], page: 'view_suppliers', items: [
+  { id: 'suppliers', title: ['الموردون', 'Suppliers'], page: 'view_suppliers', items: [
     ['view_suppliers', ['يرى الموردين', 'Sees suppliers'], ['تظهر له الصفحة وفيها أسماء الموردين وأرقامهم.', 'The page opens for them, with names and numbers.']],
     ['suppliers', ['يضيف مورداً', 'Adds a supplier'], ['يدخل مورداً جديداً.', 'Enters a new supplier.']],
     ['suppliers_edit', ['يعدّل بيانات المورد', 'Edits a supplier'], ['يغيّر الاسم أو الهاتف أو المواد.', 'Changes the name, phone or items.']],
@@ -81,7 +81,7 @@ export const PERM_SECTIONS = [
     ['sup_pay', ['يسجّل دفعات حساب المورد', 'Records supplier account payments'], ['يكتب مبلغاً دفعناه مقدماً للمورد أو سحبناه منه.', 'Records money paid in advance or withdrawn.']],
     ['del_suppliers', ['يحذف مورداً', 'Deletes a supplier'], ['يمسح المورد نهائياً من النظام.', 'Removes the supplier for good.']],
   ] },
-  { id: 'catalog', ico: '🏷️', title: ['الأصناف والتصنيفات والمخازن', 'Items, categories and stores'], items: [
+  { id: 'catalog', title: ['الأصناف والتصنيفات والمخازن', 'Items, categories and stores'], items: [
     ['view_items', ['يرى الأصناف', 'Sees items'], ['تظهر له قائمة المواد.', 'The list of materials opens for them.']],
     ['items', ['يضيف صنفاً', 'Adds an item'], ['يدخل مادة جديدة.', 'Enters a new material.'], 'view_items'],
     ['items_edit', ['يعدّل صنفاً', 'Edits an item'], ['يغيّر اسم المادة أو وحدتها.', 'Changes the name or unit.'], 'view_items'],
@@ -95,7 +95,7 @@ export const PERM_SECTIONS = [
     ['warehouses_edit', ['يعدّل مخزناً', 'Edits a store'], ['يغيّر اسم المخزن أو بياناته.', 'Changes the store details.'], 'view_warehouses'],
     ['del_warehouses', ['يحذف مخزناً', 'Deletes a store'], ['يمسح المخزن نهائياً.', 'Removes the store for good.'], 'view_warehouses'],
   ] },
-  { id: 'reports', ico: '📊', title: ['لوحة المؤشرات والتقارير', 'Dashboard and reports'], items: [
+  { id: 'reports', title: ['لوحة المؤشرات والتقارير', 'Dashboard and reports'], items: [
     ['view_dashboard', ['يرى لوحة المؤشرات', 'Sees the dashboard'], ['ملخص الأرقام والتنبيهات عند فتح الموقع.', 'A summary of numbers and alerts.']],
     ['view_rep_plots', ['تقرير مصروف القسائم', 'Plot spending report'], ['كم صرفنا على كل قسيمة، صيانة ومقاولات.', 'What we spent on each plot.']],
     ['view_rep_consumption', ['تقرير الاستهلاك حسب القسيمة', 'Consumption by plot report'], ['المواد التي استُهلكت في كل قسيمة وقيمتها.', 'Materials used in each plot and their value.']],

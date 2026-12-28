@@ -49,6 +49,9 @@ body {
 [lang="en"] body { font-size: calc(14.5px * var(--fs, 1)); }
 button, input, select, textarea { font: inherit; color: inherit; }
 a { color: var(--primary); text-decoration: none; }
+/* أيقونات الأزرار (js/icons.js) */
+.ic { width: 1.1em; height: 1.1em; flex: none; vertical-align: -.18em; }
+[dir="ltr"] .ic-back { transform: scaleX(-1); }
 h1, h2, h3, .brand-name, .kpi .value, .modal-head { font-family: var(--head-font); }
 .boot { display: grid; place-items: center; height: 100vh; color: var(--muted); }
 /* شاشة البدء والانتظار: شعار الشركة فقط وهو يلف ويدور */
@@ -653,7 +656,7 @@ td.ln { text-align: center !important; font-weight: 700; color: var(--primary); 
 .px-item:last-child { border-bottom: 0; }
 .px-sec:hover, .px-item:hover { background: var(--sand-soft, rgba(0, 0, 0, .03)); }
 .px button:focus-visible { outline: 2px solid var(--primary); outline-offset: -2px; border-radius: 8px; }
-.px-ico { font-size: 26px; flex: none; }
+.px-ico { flex: none; color: var(--primary); }
 .px-txt { flex: 1; min-width: 0; }
 .px-txt strong { display: block; font-size: calc(16.5px * var(--fs, 1)); }
 .px-txt small { display: block; margin-top: 2px; color: var(--muted); font-size: calc(14px * var(--fs, 1)); line-height: 1.6; }
@@ -1199,7 +1202,6 @@ table.bld-table .bld-guard { display: inline-flex; align-items: center; gap: 8px
 table.bld-table .bld-guard .rm-av { width: 28px; height: 28px; font-size: calc(13px * var(--fs, 1)); }
 table.bld-table .bld-tel { display: inline-block; padding: 4px 10px; border-radius: 8px; background: var(--sand-soft); color: var(--text);
   text-decoration: none; font-variant-numeric: tabular-nums; font-size: calc(13px * var(--fs, 1)); transition: background .15s, color .15s; }
-table.bld-table .bld-tel::before { content: '📞'; margin-inline-end: 6px; font-size: .9em; }
 table.bld-table .bld-tel:hover { background: var(--kw-green); color: #fff; }
 table.bld-table .bld-loc { display: inline-flex; border: 1px solid var(--border); border-radius: 999px; overflow: hidden; background: var(--surface); }
 table.bld-table .bld-loc .btn { border: 0; border-radius: 0; padding: 5px 10px; background: transparent; font-size: calc(12.5px * var(--fs, 1)); }

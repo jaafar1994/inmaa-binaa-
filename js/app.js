@@ -3,6 +3,7 @@ import { SUPABASE_URL, SUPABASE_ANON_KEY, COMPANY_NAME, SYSTEM_NAME, LOGO, CURRE
 import { dict } from './i18n.js';
 import { buildXlsx, reportRowLooks } from './xlsx.js';
 import { itemArt } from './rfq-art.js';
+import { ico } from './icons.js';
 import { PERM_SECTIONS, PERM_KEYS, permItem, permOpens, PO_REPORTS, makePerms } from './perms.js';
 import { readSpreadsheet, mapColumns, normalizeHeader } from './import.js';
 
@@ -22,6 +23,7 @@ const state = {
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
 const t = (k) => dict[state.lang][k] ?? dict.ar[k] ?? k;
+const SEP = () => (state.lang === 'ar' ? '، ' : ', ');
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const locale = () => (state.lang === 'ar' ? 'ar-KW-u-nu-latn' : 'en-US');
 const num = (v, d = 3) => (v == null || v === '' ? '' : new Intl.NumberFormat(locale(), { maximumFractionDigits: d }).format(Number(v)));
@@ -196,7 +198,7 @@ function badge(status) {
 // Export a table to a real Excel (.xlsx) file: white and beige rows in turn; looks = [] leaves them plain (import templates)
 function downloadExcel(filename, headers, rows, title = '', lists = {}, foot = [], looks = reportRowLooks(rows, t('total'))) {
   const clean = rows.map((r) => r.map((v) => (typeof v === 'boolean' ? (v ? t('yes') : t('no')) : v)));
-  const fullTitle = `${COMPANY_NAME[state.lang]}${title ? ` — ${title}` : ''} — ${today()}`;
+  const fullTitle = `${COMPANY_NAME[state.lang]}${title ? ` - ${title}` : ''} - ${today()}`;
   const blob = buildXlsx(headers, clean, { rtl: state.lang === 'ar', sheetName: title || filename, title: fullTitle, lists, foot, looks });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
@@ -210,7 +212,7 @@ function downloadExcel(filename, headers, rows, title = '', lists = {}, foot = [
 const options = (list, { value = 'id', label, selected, empty } = {}) =>
   (empty !== undefined ? `<option value="">${esc(empty)}</option>` : '') +
   list.map((r) => `<option value="${esc(r[value])}" ${String(r[value]) === String(selected ?? '') ? 'selected' : ''}>${esc(label(r))}</option>`).join('');
-const itemLabel = (i) => `${i.sku} — ${nm(i)}`;
+const itemLabel = (i) => `${i.sku} - ${nm(i)}`;
 
 // ---- Request type (نوع الطلب): صيانة / مقاولات ----
 const REQ_TYPES = ['maintenance', 'contracting'];
@@ -226,7 +228,7 @@ function invoiceFieldsHtml(rec = {}) {
   return `<div class="form-grid inv-grid">
     <label class="field"><span>${esc(t('invoice_no'))}</span><input name="invoice_no" value="${esc(rec.invoice_no ?? '')}"></label>
     <div class="field"><span>${esc(t('supplier_invoice'))}</span>
-      ${filesFieldHtml(invoiceFiles(rec), 'invoice_file', '📄', 'upload_invoice', 'add_proof', 'view_invoice')}
+      ${filesFieldHtml(invoiceFiles(rec), 'invoice_file', 'upload_invoice', 'add_proof', 'view_invoice')}
       <small class="muted">${esc(t('invoice_hint'))}</small>
     </div></div>`;
 }
@@ -237,12 +239,12 @@ function bindInvoiceFields(root) {
       const files = [...f.files];
       if (files.some((x) => !/^(application\/pdf|image\/)/.test(x.type))) { toast(t('err_file_type'), true); f.value = ''; }
       else if (files.some((x) => x.size > INV_MAX)) { toast(t('err_file_big'), true); f.value = ''; }
-      $('.inv-chosen', f.closest('.inv-file')).textContent = [...f.files].map((x) => `✓ ${x.name}`).join('  ');
+      $('.inv-chosen', f.closest('.inv-file')).textContent = [...f.files].map((x) => x.name).join('، ');
     };
   });
   // ✕ next to a saved proof file: marks it for removal on save (click again to undo)
   $$('[data-proof-rm]', root).forEach((b) => {
-    b.onclick = () => { const chip = b.closest('.proof-chip'); chip.classList.toggle('removed'); b.textContent = chip.classList.contains('removed') ? '↺' : '✕'; };
+    b.onclick = () => { const chip = b.closest('.proof-chip'); chip.classList.toggle('removed'); b.innerHTML = ico(chip.classList.contains('removed') ? 'undo' : 'x'); };
   });
   bindInvoiceLinks(root);
 }
@@ -254,7 +256,7 @@ function bindMultiPick(f) {
     const dt = new DataTransfer();
     picked.forEach((x) => dt.items.add(x));
     f.files = dt.files;
-    $('.inv-chosen', box).innerHTML = picked.map((x, i) => `<span class="proof-chip">✓ <span class="pick-name" data-pick-i="${i}">${esc(x.name)}</span> <button type="button" class="btn sm" data-pick-rm="${i}" title="${esc(t('remove_proof'))}">✕</button></span>`).join(' ');
+    $('.inv-chosen', box).innerHTML = picked.map((x, i) => `<span class="proof-chip">${ico('check')} <span class="pick-name" data-pick-i="${i}">${esc(x.name)}</span> <button type="button" class="btn sm" data-pick-rm="${i}" title="${esc(t('remove_proof'))}">${ico('x')}</button></span>`).join(' ');
     $$('[data-pick-rm]', box).forEach((b) => { b.onclick = () => { hideFilePreview(); picked.splice(Number(b.dataset.pickRm), 1); render(); }; });
     $$('[data-pick-i]', box).forEach((n) => {
       const file = picked[Number(n.dataset.pickI)];
@@ -289,16 +291,16 @@ const proofFiles = (rec = {}) => (Array.isArray(rec.proof_files) && rec.proof_fi
 // view buttons; opts.label replaces the text, opts.cls adds classes (e.g. no-print)
 const proofButtons = (rec, opts = {}) => {
   const fs = proofFiles(rec);
-  return fs.map((f, i) => `<button type="button" class="btn sm proof-file ${opts.cls ?? ''}" data-inv="${esc(f.path)}" title="${esc(f.name ?? '')}">🧾 ${esc(`${opts.label ?? t('view_proof')}${fs.length > 1 ? ` ${i + 1}` : ''}`)}</button>`).join(' ');
+  return fs.map((f, i) => `<button type="button" class="btn sm proof-file ${opts.cls ?? ''}" data-inv="${esc(f.path)}" title="${esc(f.name ?? '')}">${ico('file')} ${esc(`${opts.label ?? t('view_proof')}${fs.length > 1 ? ` ${i + 1}` : ''}`)}</button>`).join(' ');
 };
 // an upload field: saved files (each with ✕ to remove) + pick one or more new files
-const filesFieldHtml = (files, name, icon, up, add, view) => `<div class="inv-file" data-field="${name}">
-    ${files.map((f) => `<span class="proof-chip" data-proof-path="${esc(f.path)}"><button type="button" class="btn sm proof-file" data-inv="${esc(f.path)}">${icon} ${esc(f.name || t(view))}</button><button type="button" class="btn sm" data-proof-rm title="${esc(t('remove_proof'))}">✕</button></span>`).join('')}
-    <label class="btn sm inv-pick">⤒ <span class="inv-pick-txt" data-up="${esc(t(up))}" data-add="${esc(t(add))}">${esc(t(files.length ? add : up))}</span>
+const filesFieldHtml = (files, name, up, add, view) => `<div class="inv-file" data-field="${name}">
+    ${files.map((f) => `<span class="proof-chip" data-proof-path="${esc(f.path)}"><button type="button" class="btn sm proof-file" data-inv="${esc(f.path)}">${ico('file')} ${esc(f.name || t(view))}</button><button type="button" class="btn sm" data-proof-rm title="${esc(t('remove_proof'))}">${ico('x')}</button></span>`).join('')}
+    <label class="btn sm inv-pick">${ico('upload')} <span class="inv-pick-txt" data-up="${esc(t(up))}" data-add="${esc(t(add))}">${esc(t(files.length ? add : up))}</span>
       <input type="file" name="${name}" accept=".pdf,image/*" multiple hidden></label>
     <span class="inv-chosen muted"></span>
   </div>`;
-const proofFieldHtml = (rec = {}) => filesFieldHtml(proofFiles(rec), 'proof_file', '🧾', 'upload_proof', 'add_proof', 'view_proof');
+const proofFieldHtml = (rec = {}) => filesFieldHtml(proofFiles(rec), 'proof_file', 'upload_proof', 'add_proof', 'view_proof');
 const filesRemoved = (form, name) => $$(`.inv-file[data-field="${name}"] .proof-chip.removed`, form).map((c) => c.dataset.proofPath);
 const proofRemoved = (form) => filesRemoved(form, 'proof_file');
 // ---- Supplier invoice files (more than one) ----
@@ -382,12 +384,12 @@ const invoiceMeta = (rec) => {
   const fs = invoiceFiles(rec);
   return rec.invoice_no || fs.length ? `<div><small>${esc(t('supplier_invoice'))}</small>
   ${rec.invoice_no ? `${esc(t('invoice_no'))}: <strong>${esc(rec.invoice_no)}</strong>` : ''}
-  ${fs.map((f, i) => `<button type="button" class="btn sm no-print proof-file" data-inv="${esc(f.path)}" title="${esc(f.name ?? '')}">📄 ${esc(`${t('view_invoice')}${fs.length > 1 ? ` ${i + 1}` : ''}`)}</button>`).join(' ')}</div>` : '';
+  ${fs.map((f, i) => `<button type="button" class="btn sm no-print proof-file" data-inv="${esc(f.path)}" title="${esc(f.name ?? '')}">${esc(`${t('view_invoice')}${fs.length > 1 ? ` ${i + 1}` : ''}`)}</button>`).join(' ')}</div>` : '';
 };
 
 // الفاتورة وحدها / الدفع وحده، لمن عنده هذه الصلاحية فقط (kind: pr | po)
 const docInvoiceDialog = (kind, rec) => openModal({
-  title: `📄 ${t('supplier_invoice')} — ${rec.number}`, body: invoiceFieldsHtml(rec),
+  title: `${t('supplier_invoice')}: ${rec.number}`, body: invoiceFieldsHtml(rec),
   onOpen: (form) => bindInvoiceFields(form),
   onSubmit: async (form) => {
     if (!(await checkInvoiceDup(form, rec.supplier_id, kind, rec.id, rec.request_id))) return false;
@@ -399,7 +401,7 @@ const docInvoiceDialog = (kind, rec) => openModal({
   },
 });
 const docPaymentDialog = (kind, rec) => openModal({
-  title: `💳 ${t('payment')} — ${rec.number}`, body: paymentFieldsHtml(rec, { balance: kind === 'po' }),
+  title: `${t('payment')}: ${rec.number}`, body: paymentFieldsHtml(rec, { balance: kind === 'po' }),
   onOpen: (form) => bindPaymentFields(form),
   onSubmit: async (form) => {
     if (!checkPayment(form)) return false;
@@ -480,7 +482,7 @@ const payLeft = (o) => {
   return Math.abs(v) < 0.0005 ? '' : `<br><small class="${v > 0 ? 'neg' : 'pos'}">${esc(t(v > 0 ? 'pay_left' : 'pay_over'))}: ${esc(money(Math.abs(v)))}</small>`;
 };
 const paymentMeta = (rec) => `<div><small>${esc(t('payment'))}</small>
-  ${rec.payment_method ? esc(t(`pm_${rec.payment_method}`)) : '—'}${rec.payment_method === 'cheque' && rec.cheque_no ? ` — ${esc(t('cheque_no'))}: <strong>${esc(rec.cheque_no)}</strong>` : ''}
+  ${rec.payment_method ? esc(t(`pm_${rec.payment_method}`)) : '—'}${rec.payment_method === 'cheque' && rec.cheque_no ? ` - ${esc(t('cheque_no'))}: <strong>${esc(rec.cheque_no)}</strong>` : ''}
   ${paidBadge(rec)}${rec.paid && rec.paid_at ? ` <small class="muted">${esc(dt(rec.paid_at))}</small>` : ''}
   ${rec.paid && rec.paid_amount != null ? `<br><small>${esc(t('paid_amount'))}: <strong style="display:inline">${esc(money(rec.paid_amount))}</strong></small>` : ''}${payLeft(rec)}
   ${proofButtons(rec, { cls: 'no-print' })}
@@ -521,7 +523,7 @@ async function uploadProofFor(input, ids) {
 async function batchPayDialog() {
   let { rows, left, payers } = await unpaidOrders();
   const leftNote = () => (left ? `<p class="hint bp-left">${esc(srFill('bp_left', { n: countText('bp_orders', left), who: payers.join(t('tk_or')) }))}</p>` : '');
-  if (!rows.length) return openModal({ title: `💳 ${t('bp_title')}`, body: `<p>${esc(t('bp_none'))}</p>${leftNote()}` });
+  if (!rows.length) return openModal({ title: t('bp_title'), body: `<p>${esc(t('bp_none'))}</p>${leftNote()}` });
   const bals = await supplierBalances();
   const picked = new Set();
   let sid = null;
@@ -535,10 +537,10 @@ async function batchPayDialog() {
   const orderHtml = (o) => `<label class="bp-order"><input type="checkbox" value="${o.id}" ${picked.has(o.id) ? 'checked' : ''}>
     <span class="bp-main"><span class="bp-top"><b><bdi>${esc(o.number)}</bdi></b>${rtBadge(o.request_type)}${badge(o.status)}</span>
       <small>${[o.warehouses ? esc(whLabel(o.warehouses)) : '', `${esc(t('order_date'))}: ${esc(dt(o.order_date))}`, o.invoice_no ? `${esc(t('invoice_no'))}: <bdi>${esc(o.invoice_no)}</bdi>` : '',
-    o.due_date ? `${esc(t('due_date'))}: ${esc(dt(o.due_date))}${dueBadge(o)}` : ''].filter(Boolean).join(' · ')}</small></span>
+    o.due_date ? `${esc(t('due_date'))}: ${esc(dt(o.due_date))}${dueBadge(o)}` : ''].filter(Boolean).join(SEP())}</small></span>
     <strong>${esc(money(poBal(o)))}</strong></label>`;
   return openModal({
-    title: `💳 ${t('bp_title')}`, wide: true, submitLabel: t('bp_save'),
+    title: t('bp_title'), wide: true, submitLabel: t('bp_save'),
     body: `<section class="bp"><h3>${esc(t('supplier'))}</h3><div class="bp-sups" role="radiogroup" aria-label="${esc(t('supplier'))}"></div>${leftNote()}
       <div data-bp-rest hidden>
         <div class="bp-head"><h3>${esc(t('bp_orders_h'))}</h3><label class="bp-all"><input type="checkbox" data-bp-all> ${esc(t('bp_all'))}</label></div>
@@ -643,7 +645,7 @@ const PHONE_DOMAIN = 'phone.grc2000.com';
 const phoneEmail = (v) => (waNumber(v) ? `${waNumber(v)}@${PHONE_DOMAIN}` : '');
 const isPhoneEmail = (v) => String(v ?? '').toLowerCase().endsWith(`@${PHONE_DOMAIN}`);
 const loginId = (v) => { const x = String(v ?? '').trim(); return x.includes('@') ? x.toLowerCase() : phoneEmail(x); };
-const showLogin = (v) => (isPhoneEmail(v) ? `📱 ${String(v).split('@')[0]}` : (v ?? ''));
+const showLogin = (v) => (isPhoneEmail(v) ? String(v).split('@')[0] : (v ?? ''));
 // Same person? match by e-mail, else WhatsApp/mobile number, else exact name (spaces ignored)
 const grgName = (v) => String(v ?? '').replace(/\s+/g, ' ').trim();
 const grgKey = (e) => String(e.email ?? '').trim().toLowerCase() || waNumber(e.mobile) || grgName(e.name);
@@ -664,10 +666,10 @@ async function whatsappDialog({ title, message, roles = [], userIds = [], extra 
   const sug = act.filter(isSug);
   const rest = others ? act.filter((p) => !isSug(p) && waNumber(p.whatsapp)) : [];
   const row = (name, sub, phone) => `<div class="wa-row"><div><strong>${esc(name || '—')}</strong> <small class="muted">${esc(sub)}</small></div>
-    ${waNumber(phone) ? `<button type="button" class="btn sm wa-btn" data-wa="${esc(waNumber(phone))}">📲 ${esc(phone)}</button>`
+    ${waNumber(phone) ? `<button type="button" class="btn sm wa-btn" data-wa="${esc(waNumber(phone))}">${ico('whatsapp')} ${esc(phone)}</button>`
     : `<small class="muted">${esc(t('wa_no_number'))}</small>`}</div>`;
   return openModal({
-    title: `📲 ${title}`,
+    title: title,
     body: `${note ? `<div class="notice">${esc(note)}</div>` : ''}
       <label class="field"><span>${esc(t('wa_message'))}</span><textarea name="msg" rows="7">${esc(message)}</textarea></label>
       ${sug.length || extra.length ? `<h4 class="wa-h">${esc(t('wa_suggested'))}</h4>
@@ -675,7 +677,7 @@ async function whatsappDialog({ title, message, roles = [], userIds = [], extra 
       ${rest.length ? `<h4 class="wa-h">${esc(t('wa_others'))}</h4>${rest.map((p) => row(p.full_name, t(`role_${p.role}`), p.whatsapp)).join('')}` : ''}
       ${!sug.length && !rest.length && !extra.length ? `<div class="empty">${esc(t('wa_nobody'))}</div>` : ''}
       <h4 class="wa-h">${esc(t('wa_other_number'))}</h4>
-      <div class="wa-row"><input name="wa_free" type="tel" dir="ltr" placeholder="9xxxxxxx"><button type="button" class="btn sm wa-btn" data-wa-free>📲 ${esc(t('send'))}</button></div>
+      <div class="wa-row"><input name="wa_free" type="tel" dir="ltr" placeholder="9xxxxxxx"><button type="button" class="btn sm wa-btn" data-wa-free>${ico('whatsapp')} ${esc(t('send'))}</button></div>
       ${isAdmin() ? `<p class="hint">${esc(t('wa_hint_admin'))}</p>` : ''}`,
     onOpen: (form) => {
       $$('[data-wa]', form).forEach((b) => { b.onclick = () => window.open(waLink(b.dataset.wa, form.msg.value), '_blank'); });
@@ -707,7 +709,7 @@ function searchableSelect(sel) {
   const isItem = sel.name === 'litem' || sel.dataset.kind === 'item';
   const isSup = ['supplier_id', 'lsup'].includes(sel.name);
   const addSup = sel.querySelector(`option[value="${ADD_SUP}"]`) ? true : false;   // supplier list with "➕ add new supplier"
-  inp.placeholder = `🔍 ${t(isItem ? 'search_item' : 'search_supplier')}`;
+  inp.placeholder = `${t(isItem ? 'search_item' : 'search_supplier')}`;
   inp.disabled = sel.disabled;
   wrap.appendChild(inp);
   const list = document.createElement('div');
@@ -744,13 +746,13 @@ function searchableSelect(sel) {
     shown = [...sel.options].filter((o) => o.value && o.value !== ADD_SUP && words.every((w) => hay(o).includes(w)) && (!usePref || pref.has(Number(o.value))));
     active = Math.max(0, shown.findIndex((o) => o.value === sel.value));
     const toggle = pref && pref.size ? `<div class="ss-toggle" data-toggle="1">${usePref
-      ? `📦 ${esc(t('sup_items_only').replace('{n}', pref.size))} — <u>${esc(t('show_all_items'))}</u>`
-      : `${esc(t('all_items_shown'))} — <u>${esc(t('show_sup_items'))}</u>`}</div>` : '';
+      ? `${esc(t('sup_items_only').replace('{n}', pref.size))} - <u>${esc(t('show_all_items'))}</u>`
+      : `${esc(t('all_items_shown'))} - <u>${esc(t('show_sup_items'))}</u>`}</div>` : '';
     list.innerHTML = toggle + (shown.length
       ? shown.slice(0, 80).map((o, i) => `<div class="ss-opt ${i === active ? 'on' : ''} ${o.value === sel.value ? 'sel' : ''}" data-v="${esc(o.value)}">${esc(o.textContent)}${isSup ? srSmall(o.value) : ''}</div>`).join('')
         + (shown.length > 80 ? `<div class="ss-more">+${shown.length - 80}</div>` : '')
-      : `<div class="ss-empty">${esc(t('no_results'))}${usePref ? ` — <u data-toggle="1">${esc(t('show_all_items'))}</u>` : ''}</div>`)
-      + (quickAdd || addSup ? `<div class="ss-add" data-add="1">➕ ${esc(t(quickAdd ? 'qa_add_item' : 'qa_add_supplier'))}${words.length ? `: <b>${esc(inp.value.trim())}</b>` : ''}</div>` : '');
+      : `<div class="ss-empty">${esc(t('no_results'))}${usePref ? ` - <u data-toggle="1">${esc(t('show_all_items'))}</u>` : ''}</div>`)
+      + (quickAdd || addSup ? `<div class="ss-add" data-add="1">+ ${esc(t(quickAdd ? 'qa_add_item' : 'qa_add_supplier'))}${words.length ? `: <b>${esc(inp.value.trim())}</b>` : ''}</div>` : '');
     place();
     list.hidden = false;
     list.querySelector('.on')?.scrollIntoView({ block: 'nearest' });
@@ -828,7 +830,7 @@ async function quickAddItem(name = '') {
         const d = dupNameItem(form.elements.qa_name.value);
         const sku = form.elements.qa_sku.value.trim().toLowerCase();
         const ds = sku && state.refs.items.find((i) => String(i.sku).toLowerCase() === sku);
-        const msg = d ? `⚠ ${t('dup_name_err')}: ${d.sku} — ${d.name_ar}` : ds ? `⚠ ${t('err_DUP_ITEM_SKU')}: ${ds.sku} — ${ds.name_ar}` : '';
+        const msg = d ? `${t('dup_name_err')}: ${d.sku} - ${d.name_ar}` : ds ? `${t('err_DUP_ITEM_SKU')}: ${ds.sku} - ${ds.name_ar}` : '';
         warn.textContent = msg; warn.hidden = !msg;
         return !msg;
       };
@@ -841,7 +843,7 @@ async function quickAddItem(name = '') {
       if (!form.qa_check()) { toast($('.qa-warn', form).textContent, true); return false; }
       const it = await q(sb.rpc('quick_add_item', { p_name: form.elements.qa_name.value.trim(), p_unit: form.elements.qa_unit.value, p_sku: form.elements.qa_sku.value.trim() || null }));
       if (!state.refs.items.some((i) => i.id === it.id)) { state.refs.items.push(it); sortSku(state.refs.items); }
-      toast(`${t('qa_added')}: ${it.sku} — ${it.name_ar}`);
+      toast(`${t('qa_added')}: ${it.sku} - ${it.name_ar}`);
       return it;
     },
   });
@@ -859,7 +861,7 @@ function unitOptions(current) {
 }
 // unit list in the lines and the item forms, with "➕ add new unit" at the end
 const ADD_UNIT = '__add_unit__';
-const pickUnitOptions = (current) => unitOptions(current) + (canQuickAddUnit() ? `<option value="${ADD_UNIT}">➕ ${esc(t('qa_add_unit'))}</option>` : '');
+const pickUnitOptions = (current) => unitOptions(current) + (canQuickAddUnit() ? `<option value="${ADD_UNIT}">+ ${esc(t('qa_add_unit'))}</option>` : '');
 async function quickAddUnit() {
   return openModal({
     title: t('qa_add_unit'), stack: true,
@@ -872,7 +874,7 @@ async function quickAddUnit() {
       form.qu_check = () => {
         const k = normName(form.elements.qu_name.value);
         const d = k && allUnits().find(([ar, en]) => normName(ar) === k || normName(en) === k);
-        warn.textContent = d ? `⚠ ${t('err_DUP_UNIT')}: ${d[0]}` : ''; warn.hidden = !d;
+        warn.textContent = d ? `${t('err_DUP_UNIT')}: ${d[0]}` : ''; warn.hidden = !d;
         // the units that already exist and look like what is typed: one tap picks it instead of adding it again
         const like = allUnits().filter(([ar, en]) => !k || normName(ar).includes(k) || normName(en).includes(k));
         $('.qu-chips', form).innerHTML = like.map(([ar, en]) => `<button type="button" class="qu-chip ${d?.[0] === ar ? 'on' : ''}" data-u="${esc(ar)}">${esc(state.lang === 'ar' ? ar : en)}</button>`).join('');
@@ -895,7 +897,7 @@ async function quickAddUnit() {
 // Supplier <select> with "➕ add new supplier" at the end (needs the "suppliers" permission)
 const ADD_SUP = '__add_sup__';
 const supOptions = (list, selected) => options(list, { label: (x) => x.name, selected, empty: '—' })
-  + (can('suppliers') ? `<option value="${ADD_SUP}">➕ ${esc(t('qa_add_supplier'))}</option>` : '');
+  + (can('suppliers') ? `<option value="${ADD_SUP}">+ ${esc(t('qa_add_supplier'))}</option>` : '');
 async function quickAddSupplier(name = '') {
   return openModal({
     title: t('qa_add_supplier'), stack: true,
@@ -909,7 +911,7 @@ async function quickAddSupplier(name = '') {
       form.qs_check = () => {
         const k = normName(form.elements.qs_name.value);
         const d = k && state.refs.suppliers.find((x) => normName(x.name) === k);
-        warn.textContent = d ? `⚠ ${t('err_DUP_SUPPLIER')}: ${d.name}` : ''; warn.hidden = !d;
+        warn.textContent = d ? `${t('err_DUP_SUPPLIER')}: ${d.name}` : ''; warn.hidden = !d;
         return !d;
       };
       form.elements.qs_name.oninput = form.qs_check;
@@ -954,7 +956,7 @@ function priceHistoryHtml(itemId, price = null, rise = null) {
   if (!p) return mpriceHidden() ? '' : `<span class="ph-none">${esc(t('no_price_history'))}</span>`;
   const flag = rise ? '' : price > 0 && Number(price) > Number(p.avg_price) ? `<span class="ph-flag up" title="${esc(t('above_avg'))}">▲ ${num(((price - p.avg_price) / p.avg_price) * 100, 1)}%</span>`
     : price > 0 && Number(price) < Number(p.avg_price) ? `<span class="ph-flag down" title="${esc(t('below_avg'))}">▼ ${num(((p.avg_price - price) / p.avg_price) * 100, 1)}%</span>` : '';
-  return `<div class="ph" title="${esc(`${t('last_price')}: ${p.last_supplier ?? ''} — ${p.last_po ?? ''} (${dt(p.last_date)})`)}">
+  return `<div class="ph" title="${esc(`${t('last_price')}: ${p.last_supplier ?? ''} - ${p.last_po ?? ''} (${dt(p.last_date)})`)}">
     <span><small>${esc(t('ph_last'))}</small>${num(p.last_price)}</span><span><small>${esc(t('ph_min'))}</small>${num(p.min_price)}</span>
     <span><small>${esc(t('ph_max'))}</small>${num(p.max_price)}</span><span><small>${esc(t('ph_avg'))}</small>${num(p.avg_price)}</span>${flag}</div>`;
 }
@@ -973,8 +975,8 @@ function priceRise(l, skipPo = null) {
   return { p, price, last, pct: ((price - last) / last) * 100, extra: (price - last) * Number(l.quantity || 0), otherUnit: !!(l.unit && base && l.unit !== base) };
 }
 const riseText = (x) => t('rise_line').replace('{a}', num(x.last)).replace('{b}', num(x.price)) + (x.pct >= 0.05 ? ` (+${num(x.pct, 1)}%)` : '');
-const riseFrom = (x) => [x.p.last_supplier, dt(x.p.last_date)].filter(Boolean).join(' · ');
-const riseHtml = (x) => (x ? `<div class="rise"><strong>▲ ${esc(riseText(x))}</strong><small>${esc(riseFrom(x))}</small>${x.otherUnit ? `<small>⚠ ${esc(t('rise_unit'))}</small>` : ''}</div>` : '');
+const riseFrom = (x) => [x.p.last_supplier, dt(x.p.last_date)].filter(Boolean).join(SEP());
+const riseHtml = (x) => (x ? `<div class="rise"><strong>▲ ${esc(riseText(x))}</strong><small>${esc(riseFrom(x))}</small>${x.otherUnit ? `<small>${ico('warn')} ${esc(t('rise_unit'))}</small>` : ''}</div>` : '');
 // the whole document: how many items went up and what that adds to it; list = name them (where the lines table does not show it)
 function riseNoticeHtml(lines, { skipPo = null, tip = 'rise_tip', list = false } = {}) {
   const hits = lines.map((l) => ({ l, x: priceRise(l, skipPo) })).filter((h) => h.x);
@@ -982,12 +984,12 @@ function riseNoticeHtml(lines, { skipPo = null, tip = 'rise_tip', list = false }
   const n = new Set(hits.map((h) => Number(h.l.item_id))).size;
   const extra = hits.reduce((s, h) => s + h.x.extra, 0);
   return `<div class="notice danger rise-sum no-print"><strong>▲ ${esc(t(n === 1 ? 'rise_n1' : n === 2 ? 'rise_n2' : n <= 10 ? 'rise_n' : 'rise_n11').replace('{n}', n))}</strong>
-    ${list ? `<ul>${hits.map(({ l, x }) => `<li><b>${esc(nm(itemById(l.item_id) ?? l.items))}</b> — ${esc(riseText(x))} <small>${esc(riseFrom(x))}</small>${x.otherUnit ? ` <small>⚠ ${esc(t('rise_unit'))}</small>` : ''}</li>`).join('')}</ul>` : ''}
+    ${list ? `<ul>${hits.map(({ l, x }) => `<li><b>${esc(nm(itemById(l.item_id) ?? l.items))}</b> - ${esc(riseText(x))} <small>${esc(riseFrom(x))}</small>${x.otherUnit ? ` <small>${ico('warn')} ${esc(t('rise_unit'))}</small>` : ''}</li>`).join('')}</ul>` : ''}
     <div>${extra >= 0.0005 ? `${esc(t('rise_extra'))}: <b>${esc(money(extra))}</b>. ` : ''}${esc(t(tip))}</div></div>`;
 }
 // the account is tied to certain plots: its requests go to those plots only, not to the main warehouses
 const plotScoped = () => state.profile?.role !== 'admin' && (state.profile?.building_ids ?? []).length > 0;
-const whLabel = (w) => (w.kind === 'site' ? `${nm(w)} (${w.code.replace(/^SITE-/, '')})` : `${w.code} — ${nm(w)}`);
+const whLabel = (w) => (w.kind === 'site' ? `${nm(w)} (${w.code.replace(/^SITE-/, '')})` : `${w.code} - ${nm(w)}`);
 // Warehouse <select> options grouped: main warehouses / building (plot) warehouses
 function whOptions({ selected, empty, all = false, only } = {}) {
   let list = all ? state.refs.warehouses : state.refs.warehouses.filter((w) => w.active);
@@ -1128,14 +1130,14 @@ function srSpeed(r) {
 const srCount = (n) => { const [one, two, few, many] = t('sr_orders_n').split('|'); return n === 1 ? one : n === 2 ? two : `${num(n, 0)} ${n % 100 >= 3 && n % 100 <= 10 ? few : many}`; };
 const srPre = (r) => (r.preliminary ? `${t('sr_pre')} (${r.orders ? srCount(r.orders) : t('sr_price_only')})` : '');
 // one line: "ننصح به 83% · سريع، يوصّل خلال 7 ساعات عادةً · تقييم مبدئي (طلبان)"
-const srLine = (sid) => { const r = supRate(sid); return r?.score == null ? '' : [srPct(r), srSpeed(r), srPre(r)].filter(Boolean).join(' · '); };
+const srLine = (sid) => { const r = supRate(sid); return r?.score == null ? '' : [srPct(r), srSpeed(r), srPre(r)].filter(Boolean).join(SEP()); };
 const srSmall = (sid) => { const r = supRate(sid); return r?.score == null ? '' : `<small class="sr-opt ${srCls(r)}">${esc(srLine(sid))}</small>`; };
 function supplierRatingDialog(sup) {
   const r = supRate(sup.id);
   const vs = r?.offer_pct == null ? '' : r.offer_pct > 0 ? srFill('sr_cheaper', { p: num(r.offer_pct, 1) }) : r.offer_pct < 0 ? srFill('sr_dearer', { p: num(-r.offer_pct, 1) }) : t('sr_same_price');
   const row = (k, v, score) => `<div><dt>${esc(t(k))}</dt><dd>${esc(v)}</dd><b>${score == null ? '—' : `${num(score, 0)}%`}</b></div>`;
   return openModal({
-    title: `${t('sr_title')} — ${sup.name}`,
+    title: `${t('sr_title')}: ${sup.name}`,
     body: `${r?.score == null ? `<div class="notice">${esc(t('sr_none_long'))}</div>` : `<p class="sr-head"><span class="sr-pill ${srCls(r)}">${esc(srPct(r))}</span>${r.preliminary ? `<small>${esc(srPre(r))}</small>` : ''}</p>`}
       <dl class="sr-dl">
         ${row('sr_speed', r?.rate ? `${srSpeed(r)} (${srCount(r.orders)})` : t('sr_no_speed'), r?.speed_score)}
@@ -1210,8 +1212,8 @@ function warrantyHits(unitId, itemIds) {
 function warrantyNoticeHtml(hits, unitId, withAck = false) {
   if (!hits.length) return '';
   const u = unitById(unitId);
-  return `<div class="notice danger warranty-warn"><strong>⚠ ${esc(t('w_warn_title'))}</strong>
-    <ul>${hits.map((w) => `<li><b>${esc(nm(itemById(w.item_id)))}</b> — ${esc(t('bunit'))} ${esc(u?.unit_no ?? '')}:
+  return `<div class="notice danger warranty-warn"><strong>${ico('warn')} ${esc(t('w_warn_title'))}</strong>
+    <ul>${hits.map((w) => `<li><b>${esc(nm(itemById(w.item_id)))}</b> - ${esc(t('bunit'))} ${esc(u?.unit_no ?? '')}:
       ${esc(t('w_until'))} ${esc(dt(w.end_date))}${w.supplier_id ? ` (${esc(state.refs.suppliers.find((x) => x.id === w.supplier_id)?.name ?? '')})` : ''}</li>`).join('')}</ul>
     <div>${esc(t('w_warn_text'))}</div>
     ${withAck ? `<label class="check w-ack"><input type="checkbox" name="w_ack"> ${esc(t('w_ack'))}</label>` : ''}</div>`;
@@ -1227,11 +1229,11 @@ async function repeatHits(unitId, itemIds, skip = {}) {
 function repeatNoticeHtml(hits, unitId) {
   if (!hits.length) return '';
   const u = unitById(unitId);
-  return `<div class="notice repeat-warn"><strong>⚠ ${esc(t('rp_warn_title'))}</strong>
-    <ul>${hits.map((h) => `<li><b>${esc(nm(itemById(h.item_id)))}</b> — ${esc(t('bunit'))} ${esc(u?.unit_no ?? '')}:
+  return `<div class="notice repeat-warn"><strong>${ico('warn')} ${esc(t('rp_warn_title'))}</strong>
+    <ul>${hits.map((h) => `<li><b>${esc(nm(itemById(h.item_id)))}</b> - ${esc(t('bunit'))} ${esc(u?.unit_no ?? '')}:
       ${esc(t(h.kind === 'po' ? 'rp_in_po' : 'rp_in_pr'))}
       <a href="#/${h.kind === 'po' ? 'orders' : 'requests'}/${h.doc_id}" target="_blank">${esc(h.number ?? '')}</a>
-      ${esc(t('rp_on'))} ${esc(dt(h.doc_date))} · ${esc(t('quantity'))} ${esc(num(h.quantity))}</li>`).join('')}</ul>
+      ${esc(t('rp_on'))} ${esc(dt(h.doc_date))}${SEP()}${esc(t('quantity'))} ${esc(num(h.quantity))}</li>`).join('')}</ul>
     <div>${esc(t('rp_warn_text').replace('{n}', REPEAT_DAYS))}</div></div>`;
 }
 // Live warnings inside a form (warranty + repeat request);
@@ -1275,7 +1277,7 @@ const unitsOfWh = (whId) => {
   const b = state.refs.buildings.find((x) => String(x.warehouse_id) === String(whId));
   return b ? state.refs.bunits.filter((u) => u.building_id === b.id) : [];
 };
-const unitLabel = (u) => (u ? `${u.unit_no} — ${utLabel(u.unit_type)}${u.floor ? ` · ${u.floor}` : ''}` : '');
+const unitLabel = (u) => (u ? `${u.unit_no} - ${utLabel(u.unit_type)}${u.floor ? `${SEP()}${u.floor}` : ''}` : '');
 const unitById = (id) => state.refs.bunits?.find((u) => u.id === Number(id));
 // A <select name="unit_id"> that follows the chosen warehouse; hidden when the warehouse is not a plot with units
 function unitFieldHtml() {
@@ -1287,7 +1289,7 @@ function bindUnitField(form, whName, selected = null) {
   const draw = () => {
     const us = unitsOfWh(form.elements[whName].value);
     const keep = sel.value || (selected != null ? String(selected) : '');
-    sel.innerHTML = `<option value="">— ${esc(t('no_bunit'))} —</option>${us.map((u) => `<option value="${u.id}" ${String(u.id) === keep ? 'selected' : ''}>${esc(unitLabel(u))}</option>`).join('')}`;
+    sel.innerHTML = `<option value="">${esc(t('no_bunit'))}</option>${us.map((u) => `<option value="${u.id}" ${String(u.id) === keep ? 'selected' : ''}>${esc(unitLabel(u))}</option>`).join('')}`;
     box.hidden = !us.length;
     selected = null;
   };
@@ -1298,7 +1300,7 @@ function bindUnitField(form, whName, selected = null) {
 const activeW = () => state.refs.warehouses.filter((w) => w.active);
 // وجهة طلب/أمر شراء على قسيمة: القسيمة نفسها أو وحدة (بدون تخزين)، أو مخزن القسيمة (تخزين)
 const destText = (rec) => (rec.direct_unit
-  ? `${rec.unit_id ? `${t('dest_unit')}: ${unitById(rec.unit_id)?.unit_no ?? ''}` : t('dest_plot')} — ${t('no_storage')}`
+  ? `${rec.unit_id ? `${t('dest_unit')}: ${unitById(rec.unit_id)?.unit_no ?? ''}` : t('dest_plot')} - ${t('no_storage')}`
   : t('dest_store'));
 const poCounts = (o) => !['draft', 'cancelled'].includes(o.status);
 const activeI = () => state.refs.items.filter((i) => i.active);
@@ -1309,25 +1311,25 @@ const supNameOf = (id) => (id ? state.refs.suppliers.find((x) => String(x.id) ==
 //  Layout & router
 // =====================================================================
 const NAV = [
-  { k: 'mytasks', ico: '✓' },
-  { k: 'dashboard', ico: '◧' },
+  { k: 'mytasks' },
+  { k: 'dashboard' },
   { sec: 'sec_inventory' },
-  { k: 'stock', ico: '▦' },
-  { k: 'movements', ico: '⇄' },
-  { k: 'buildings', ico: '▙' },
-  { k: 'items', ico: '◫' },
-  { k: 'categories', ico: '≡' },
-  { k: 'warehouses', ico: '⌂' },
+  { k: 'stock' },
+  { k: 'movements' },
+  { k: 'buildings' },
+  { k: 'items' },
+  { k: 'categories' },
+  { k: 'warehouses' },
   { sec: 'sec_purchasing' },
-  { k: 'requests', ico: '✎' },
-  { k: 'mrequests', ico: '⚒' },
-  { k: 'orders', ico: '▤' },
-  { k: 'suppliers', ico: '☖' },
+  { k: 'requests' },
+  { k: 'mrequests' },
+  { k: 'orders' },
+  { k: 'suppliers' },
   { sec: 'sec_admin' },
-  { k: 'reports', ico: '▥' },
-  { k: 'users', ico: '☺', perm: 'users' },
-  { k: 'audit', ico: '☷' },
-  { k: 'settings', ico: '⚙' },
+  { k: 'reports' },
+  { k: 'users', perm: 'users' },
+  { k: 'audit' },
+  { k: 'settings' },
 ];
 
 // Line icons for the side menu (24x24, stroke = currentColor)
@@ -1349,9 +1351,9 @@ const NAV_ICO = {
   audit: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
   settings: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1Z"/>',
 };
-const navIco = (k, fallback) => NAV_ICO[k]
+const navIco = (k) => NAV_ICO[k]
   ? `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${NAV_ICO[k]}</svg>`
-  : fallback;
+  : '';
 
 // First page in the menu that the account can open (settings is always allowed)
 const homePage = () => NAV.find((n) => n.k && ROUTES[n.k] && canOpen(n.k))?.k || 'settings';
@@ -1439,7 +1441,7 @@ async function costingLinkSettings(el) {
     $('#cl-list-row', el).style.opacity = on.checked ? '' : '.6';
     box.innerHTML = (list || []).length
       ? list.map((r) => `<span class="badge info" style="display:inline-flex;align-items:center;gap:6px;padding:4px 10px" dir="ltr">${esc(r.email)}
-          <button type="button" class="icon-btn" data-cl-del="${esc(r.email)}" title="${esc(t('cl_remove'))}" style="padding:0 4px">✕</button></span>`).join('')
+          <button type="button" class="icon-btn" data-cl-del="${esc(r.email)}" title="${esc(t('cl_remove'))}" style="padding:0 4px">${ico('x')}</button></span>`).join('')
       : `<small class="hint">${esc(t('cl_empty'))}</small>`;
     $$('[data-cl-del]', box).forEach((b) => { b.onclick = async () => {
       const { error: e } = await sb.from('costing_allowed_emails').delete().eq('email', b.dataset.clDel);
@@ -1480,7 +1482,7 @@ async function pageSettings(el) {
         <div class="set-label"><b>${esc(t('set_color'))}</b><small id="acc-name"></small></div>
         <div class="sw-row">
           <label class="sw sw-custom" title="${esc(t('color_custom'))}"><input type="color" id="acc-pick"></label>
-          <button type="button" class="icon-btn" id="acc-reset" title="${esc(t('color_reset'))}">↺</button>
+          <button type="button" class="icon-btn" id="acc-reset" title="${esc(t('color_reset'))}">${ico('undo')}</button>
         </div>
       </div>
       <div class="set-row">
@@ -1491,7 +1493,7 @@ async function pageSettings(el) {
             <span class="fs-val" id="fs-val"></span>
             <button type="button" id="fs-up" title="${esc(t('font_bigger'))}">A+</button>
           </div>
-          <button type="button" class="icon-btn" id="fs-reset" title="${esc(t('font_reset'))}">↺</button>
+          <button type="button" class="icon-btn" id="fs-reset" title="${esc(t('font_reset'))}">${ico('undo')}</button>
         </div>
       </div>
       <div class="set-foot">${esc(t('set_hint'))}</div>
@@ -1524,7 +1526,7 @@ async function pageSettings(el) {
       const box = $('#bk-last', el);
       if (!box || !v?.at) return;
       const when = new Date(v.at).toLocaleString(state.lang === 'en' ? 'en-GB' : 'ar-KW-u-nu-latn', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Kuwait' });
-      box.textContent = `${t('bk_last')}: ${when} — ${v.ok ? t('bk_ok') : `${t('bk_fail')} (${v.error || ''})`}`;
+      box.textContent = `${t('bk_last')}: ${when} - ${v.ok ? t('bk_ok') : `${t('bk_fail')} (${v.error || ''})`}`;
       box.style.color = v.ok ? '' : 'var(--danger, #c0392b)';
     };
     showLast();
@@ -1588,7 +1590,7 @@ function renderLayout() {
         <nav class="nav">
           ${NAV.filter((n) => n.sec || canOpen(n.k)).filter((n, i, a) => !n.sec || (a[i + 1] && !a[i + 1].sec)).map((n) => n.sec
             ? `<div class="nav-section">${esc(t(n.sec))}</div>`
-            : `<a href="#/${n.k}" data-nav="${n.k}"><span class="ico">${navIco(n.k, n.ico)}</span><span class="lbl">${esc(t(n.k))}</span>${n.k === 'mytasks' ? '<b class="nav-count" id="tk-count" hidden></b>' : ''}</a>`).join('')}
+            : `<a href="#/${n.k}" data-nav="${n.k}"><span class="ico">${navIco(n.k)}</span><span class="lbl">${esc(t(n.k))}</span>${n.k === 'mytasks' ? '<b class="nav-count" id="tk-count" hidden></b>' : ''}</a>`).join('')}
         </nav>
         <div class="side-foot"><div class="side-avatar">${esc([...(p.full_name || p.email || '?').trim()][0] || '?')}</div><div class="side-user"><strong>${esc(p.full_name || p.email)}</strong><small>${esc(t(`role_${p.role}`))}</small></div><div class="side-towers" title="${esc(t('tagline'))}">${TOWERS_SVG}</div></div>
       </aside>
@@ -1597,7 +1599,7 @@ function renderLayout() {
         <div class="print-head"><img src="${LOGO.dark}" alt=""><span>${esc(SYSTEM_NAME[state.lang])}</span></div>
         <div class="bg-mark" aria-hidden="true"></div>
         <header class="topbar">
-          <button class="btn menu-btn" id="menu-btn">☰</button>
+          <button class="btn menu-btn" id="menu-btn">${ico('menu')}</button>
           <div class="spacer"></div>
           <div class="notif-wrap">
             <button class="btn sm notif-btn" id="notif-btn" aria-label="${esc(t('notifications'))}" title="${esc(t('notifications'))}">
@@ -1606,9 +1608,9 @@ function renderLayout() {
             </button>
             <div class="notif-panel" id="notif-panel" hidden></div>
           </div>
-          <button class="btn sm install-btn" id="install-btn" hidden>⤓ ${esc(t('install_app'))}</button>
+          <button class="btn sm install-btn" id="install-btn" hidden>${ico('download')} ${esc(t('install_app'))}</button>
           <button class="btn sm" id="lang-btn">${esc(t('lang_switch'))}</button>
-          <button class="btn sm sig-btn" id="my-sig-btn" title="${esc(t('my_signature'))}">✍️<span>${esc(t('my_signature'))}</span></button>
+          <button class="btn sm sig-btn" id="my-sig-btn" title="${esc(t('my_signature'))}">${ico('pen')}<span>${esc(t('my_signature'))}</span></button>
           <div class="user-chip"><strong>${esc(p.full_name || p.email)}</strong><small>${esc(t(`role_${p.role}`))}</small></div>
           <button class="btn sm" id="logout-btn">${esc(t('logout'))}</button>
         </header>
@@ -1664,7 +1666,7 @@ async function route() {
 function render() {
   applyLang();
   if (!configured) {
-    $('#app').innerHTML = `<div class="auth"><div class="card"><h2>⚙️</h2><p>${esc(t('err_config'))}</p></div></div>`;
+    $('#app').innerHTML = `<div class="auth"><div class="card"><p>${esc(t('err_config'))}</p></div></div>`;
     return;
   }
   if (!state.session) return renderAuth();
@@ -1806,7 +1808,7 @@ async function crudPage(el, cfg) {
 
   el.innerHTML = `
     <div class="page-head"><h1>${esc(t(cfg.title))}</h1>
-      <button class="btn" id="csv">${'⤓ ' + esc(t('export_excel'))}</button>
+      <button class="btn" id="csv">${ico('download')} ${esc(t('export_excel'))}</button>
       ${canWrite ? `<button class="btn primary" id="add">+ ${esc(t('add'))}</button>` : ''}
     </div>
     ${viewOnly() ? `<div class="notice">${esc(t('viewer_notice'))}</div>` : ''}
@@ -1827,8 +1829,8 @@ async function crudPage(el, cfg) {
       <tr>${cfg.columns.map((c) => `<td class="${colCls(c)}">${cell(c, r)}</td>`).join('')}
         ${canEdit || canDel || cfg.extra ? `<td class="act"><div class="act-btns">
           ${extras.map((x, i) => (x.show && !x.show(r) ? '' : `<button class="btn sm" data-extra="${i}:${r.id}">${x.label(r)}</button>`)).join('')}
-          ${canEdit ? `<button class="btn sm" data-edit="${r.id}" title="${esc(t('edit'))}">✎ <span>${esc(t('edit'))}</span></button>` : ''}
-          ${canDel ? `<button class="btn sm danger" data-del="${r.id}" title="${esc(t('delete'))}">✕ <span>${esc(t('delete'))}</span></button>` : ''}
+          ${canEdit ? `<button class="btn sm" data-edit="${r.id}" title="${esc(t('edit'))}">${ico('edit')} <span>${esc(t('edit'))}</span></button>` : ''}
+          ${canDel ? `<button class="btn sm danger" data-del="${r.id}" title="${esc(t('delete'))}">${ico('trash')} <span>${esc(t('delete'))}</span></button>` : ''}
         </div></td>` : ''}
       </tr>`).join('') : `<tr><td colspan="99" class="empty">${esc(t('no_data'))}</td></tr>`;
   };
@@ -1840,7 +1842,7 @@ async function crudPage(el, cfg) {
   };
   const edit = async (row) => {
     const done = await openModal({
-      title: `${t(row ? 'edit' : 'add')} — ${t(cfg.title)}`,
+      title: `${t(row ? 'edit' : 'add')}: ${t(cfg.title)}`,
       body: `<div class="form-grid">${cfg.fields.map((f) => fieldHtml(f, row?.[f.k])).join('')}</div>`,
       onOpen: (form) => cfg.fields.forEach((f) => f.bind?.(form.elements[f.k])),
       onSubmit: async (form) => {
@@ -1894,7 +1896,7 @@ async function pageWarehouses(el) {
     fields: [{ k: 'code', req: true }, { k: 'location' }, { k: 'name_ar', req: true }, { k: 'name_en' }, { k: 'active', type: 'checkbox' }],
   });
   if (can('warehouses')) {
-    $('.page-head h1', el).insertAdjacentHTML('afterend', `<button class="btn" id="xl-import">⤒ ${esc(t('upload_excel'))}</button>`);
+    $('.page-head h1', el).insertAdjacentHTML('afterend', `<button class="btn" id="xl-import">${ico('upload')} ${esc(t('upload_excel'))}</button>`);
     $('#xl-import', el).onclick = async () => { if (await importWarehouses()) route(); };
   }
 }
@@ -1915,14 +1917,14 @@ async function supplierItemsDialog(sup) {
     rows.sort((a, b) => String(a.items?.sku ?? '').localeCompare(String(b.items?.sku ?? ''), undefined, { numeric: true }));
     let again = false;
     await openModal({
-      title: `📦 ${t('sup_items')} — ${sup.name}`, wide: true, footer: true,
+      title: `${t('sup_items')}: ${sup.name}`, wide: true, footer: true,
       body: `<p class="hint">${esc(t('sup_items_hint'))}</p>
         ${canW ? `<div class="sup-add-row"><select id="si-item"><option value="">—</option>${state.refs.items.filter((i) => !rows.some((r) => r.item_id === i.id)).map((i) => `<option value="${i.id}">${esc(itemLabel(i))}</option>`).join('')}</select>
           <button type="button" class="btn primary sm" id="si-add">+ ${esc(t('add'))}</button></div>` : ''}
         <div class="table-wrap"><table><thead><tr><th class="ln">#</th><th>${esc(t('item'))}</th><th>${esc(t('unit'))}</th><th class="num">${esc(t('last_price'))}</th><th>${esc(t('date'))}</th><th></th></tr></thead><tbody>
-        ${rows.map((r, i) => `<tr><td class="ln">${i + 1}</td><td>${esc(`${r.items?.sku ?? ''} — ${nm(r.items)}`)}</td><td>${esc(r.items?.unit ?? '')}</td>
+        ${rows.map((r, i) => `<tr><td class="ln">${i + 1}</td><td>${esc(`${r.items?.sku ?? ''} - ${nm(r.items)}`)}</td><td>${esc(r.items?.unit ?? '')}</td>
           <td class="num">${r.last_price != null ? num(r.last_price) : '—'}</td><td>${esc(r.last_date ? dt(r.last_date) : '—')}</td>
-          <td class="actions">${canD ? `<button type="button" class="btn sm danger" data-si-del="${r.id}">✕</button>` : ''}</td></tr>`).join('')
+          <td class="actions">${canD ? `<button type="button" class="btn sm danger" data-si-del="${r.id}">${ico('x')}</button>` : ''}</td></tr>`).join('')
           || `<tr><td colspan="99" class="empty">${esc(t('sup_items_empty'))}</td></tr>`}
         </tbody></table></div>`,
       onOpen: (form, close) => {
@@ -1970,11 +1972,11 @@ async function offerBalancePay(poId) {
     if (!(total > 0.0005)) return null;
     const enough = bal + 1e-9 >= total;
     const ok = await openModal({
-      title: `💰 ${t('sb_ask_title')} — ${po.number}`,
+      title: `${t('sb_ask_title')}: ${po.number}`,
       body: `<p>${esc(t('sb_ask').replace('{s}', po.suppliers?.name ?? '').replace('{b}', money(bal)))}</p>
         <p>${esc(t('total'))}: <strong>${esc(money(total))}</strong>${ret > 0 ? ` <small class="muted">(${esc(t('sb_after_ret').replace('{r}', money(ret)))})</small>` : ''}</p>
         ${enough ? `<p>${esc(t('sb_ask_q'))}</p>` : `<div class="notice">${esc(t('sb_ask_short'))}</div>`}`,
-      submitLabel: `💰 ${t('pm_balance')}`,
+      submitLabel: `${t('pm_balance')}`,
       onOpen: (form) => {
         $('[data-close]', form).textContent = t('sb_other_methods');
         if (!enough) $('button[type=submit]', form).disabled = true;
@@ -1990,8 +1992,8 @@ async function supplierLedgerForm(sup, kind, bal, row = null) {
   // when editing, the old amount of this entry is still part of the balance
   const room = row?.kind === 'withdraw' ? bal + Number(row.amount) : bal;
   return openModal({
-    title: `${row ? `✎ ${t('edit')}` : t(kind === 'deposit' ? 'sb_deposit' : 'sb_withdraw')} — ${sup.name}`,
-    body: `<div class="hint">💰 ${esc(t('sb_balance'))}: <strong>${esc(money(bal))}</strong></div>
+    title: `${row ? t('edit') : t(kind === 'deposit' ? 'sb_deposit' : 'sb_withdraw')}: ${sup.name}`,
+    body: `<div class="hint">${esc(t('sb_balance'))}: <strong>${esc(money(bal))}</strong></div>
       <div class="form-grid">
         <label class="field req"><span>${esc(t('sb_amount'))} (${esc(CURRENCY[state.lang])})</span><input name="amount" type="number" step="0.001" min="0.001" ${kind === 'withdraw' ? `max="${room}"` : ''} value="${v('amount')}" required></label>
         <label class="field req"><span>${esc(t('date'))}</span><input name="entry_date" type="date" value="${row?.entry_date ?? today()}" required></label>
@@ -2038,14 +2040,14 @@ async function pageSupplierBalance(el, id) {
   const wd = rows.filter((r) => r.kind === 'withdraw').reduce((a, r) => a + Number(r.amount), 0);
   const bal = dep - wd;
   const write = can('sup_pay');
-  const method = (r) => (r.payment_method ? `${t(`pm_${r.payment_method}`)}${r.cheque_no ? ` — ${r.cheque_no}` : ''}` : '');
+  const method = (r) => (r.payment_method ? `${t(`pm_${r.payment_method}`)}${r.cheque_no ? ` - ${r.cheque_no}` : ''}` : '');
   el.innerHTML = `
-    <div class="page-head"><a class="btn no-print" href="#/suppliers">${state.lang === 'ar' ? '→' : '←'} ${esc(t('back'))}</a>
-      <h1>💰 ${esc(t('sb_statement'))} — ${esc(sup.name)}</h1>
+    <div class="page-head"><a class="btn no-print" href="#/suppliers">${ico('back')} ${esc(t('back'))}</a>
+      <h1>${esc(t('sb_statement'))} ${esc(sup.name)}</h1>
       <div class="btn-row no-print">
         ${write ? `<button class="btn primary" data-sb="deposit">+ ${esc(t('sb_deposit'))}</button>
           <button class="btn" data-sb="withdraw" ${bal > 0 ? '' : 'disabled'}>− ${esc(t('sb_withdraw'))}</button>` : ''}
-        <button class="btn" id="sb-xl">⤓ ${esc(t('export_excel'))}</button>
+        <button class="btn" id="sb-xl">${ico('download')} ${esc(t('export_excel'))}</button>
         <button class="btn" onclick="window.print()">${esc(t('print'))}</button>
       </div></div>
     <div class="card card-pad" style="margin-bottom:16px"><div class="meta">
@@ -2067,8 +2069,8 @@ async function pageSupplierBalance(el, id) {
         <td>${esc(method(r) || '—')}</td><td class="wrap">${esc(r.notes ?? '')}</td>
         <td class="no-print">${proofButtons(r, { label: t('view') }) || '—'}</td>
         <td>${esc(r.creator?.full_name ?? '')}</td>
-        ${write || isAdmin() ? `<td class="no-print"><div class="act-btns">${write && !r.order_id ? `<button class="btn sm" data-sb-edit="${r.id}" title="${esc(t('edit'))}">✎ <span>${esc(t('edit'))}</span></button>` : ''}
-          ${isAdmin() ? `<button class="btn sm danger" data-sb-del="${r.id}" title="${esc(t('delete'))}">✕</button>` : ''}</div></td>` : ''}</tr>`).join('')
+        ${write || isAdmin() ? `<td class="no-print"><div class="act-btns">${write && !r.order_id ? `<button class="btn sm" data-sb-edit="${r.id}" title="${esc(t('edit'))}">${ico('edit')} <span>${esc(t('edit'))}</span></button>` : ''}
+          ${isAdmin() ? `<button class="btn sm danger" data-sb-del="${r.id}" title="${esc(t('delete'))}">${ico('x')}</button>` : ''}</div></td>` : ''}</tr>`).join('')
         || `<tr><td colspan="99" class="empty">${esc(t('sb_empty'))}</td></tr>`}
     </tbody>${rows.length ? `<tfoot><tr><td colspan="3">${esc(t('total'))}</td><td class="num">${num(dep)}</td><td class="num">${num(wd)}</td>
       <td class="num">${esc(money(bal))}</td><td colspan="99"></td></tr></tfoot>` : ''}</table></div></div>
@@ -2091,7 +2093,7 @@ async function pageSupplierBalance(el, id) {
     [t('line_no'), t('date'), t('sb_kind'), t('sb_dep_col'), t('sb_wd_col'), t('sb_run'), t('po_doc'), t('pay_method'), t('notes'), t('user')],
     rows.map((r, i) => [i + 1, r.entry_date, t(r.kind === 'deposit' ? 'sb_dep_col' : 'sb_wd_col'), r.kind === 'deposit' ? Number(r.amount) : '',
       r.kind === 'withdraw' ? Number(r.amount) : '', Number(r.run.toFixed(3)), r.purchase_orders?.number ?? '', method(r), r.notes ?? '', r.creator?.full_name ?? '']),
-    `${t('sb_statement')} — ${sup.name}`);
+    `${t('sb_statement')} - ${sup.name}`);
 }
 
 async function pageSuppliers(el, id) {
@@ -2102,13 +2104,13 @@ async function pageSuppliers(el, id) {
   await crudPage(el, {
     table: 'suppliers', title: 'suppliers', perm: 'suppliers', order: 'name',
     extra: [{
-      label: (r) => `📦 <span>${esc(t('sup_items'))}</span> <b class="si-count">${state.refs.supplierItems.filter((x) => x.supplier_id === r.id).length}</b>`,
+      label: (r) => `${ico('box')} <span>${esc(t('sup_items'))}</span> <b class="si-count">${state.refs.supplierItems.filter((x) => x.supplier_id === r.id).length}</b>`,
       onClick: (r) => supplierItemsDialog(r),
     }, ...(showBal ? [{
-      label: () => `💰 <span>${esc(t('sb_btn'))}</span>`,
+      label: () => `${ico('money')} <span>${esc(t('sb_btn'))}</span>`,
       onClick: (r) => { location.hash = `#/suppliers/${r.id}`; return false; },
     }] : [])],
-    columns: [{ k: 'name' }, { k: 'sr_title', render: (r) => { const x = supRate(r.id); return `<button type="button" class="sr-btn" data-rate="${r.id}">${x?.score == null ? `<span class="muted">${esc(t('sr_none'))}</span>` : `<span class="sr-pill ${srCls(x)}">${esc(srPct(x))}</span><small>${esc([x.rate && t(`rs_r_${x.rate}`), x.preliminary && t('sr_pre')].filter(Boolean).join(' · '))}</small>`}</button>`; },
+    columns: [{ k: 'name' }, { k: 'sr_title', render: (r) => { const x = supRate(r.id); return `<button type="button" class="sr-btn" data-rate="${r.id}">${x?.score == null ? `<span class="muted">${esc(t('sr_none'))}</span>` : `<span class="sr-pill ${srCls(x)}">${esc(srPct(x))}</span><small>${esc([x.rate && t(`rs_r_${x.rate}`), x.preliminary && t('sr_pre')].filter(Boolean).join(SEP()))}</small>`}</button>`; },
       text: (r) => srLine(r.id) }, { k: 'contact_person' }, { k: 'phone' }, { k: 'email' }, { k: 'address' },
       ...(showBal ? [{ k: 'sup_balance', num: true, render: (r) => { const v = bal.get(r.id) ?? 0; return v ? `<strong class="pos">${esc(money(v))}</strong>` : `<span class="muted">${esc(money(0))}</span>`; },
         text: (r) => bal.get(r.id) ?? 0 }] : []),
@@ -2121,7 +2123,7 @@ async function pageSuppliers(el, id) {
     if (b) supplierRatingDialog(state.refs.suppliers.find((x) => x.id === Number(b.dataset.rate)));
   });
   if (can('suppliers')) {
-    $('.page-head h1', el).insertAdjacentHTML('afterend', `<button class="btn" id="xl-import">⤒ ${esc(t('upload_excel'))}</button>`);
+    $('.page-head h1', el).insertAdjacentHTML('afterend', `<button class="btn" id="xl-import">${ico('upload')} ${esc(t('upload_excel'))}</button>`);
     $('#xl-import', el).onclick = async () => { if (await importSuppliers()) route(); };
   }
 }
@@ -2137,18 +2139,18 @@ async function pageItems(el) {
     const b = $('#dups', el); if (!b) return;
     b.hidden = !dups.size && !onlyDups;
     b.classList.toggle('primary', onlyDups);
-    b.textContent = onlyDups ? `✕ ${t('dup_show_all')}` : `⚠ ${t('dup_items')} (${dups.size})`;
+    b.textContent = onlyDups ? t('dup_show_all') : `${t('dup_items')} (${dups.size})`;
   };
   const api = await crudPage(el, {
     table: 'items', title: 'items', perm: 'items', order: 'sku', select: ITEM_COLS, load: withCosts,
     rowFilter: (r) => !onlyDups || dups.has(r.id),
-    validate: (data, row) => { if (row && normName(row.name_ar) === normName(data.name_ar)) return null; const d = dupNameItem(data.name_ar, row?.id); return d ? `${t('dup_name_err')}: ${d.sku} — ${d.name_ar}` : null; },
+    validate: (data, row) => { if (row && normName(row.name_ar) === normName(data.name_ar)) return null; const d = dupNameItem(data.name_ar, row?.id); return d ? `${t('dup_name_err')}: ${d.sku} - ${d.name_ar}` : null; },
     onReload: async () => { dups = dupNameIds(); dupBtn(); qty = await loadQty(); api.draw(); },
     columns: [{ k: 'sku' }, { k: 'name_ar', render: (r) => `${esc(r.name_ar)}${dups.has(r.id) ? ` <span class="badge danger" title="${esc(t('dup_name_err'))}">${esc(t('dup_badge'))}</span>` : ''}`, text: (r) => r.name_ar }, { k: 'name_en' }, { k: 'category', render: (r) => esc(catName(r)), text: catName },
       { k: 'unit' }, { k: 'quantity', num: true, render: (r) => `<span class="qty ${qtyCls(qtyOf(r), r.reorder_level)}">${num(qtyOf(r), 3)}</span>`, text: qtyOf },
       { k: 'reorder_level', num: true, render: (r) => num(r.reorder_level, 3) },
       ...(mpriceHidden() ? [] : [{ k: 'unit_cost', num: true, render: (r) => num(r.unit_cost) },
-      { k: 'last_price', num: true, render: (r) => (pstat(r.id) ? `<span title="${esc(`${pstat(r.id).last_supplier ?? ''} — ${dt(pstat(r.id).last_date)}`)}">${num(pstat(r.id).last_price)}</span>` : '—'), text: (r) => pstat(r.id)?.last_price ?? '' },
+      { k: 'last_price', num: true, render: (r) => (pstat(r.id) ? `<span title="${esc(`${pstat(r.id).last_supplier ?? ''} - ${dt(pstat(r.id).last_date)}`)}">${num(pstat(r.id).last_price)}</span>` : '—'), text: (r) => pstat(r.id)?.last_price ?? '' },
       { k: 'max_price', num: true, render: (r) => (pstat(r.id) ? num(pstat(r.id).max_price) : '—'), text: (r) => pstat(r.id)?.max_price ?? '' },
       { k: 'min_price', num: true, render: (r) => (pstat(r.id) ? num(pstat(r.id).min_price) : '—'), text: (r) => pstat(r.id)?.min_price ?? '' },
       { k: 'avg_price', num: true, render: (r) => (pstat(r.id) ? num(pstat(r.id).avg_price) : '—'), text: (r) => pstat(r.id)?.avg_price ?? '' }]),
@@ -2163,7 +2165,7 @@ async function pageItems(el) {
   $('#dups', el).onclick = () => { onlyDups = !onlyDups; dupBtn(); api.draw(); };
   dupBtn();
   if (can('items')) {
-    $('.page-head h1', el).insertAdjacentHTML('afterend', `<button class="btn" id="xl-import">⤒ ${esc(t('upload_excel'))}</button>`);
+    $('.page-head h1', el).insertAdjacentHTML('afterend', `<button class="btn" id="xl-import">${ico('upload')} ${esc(t('upload_excel'))}</button>`);
     $('#xl-import', el).onclick = async () => { if (await importItems()) route(); };
   }
 }
@@ -2173,7 +2175,7 @@ async function pageItems(el) {
 // =====================================================================
 const B_STATUSES = ['planned', 'active', 'on_hold', 'completed'];
 const bBadge = (s) => `<span class="badge ${{ active: 'ok', planned: 'info', on_hold: 'warn', completed: '' }[s]}">${esc(t(`bst_${s}`))}</span>`;
-const bAddress = (b) => [b.area, b.block && `${t('block')} ${b.block}`, b.plot_no && `${t('plot_no')} ${b.plot_no}`].filter(Boolean).join(' · ');
+const bAddress = (b) => [b.area, b.block && `${t('block')} ${b.block}`, b.plot_no && `${t('plot_no')} ${b.plot_no}`].filter(Boolean).join(SEP());
 const BUILDING_FIELDS = [
   { k: 'code', label: 'plot_code', req: true, hint: 'plot_code_hint' },
   { k: 'status', type: 'select', numeric: false, options: (v) => B_STATUSES.map((s) => `<option value="${s}" ${s === (v || 'active') ? 'selected' : ''}>${esc(t(`bst_${s}`))}</option>`).join('') },
@@ -2190,14 +2192,14 @@ const plotMapUrl = (b) => {
   return /^https?:\/\//i.test(v) ? v : `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(v)}`;
 };
 const plotLocButtons = (b, sm = true) => plotMapUrl(b)
-  ? `<a class="btn ${sm ? 'sm' : ''} no-print" href="${esc(plotMapUrl(b))}" target="_blank" rel="noopener" data-noopen>📍 ${esc(t('open_map'))}</a>
-     <button type="button" class="btn ${sm ? 'sm' : ''} no-print" data-loc-wa="${b.id}" data-noopen>📲 ${esc(t('send_location'))}</button>` : '';
+  ? `<a class="btn ${sm ? 'sm' : ''} no-print" href="${esc(plotMapUrl(b))}" target="_blank" rel="noopener" data-noopen>${ico('pin')} ${esc(t('open_map'))}</a>
+     <button type="button" class="btn ${sm ? 'sm' : ''} no-print" data-loc-wa="${b.id}" data-noopen>${ico('whatsapp')} ${esc(t('send_location'))}</button>` : '';
 function sendPlotLocation(b) {
-  const msg = [`📍 ${t('plot_location')}: ${nm(b)} (${b.code})`, bAddress(b),
-    (b.engineer || b.guard_phone) ? `👤 ${t('engineer')}: ${[b.engineer, b.guard_phone && `📞 ${b.guard_phone}`].filter(Boolean).join(' — ')}` : '',
+  const msg = [`${t('plot_location')}: ${nm(b)} (${b.code})`, bAddress(b),
+    (b.engineer || b.guard_phone) ? `${t('engineer')}: ${[b.engineer, b.guard_phone && b.guard_phone].filter(Boolean).join(' - ')}` : '',
     plotMapUrl(b)].filter(Boolean).join('\n');
   return whatsappDialog({
-    title: `${t('send_location')} — ${nm(b)}`, message: msg,
+    title: `${t('send_location')}: ${nm(b)}`, message: msg,
     extra: b.guard_phone ? [{ name: b.engineer || t('engineer'), sub: t('engineer'), phone: b.guard_phone }] : [],
   });
 }
@@ -2212,7 +2214,7 @@ function unitTypeOptions(current) {
   const all = allUnitTypes();
   const list = all.includes(v) ? all : [...all, v]; // keep an older type when editing
   return list.map((x) => `<option value="${esc(x)}" ${x === v ? 'selected' : ''}>${esc(utLabel(x))}</option>`).join('')
-    + (can('units_add') || can('units_edit') ? `<option value="${ADD_UTYPE}">➕ ${esc(t('qa_add_utype'))}</option>` : '');
+    + (can('units_add') || can('units_edit') ? `<option value="${ADD_UTYPE}">+ ${esc(t('qa_add_utype'))}</option>` : '');
 }
 async function quickAddUnitType() {
   return openModal({
@@ -2223,7 +2225,7 @@ async function quickAddUnitType() {
       form.qt_check = () => {
         const k = normName(form.elements.qt_name.value);
         const d = k && allUnitTypes().find((x) => [x, utLabel(x), dict.ar[`ut_${x}`], dict.en[`ut_${x}`]].some((l) => l && normName(l) === k));
-        warn.textContent = d ? `⚠ ${t('err_DUP_UNIT_TYPE')}: ${utLabel(d)}` : ''; warn.hidden = !d;
+        warn.textContent = d ? `${t('err_DUP_UNIT_TYPE')}: ${utLabel(d)}` : ''; warn.hidden = !d;
         return !d;
       };
       form.elements.qt_name.oninput = form.qt_check;
@@ -2257,7 +2259,7 @@ const UNIT_FIELDS = [
 ];
 async function unitForm(b, u = null) {
   const done = await openModal({
-    title: `${t(u ? 'edit' : 'add_bunit')} — ${nm(b)}`,
+    title: `${t(u ? 'edit' : 'add_bunit')}: ${nm(b)}`,
     body: `<div class="form-grid">${UNIT_FIELDS.map((f) => fieldHtml(f, u?.[f.k])).join('')}</div>`,
     onOpen: (form) => bindUnitType(form.elements.unit_type),
     onSubmit: async (form) => {
@@ -2282,15 +2284,15 @@ async function warrantyList(b, u) {
     const canE = can('warranty_edit');
     let pick = null;
     await openModal({
-      title: `${t('warranties')} — ${nm(b)} · ${t('bunit')} ${unitLabel(u)}`, wide: true, footer: true,
+      title: `${t('warranties')}: ${nm(b)}${SEP()}${t('bunit')} ${unitLabel(u)}`, wide: true, footer: true,
       body: `${canW ? `<button type="button" class="btn primary sm" id="w-add">+ ${esc(t('add_warranty'))}</button>` : ''}
         <div class="table-wrap" style="margin-top:10px"><table><thead><tr>
           <th>${esc(t('item'))}</th><th>${esc(t('supplier'))}</th><th>${esc(t('start_date'))}</th><th>${esc(t('end_date'))}</th><th>${esc(t('status'))}</th><th>${esc(t('notes'))}</th><th></th></tr></thead><tbody>
-          ${ws.map((w) => `<tr><td>${esc(itemById(w.item_id) ? `${itemById(w.item_id).sku} — ${nm(itemById(w.item_id))}` : '')}</td>
+          ${ws.map((w) => `<tr><td>${esc(itemById(w.item_id) ? `${itemById(w.item_id).sku} - ${nm(itemById(w.item_id))}` : '')}</td>
             <td>${esc(state.refs.suppliers.find((x) => x.id === w.supplier_id)?.name ?? '—')}</td>
             <td>${esc(dt(w.start_date))}</td><td>${esc(dt(w.end_date))}</td><td>${wBadge(w)}</td><td>${esc(w.notes ?? '')}</td>
-            <td class="actions"><div class="w-acts">${w.doc_path ? `<button type="button" class="btn sm" data-inv="${esc(w.doc_path)}">🖼 ${esc(t('view_wdoc'))}</button>` : ''}
-              ${canE || (canW && !w.doc_path) ? `<label class="btn sm inv-pick">📷 ${esc(t(w.doc_path ? 'replace_wdoc' : 'upload_wdoc'))}<input type="file" data-wdoc="${w.id}" accept=".pdf,image/*" hidden></label>` : ''}
+            <td class="actions"><div class="w-acts">${w.doc_path ? `<button type="button" class="btn sm" data-inv="${esc(w.doc_path)}">${esc(t('view_wdoc'))}</button>` : ''}
+              ${canE || (canW && !w.doc_path) ? `<label class="btn sm inv-pick">${esc(t(w.doc_path ? 'replace_wdoc' : 'upload_wdoc'))}<input type="file" data-wdoc="${w.id}" accept=".pdf,image/*" hidden></label>` : ''}
               ${canE ? `<button type="button" class="btn sm" data-wedit="${w.id}">${esc(t('edit'))}</button>
               <button type="button" class="btn sm danger" data-wdel="${w.id}">${esc(t('delete'))}</button>` : ''}</div></td></tr>`).join('')
             || `<tr><td colspan="99" class="empty">${esc(t('w_empty'))}</td></tr>`}
@@ -2328,7 +2330,7 @@ async function warrantyList(b, u) {
 }
 function warrantyForm(u, w = null) {
   return openModal({
-    title: `${t(w ? 'edit' : 'add_warranty')} — ${t('bunit')} ${unitLabel(u)}`,
+    title: `${t(w ? 'edit' : 'add_warranty')}: ${t('bunit')} ${unitLabel(u)}`,
     body: `<label class="field req"><span>${esc(t('item'))}</span><select name="item_id" required>${options(state.refs.items, { label: itemLabel, selected: w?.item_id, empty: '—' })}</select></label>
       <div class="form-grid">
         <label class="field req"><span>${esc(t('start_date'))}</span><input type="date" name="start_date" value="${esc(w?.start_date ?? today())}" required></label>
@@ -2359,7 +2361,7 @@ async function unitItemsList(b, u) {
     const canE = can('units_edit');
     let pick = null;
     await openModal({
-      title: `${t('unit_items')} — ${nm(b)} · ${t('bunit')} ${unitLabel(u)}`, wide: true, footer: true,
+      title: `${t('unit_items')}: ${nm(b)}${SEP()}${t('bunit')} ${unitLabel(u)}`, wide: true, footer: true,
       body: `${canW ? `<button type="button" class="btn primary sm" id="ui-add">+ ${esc(t('add_unit_item'))}</button>` : ''}
         <div class="table-wrap" style="margin-top:10px"><table><thead><tr>
           <th class="ln">#</th><th>${esc(t('item'))}</th><th class="num">${esc(t('quantity'))}</th><th>${esc(t('unit'))}</th><th>${esc(t('warranties'))}</th><th>${esc(t('notes'))}</th><th></th></tr></thead><tbody>
@@ -2387,7 +2389,7 @@ async function unitItemsList(b, u) {
 }
 function unitItemForm(u, r = null) {
   return openModal({
-    title: `${t(r ? 'edit' : 'add_unit_item')} — ${t('bunit')} ${unitLabel(u)}`,
+    title: `${t(r ? 'edit' : 'add_unit_item')}: ${t('bunit')} ${unitLabel(u)}`,
     body: `<label class="field req"><span>${esc(t('item'))}</span><select name="item_id" required>${options(state.refs.items, { label: itemLabel, selected: r?.item_id, empty: '—' })}</select></label>
       <div class="form-grid">
         <label class="field req"><span>${esc(t('quantity'))}</span><input type="number" name="quantity" min="0.001" step="any" value="${esc(r?.quantity ?? 1)}" required></label>
@@ -2427,13 +2429,13 @@ async function budgetNoticeHtml(whId, value) {
   const spent = pos.reduce((s2, o) => s2 + poNet(o) - returnsValue(o.purchase_returns), 0);
   const after = budgetState(b, spent + value);
   if (after.lvl === 'ok') return '';
-  return `<div class="notice ${after.lvl === 'over' ? 'danger' : ''}"><strong>${after.lvl === 'over' ? '⚠️' : '💰'} ${esc(t(after.lvl === 'over' ? 'budget_will_over' : 'budget_will_near'))}</strong><br>
-    ${esc(`${t('budget')}: ${money(after.amount)} — ${t('plot_spent')}: ${money(spent)} — ${t('budget_after')}: ${money(spent + value)} (${num(after.pct, 0)}%) — ${budgetLeftText(after)}`)}</div>`;
+  return `<div class="notice ${after.lvl === 'over' ? 'danger' : ''}"><strong>${after.lvl === 'over' ? `${ico('warn')} ` : ''}${esc(t(after.lvl === 'over' ? 'budget_will_over' : 'budget_will_near'))}</strong><br>
+    ${esc(`${t('budget')}: ${money(after.amount)} - ${t('plot_spent')}: ${money(spent)} - ${t('budget_after')}: ${money(spent + value)} (${num(after.pct, 0)}%) - ${budgetLeftText(after)}`)}</div>`;
 }
 async function budgetForm(b) {
   const cur = budgetOf(b.id);
   const done = await openModal({
-    title: `${t('budget')} — ${nm(b)}`,
+    title: `${t('budget')}: ${nm(b)}`,
     body: `<label class="field"><span>${esc(t('budget_amount'))} (${esc(CURRENCY[state.lang])})</span>
         <input name="amount" type="number" step="0.001" min="0.001" value="${cur || ''}"></label>
       <div class="hint">${esc(t('budget_hint'))}</div>`,
@@ -2448,7 +2450,7 @@ async function budgetForm(b) {
 
 async function buildingForm(b = null) {
   const done = await openModal({
-    title: `${t(b ? 'edit' : 'add')} — ${t('building')}`, wide: true,
+    title: `${t(b ? 'edit' : 'add')}: ${t('building')}`, wide: true,
     body: `<div class="form-grid">${BUILDING_FIELDS.map((f) => fieldHtml(f, b?.[f.k])).join('')}</div>`,
     onSubmit: async (form) => {
       const data = readFields(form, BUILDING_FIELDS);
@@ -2469,7 +2471,7 @@ async function pageBuildings(el, id) {
   const hasBudgets = state.refs.budgets.length > 0; // عمودا الميزانية في ملف Excel بعد تحديد أول ميزانية
   const budgetCell = (b) => {
     const s = budgetState(b, sumOf(b).spent);
-    return s ? `<div class="bld-budget" title="${esc(`${money(s.amount)} — ${budgetLeftText(s)}`)}"><small class="muted">${esc(t('budget'))}</small> ${budgetBadge(s)}</div>` : '';
+    return s ? `<div class="bld-budget" title="${esc(`${money(s.amount)} - ${budgetLeftText(s)}`)}"><small class="muted">${esc(t('budget'))}</small> ${budgetBadge(s)}</div>` : '';
   };
   const sumOf = (b) => {
     const mine = spend.filter((x) => x.warehouse_id === b.warehouse_id);
@@ -2477,8 +2479,8 @@ async function pageBuildings(el, id) {
   };
   el.innerHTML = `
     <div class="page-head"><h1>${esc(t('buildings'))}</h1>
-      ${canWrite ? `<button class="btn" id="xl-import">⤒ ${esc(t('upload_excel'))}</button>` : ''}
-      <button class="btn" id="csv">${'⤓ ' + esc(t('export_excel'))}</button>
+      ${canWrite ? `<button class="btn" id="xl-import">${ico('upload')} ${esc(t('upload_excel'))}</button>` : ''}
+      <button class="btn" id="csv">${ico('download')} ${esc(t('export_excel'))}</button>
       ${canWrite ? `<button class="btn primary" id="add">+ ${esc(t('add_building'))}</button>` : ''}</div>
     <div class="grid kpis bld-kpis" id="bld-kpis"></div>
     <div class="card">
@@ -2507,7 +2509,7 @@ async function pageBuildings(el, id) {
       <td>${plotMapUrl(b) ? `<span class="bld-loc">${plotLocButtons(b)}</span>` : dash}</td>
       <td>${bBadge(b.status)}</td>
       <td class="num">${nz(sumOf(b).units, 0)}</td>
-      <td><button class="btn sm bld-open" data-open="${b.id}">${esc(t('open_site'))} ${state.lang === 'ar' ? '←' : '→'}</button></td></tr>`).join('')
+      <td><button class="btn sm bld-open" data-open="${b.id}">${esc(t('open_site'))}</button></td></tr>`).join('')
       : `<tr><td colspan="99" class="empty">${esc(t('no_buildings'))}</td></tr>`;
     const cnt = (st) => list.filter((b) => b.status === st).length;
     $('#bld-kpis', el).innerHTML = `
@@ -2554,31 +2556,31 @@ async function pageBuildingDetail(el, id) {
   const unitsSpent = sumSpend(spend.filter((x) => x.unit_id));
 
   el.innerHTML = `
-    <div class="page-head"><a class="btn no-print" href="#/buildings">${state.lang === 'ar' ? '→' : '←'} ${esc(t('back'))}</a>
+    <div class="page-head"><a class="btn no-print" href="#/buildings">${ico('back')} ${esc(t('back'))}</a>
       <h1>${esc(nm(b))} <small class="muted-code">${esc(b.code)}</small> ${bBadge(b.status)}</h1>
       <div class="btn-row">
         ${can('po') ? `<button class="btn" data-act="po">+ ${esc(t('po_for_site'))}</button>` : ''}
         ${can('units_add') ? `<button class="btn" data-act="unit">+ ${esc(t('add_bunit'))}</button>` : ''}
         ${can('buildings_edit') ? `<button class="btn" data-act="edit">${esc(t('edit'))}</button>` : ''}
         ${can('del_buildings') ? `<button class="btn danger" data-act="delete">${esc(t('delete'))}</button>` : ''}
-        ${seeOrders ? `<button class="btn" data-act="excel">⤓ ${esc(t('export_excel'))}</button>` : ''}
+        ${seeOrders ? `<button class="btn" data-act="excel">${ico('download')} ${esc(t('export_excel'))}</button>` : ''}
         <button class="btn" onclick="window.print()">${esc(t('print'))}</button>
       </div></div>
     <div class="card card-pad" style="margin-bottom:16px"><div class="meta">
       <div><small>${esc(t('address'))}</small>${esc(bAddress(b) || '—')}</div>
       <div><small>${esc(t('client_name'))}</small>${esc(b.client_name || '—')}</div>
       <div><small>${esc(t('engineer'))}</small>${esc(b.engineer || '—')}</div>
-      <div><small>${esc(t('guard_phone'))}</small>${b.guard_phone ? `<a href="tel:${esc(b.guard_phone)}" class="tel">📞 ${esc(b.guard_phone)}</a>` : '—'}</div>
+      <div><small>${esc(t('guard_phone'))}</small>${b.guard_phone ? `<a href="tel:${esc(b.guard_phone)}" class="tel">${ico('phone')} ${esc(b.guard_phone)}</a>` : '—'}</div>
       <div><small>${esc(t('plot_location'))}</small>${plotMapUrl(b) ? `<span class="btn-row">${plotLocButtons(b)}</span>` : '—'}</div>
       ${b.notes ? `<div><small>${esc(t('notes'))}</small>${esc(b.notes)}</div>` : ''}
     </div></div>
-    ${bud && bud.lvl !== 'ok' ? `<div class="notice ${bud.lvl === 'over' ? 'danger' : ''}">${bud.lvl === 'over' ? '⚠️' : '💰'} <strong>${esc(t(bud.lvl === 'over' ? 'budget_is_over' : 'budget_is_near'))}</strong> — ${esc(budgetLeftText(bud))}</div>` : ''}
+    ${bud && bud.lvl !== 'ok' ? `<div class="notice ${bud.lvl === 'over' ? 'danger' : ''}">${bud.lvl === 'over' ? `${ico('warn')} ` : ''}<strong>${esc(t(bud.lvl === 'over' ? 'budget_is_over' : 'budget_is_near'))}</strong> - ${esc(budgetLeftText(bud))}</div>` : ''}
     <div class="grid kpis">
       ${noMoney ? '' : `<div class="card kpi"><div class="label">${esc(t('plot_spent'))}</div><div class="value">${esc(money(spent))}</div></div>`}
       ${bud || isAdmin() ? `<div class="card kpi"><div class="label">${esc(t('budget'))} ${bud ? budgetBadge(bud) : ''}</div>
         ${bud ? `<div class="value">${esc(money(bud.amount))}</div>
         <div class="bar budget-bar ${bud.lvl}"><i style="width:${Math.min(100, bud.pct)}%"></i></div><small class="muted">${esc(budgetLeftText(bud))}</small>` : ''}
-        ${isAdmin() ? `<div class="no-print" style="margin-top:8px"><button class="btn sm" data-act="budget">💰 ${esc(t(bud ? 'budget_edit' : 'budget_set'))}</button></div>` : ''}</div>` : ''}
+        ${isAdmin() ? `<div class="no-print" style="margin-top:8px"><button class="btn sm" data-act="budget">${esc(t(bud ? 'budget_edit' : 'budget_set'))}</button></div>` : ''}</div>` : ''}
       ${noMoney ? '' : `<div class="card kpi"><div class="label">${esc(t('units_spent'))}</div><div class="value">${esc(money(unitsSpent))}</div></div>
       <div class="card kpi"><div class="label">${esc(t('orders'))}</div><div class="value">${num(sumSpend(spend, 'orders'), 0)}</div></div>`}
       <div class="card kpi"><div class="label">${esc(t('bunits'))}</div><div class="value">${num(units.length, 0)}</div></div>
@@ -2596,8 +2598,8 @@ async function pageBuildingDetail(el, id) {
     <div class="card" id="tab-units">
       <div class="card-pad no-print btn-row" style="padding-bottom:0">
         ${can('units_add') ? `<button class="btn primary sm" data-act="unit">+ ${esc(t('add_bunit'))}</button>` : ''}
-        <button class="btn sm" data-act="units-tpl">⤓ ${esc(t('dl_template'))}</button>
-        ${can('units_add') ? `<button class="btn sm" data-act="units-imp">⤒ ${esc(t('upload_template'))}</button>` : ''}
+        <button class="btn sm" data-act="units-tpl">${ico('download')} ${esc(t('dl_template'))}</button>
+        ${can('units_add') ? `<button class="btn sm" data-act="units-imp">${ico('upload')} ${esc(t('upload_template'))}</button>` : ''}
       </div>
       <div class="table-wrap"><table><thead><tr>
       <th class="ln">#</th><th>${esc(t('unit_no'))}</th><th>${esc(t('unit_type'))}</th><th>${esc(t('floor'))}</th>${noMoney ? '' : `<th class="num">${esc(t('unit_spent'))}</th>`}<th>${esc(t('warranties'))}</th><th>${esc(t('notes'))}</th><th></th></tr></thead><tbody>
@@ -2606,9 +2608,9 @@ async function pageBuildingDetail(el, id) {
         <td>${(() => { const ws = unitWarranties(u.id); const a = ws.filter((w) => wState(w) === 'active').length;
           return ws.length ? `<span class="badge ${a ? 'ok' : ''}">${a} ${esc(t('w_active'))}</span> <small class="muted">/ ${ws.length}</small>` : '<span class="muted">—</span>'; })()}</td>
         <td>${esc(u.notes || '')}</td>
-        <td class="actions no-print"><button class="btn sm" data-uitems="${u.id}">🔧 ${esc(t('unit_items'))}${unitBasicItems(u.id).length ? ` (${unitBasicItems(u.id).length})` : ''}</button>
-          <button class="btn sm" data-uwar="${u.id}">🛡 ${esc(t('warranties'))}</button>
-          ${canView('reports') && reportTabs().includes('units') ? `<button class="btn sm primary" data-urep="${u.id}">▤ ${esc(t('unit_report'))}</button>` : ''}
+        <td class="actions no-print"><button class="btn sm" data-uitems="${u.id}">${esc(t('unit_items'))}${unitBasicItems(u.id).length ? ` (${unitBasicItems(u.id).length})` : ''}</button>
+          <button class="btn sm" data-uwar="${u.id}">${esc(t('warranties'))}</button>
+          ${canView('reports') && reportTabs().includes('units') ? `<button class="btn sm primary" data-urep="${u.id}">${esc(t('unit_report'))}</button>` : ''}
           ${can('units_edit') ? `<button class="btn sm" data-uedit="${u.id}">${esc(t('edit'))}</button>
           <button class="btn sm danger" data-udel="${u.id}">${esc(t('delete'))}</button>` : ''}</td></tr>`).join('')
         || `<tr><td colspan="99" class="empty">${esc(t('bunits_empty'))}</td></tr>`}
@@ -2650,12 +2652,12 @@ async function pageBuildingDetail(el, id) {
       if (act === 'excel') {
         downloadExcel(`plot_${b.code}`, [t('number'), t('order_date'), t('supplier'), t('pr_dest'), t('total'), t('returned_value'), t('rp_net'), t('status')],
           spentPos.map((o) => [o.number, o.order_date, o.suppliers?.name, destText(o), poNet(o), returnsValue(o.purchase_returns), poNet(o) - returnsValue(o.purchase_returns), t(`st_${o.status}`)]),
-          `${t('plot_spent')} — ${nm(b)}`);
+          `${t('plot_spent')} - ${nm(b)}`);
         return;
       }
       if (act === 'po') { const nid = await orderForm(null, { warehouse_id: wh }); if (nid) { toast(t('saved')); await offerBalancePay(nid); location.hash = `#/orders/${nid}`; } }
       if (act === 'unit' && await unitForm(b)) refresh('units');
-      if (act === 'units-tpl') { const tp = unitsTemplate(b); downloadExcel(tp.name, tp.headers, tp.rows, `${t('bunits')} — ${nm(b)}`, tp.lists, [], []); return; }
+      if (act === 'units-tpl') { const tp = unitsTemplate(b); downloadExcel(tp.name, tp.headers, tp.rows, `${t('bunits')} - ${nm(b)}`, tp.lists, [], []); return; }
       if (act === 'units-imp' && await importUnits(b)) refresh('units');
       if (act === 'budget' && await budgetForm(b)) refresh();
       if (act === 'edit' && await buildingForm(b)) refresh();
@@ -2707,12 +2709,12 @@ function importDialog({ title, template, optionsHtml = '', analyze, columns }) {
     body: `
       <div class="imp-help">
         <p>${esc(t('import_help'))}</p>
-        <button type="button" class="btn sm" id="imp-template">⤓ ${esc(t('download_template'))}</button>
+        <button type="button" class="btn sm" id="imp-template">${ico('download')} ${esc(t('download_template'))}</button>
       </div>
       ${optionsHtml}
       <label class="imp-drop" id="imp-drop">
         <input type="file" id="imp-file" accept=".xlsx,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv">
-        <span class="imp-drop-ico">⤒</span>
+        <span class="imp-drop-ico">${ico('upload')}</span>
         <strong id="imp-file-name">${esc(t('choose_excel'))}</strong>
         <small>${esc(t('excel_formats'))}</small>
       </label>
@@ -2776,7 +2778,7 @@ function findHeader(rows, fields, required) {
 function importItems() {
   const unitDefault = 'حبة';
   return importDialog({
-    title: `${t('upload_excel')} — ${t('items')}`,
+    title: `${t('upload_excel')}: ${t('items')}`,
     columns: [t('sku'), t('name_ar'), t('category'), t('unit'), t('unit_cost')],
     template: {
       name: 'items_template',
@@ -2862,7 +2864,7 @@ const phoneStr = (v) => (typeof v === 'number' ? String(Math.round(v)) : str(v))
 
 function importSuppliers() {
   return importDialog({
-    title: `${t('upload_excel')} — ${t('suppliers')}`,
+    title: `${t('upload_excel')}: ${t('suppliers')}`,
     columns: [t('name'), t('contact_person'), t('phone'), t('email'), t('address')],
     template: {
       name: 'suppliers_template',
@@ -2948,7 +2950,7 @@ function parseBuildingStatus(v) {
 }
 function importBuildings() {
   return importDialog({
-    title: `${t('upload_excel')} — ${t('buildings')}`,
+    title: `${t('upload_excel')}: ${t('buildings')}`,
     columns: [t('plot_code'), t('building'), t('area'), t('engineer'), t('guard_phone'), t('status')],
     template: buildingTemplate(),
     analyze: async (rows) => {
@@ -3030,7 +3032,7 @@ function unitsTemplate(b) {
 }
 function importUnits(b) {
   return importDialog({
-    title: `${t('upload_template')} — ${t('bunits')} · ${nm(b)}`,
+    title: `${t('upload_template')}: ${t('bunits')}${SEP()}${nm(b)}`,
     columns: [t('unit_no'), t('unit_type'), t('floor'), t('notes')],
     template: unitsTemplate(b),
     analyze: async (rows) => {
@@ -3081,7 +3083,7 @@ function importUnits(b) {
 
 function importWarehouses() {
   return importDialog({
-    title: `${t('upload_excel')} — ${t('warehouses')}`,
+    title: `${t('upload_excel')}: ${t('warehouses')}`,
     columns: [t('code'), t('name_ar'), t('name_en'), t('location')],
     template: {
       name: 'warehouses_template',
@@ -3150,7 +3152,7 @@ function importStock() {
   const firstMain = state.refs.warehouses.find((w) => w.kind !== 'site' && w.active);
   const firstSite = state.refs.buildings[0];
   return importDialog({
-    title: `${t('upload_excel')} — ${t('stock')}`,
+    title: `${t('upload_excel')}: ${t('stock')}`,
     columns: [t('sku'), t('item'), t('warehouse'), t('imp_current'), t('quantity'), t('imp_change')],
     template: {
       name: 'stock_template',
@@ -3230,7 +3232,7 @@ function importStock() {
             for (const [id, cost] of costs) await q(sb.from('items').update({ unit_cost: cost }).eq('id', id));
           }
           const uid = state.session.user.id;
-          const note = `${t('excel_import_note')} — ${today()}`;
+          const note = `${t('excel_import_note')} - ${today()}`;
           const moves = good.map((l) => ({
             movement_type: mode === 'set' ? 'adjustment' : 'receipt',
             item_id: (l.item || items.get(l.sku.toLowerCase())).id,
@@ -3293,7 +3295,7 @@ async function loadTasks() {
   const holders = await stepHolders();
   const held = (...keys) => holders(...keys).length > 0;
   const step = { submitted: 'price', returned: 'price', priced: 'approve', prop_approved: 'approve', gm_approved: 'approve', fin_approved: 'final' };
-  const place = (r) => [r.warehouses ? whLabel(r.warehouses) : '', r.unit_id ? unitLabel(unitById(r.unit_id)) : ''].filter(Boolean).join(' · ');
+  const place = (r) => [r.warehouses ? whLabel(r.warehouses) : '', r.unit_id ? unitLabel(unitById(r.unit_id)) : ''].filter(Boolean).join(SEP());
   const inboxOf = (kind) => {
     const st = myInbox(kind).filter((x) => kind !== 'maintenance' || !held(MAINT_STEP[x]));
     if (!st.length) return [];
@@ -3398,8 +3400,8 @@ function runTaskAct(el) {
 
 const countText = (key, n) => { const [one, two, few, many] = t(key).split('|'); return n === 1 ? one : n === 2 ? two : `${num(n, 0)} ${n % 100 >= 3 && n % 100 <= 10 ? few : many}`; };
 function taskCard(x) {
-  const when = x.kind === 'pay' && x.due ? { cls: x.dueIn <= 0 ? 'danger' : 'warn', txt: x.dueIn < 0 ? `${t('due_late')} · ${dt(x.due)}` : x.dueIn === 0 ? t('tk_due_today') : `${t('due_date')}: ${dt(x.due)}` }
-    : x.need && x.needIn <= 0 ? { cls: 'danger', txt: x.needIn === 0 ? t('tk_need_today') : `${t('tk_need_late')} · ${dt(x.need)}` }
+  const when = x.kind === 'pay' && x.due ? { cls: x.dueIn <= 0 ? 'danger' : 'warn', txt: x.dueIn < 0 ? `${t('due_late')}${SEP()}${dt(x.due)}` : x.dueIn === 0 ? t('tk_due_today') : `${t('due_date')}: ${dt(x.due)}` }
+    : x.need && x.needIn <= 0 ? { cls: 'danger', txt: x.needIn === 0 ? t('tk_need_today') : `${t('tk_need_late')}${SEP()}${dt(x.need)}` }
       : { cls: x.level ? 'warn' : '', txt: `${t(x.kind === 'pay' ? 'tk_arrived' : x.kind === 'draft' ? 'tk_started' : ['receive', 'send', 'rfq'].includes(x.kind) ? 'tk_created' : x.kind === 'watch' ? 'tk_there' : 'tk_waiting')} ${timeAgo(x.since)}` };
   const doc = ['send', 'receive', 'pay'].includes(x.kind) || x.direct ? 'po_doc' : x.kind === 'rfq' ? 'rfq_doc' : 'request_doc';
   const info = [x.supplier && ['supplier', x.supplier], x.who && ['requested_by', x.who], x.lines && ['lines', num(x.lines, 0)]].filter(Boolean);
@@ -3430,16 +3432,16 @@ async function pageMyTasks(el) {
         <div><small>${esc(heroDay())}</small>
           <h1>${esc(greeting())}${state.lang === 'ar' ? '،' : ','} ${esc(state.profile.full_name || '')}</h1>
           <p>${esc(mine ? countText('tk_count', mine) : t('tk_none'))}</p></div>
-        <div class="tk-total ${mine ? '' : 'done'}" aria-hidden="true">${mine ? num(mine, 0) : '✓'}</div>
+        <div class="tk-total ${mine ? '' : 'done'}" aria-hidden="true">${mine ? num(mine, 0) : ico('check')}</div>
         ${SADU}
       </section>
       ${kinds.length > 1 ? `<div class="tk-tiles">${kinds.map((k) => `<button class="tk-tile tk-${k} ${state.taskKind === k ? 'on' : ''}" data-kind="${k}" aria-pressed="${state.taskKind === k}">
         ${taskIco(k)}<b>${num(tasks.filter((x) => x.kind === k).length, 0)}</b><span>${esc(t(`tk_${k}`))}</span></button>`).join('')}</div>` : ''}
       ${state.taskKind ? `<button class="btn sm tk-all" data-kind="">${esc(t('tk_show_all'))}</button>` : ''}
-      ${shown.map((k) => `<section class="tk-group tk-${k}"><h2>${esc(t(`tk_${k}_title`))}</h2>${k === 'pay' && tasks.filter((x) => x.kind === k).length > 1 ? `<button class="btn sm bp-open" data-batch-pay>💳 ${esc(t('bp_btn'))}</button>` : ''}${tasks.filter((x) => x.kind === k).map(taskCard).join('')}</section>`).join('')}
-      ${tasks.length ? '' : `<div class="card tk-empty"><span>✓</span><h2>${esc(t('tk_none'))}</h2><p>${esc(t('tk_none_sub'))}</p>
+      ${shown.map((k) => `<section class="tk-group tk-${k}"><h2>${esc(t(`tk_${k}_title`))}</h2>${k === 'pay' && tasks.filter((x) => x.kind === k).length > 1 ? `<button class="btn sm bp-open" data-batch-pay>${esc(t('bp_btn'))}</button>` : ''}${tasks.filter((x) => x.kind === k).map(taskCard).join('')}</section>`).join('')}
+      ${tasks.length ? '' : `<div class="card tk-empty"><span>${ico('check')}</span><h2>${esc(t('tk_none'))}</h2><p>${esc(t('tk_none_sub'))}</p>
         ${shortcuts.length ? `<div class="btn-row">${shortcuts.map((k) => `<a class="btn" href="#/${k}">${esc(t(k))}</a>`).join('')}</div>` : ''}</div>`}
-      ${later.length ? `<p class="tk-later">💳 ${esc(srFill('tk_later', { n: countText('tk_pays', later.length), d: dt(later[0].due) }))}</p>` : ''}
+      ${later.length ? `<p class="tk-later">${esc(srFill('tk_later', { n: countText('tk_pays', later.length), d: dt(later[0].due) }))}</p>` : ''}
     </div>`;
   };
   draw();
@@ -3507,7 +3509,7 @@ function dashValDonut(rows0, n = 6) {
   const R = 42, C = 2 * Math.PI * R, gap = list.length > 1 ? 2.2 : 0;
   let off = 0;
   const parts = list.map((r, i) => ({ ...r, color: r.muted ? '#b5ab98' : COLORS[i % COLORS.length], pct: Math.round((r.v / total) * 100) }));
-  const tip = (p) => `${p.label}: ${money(p.v)} · ${num(p.n, 0)} ${t('dash_orders_n')} (${p.pct}%)`;
+  const tip = (p) => `${p.label}: ${money(p.v)}${SEP()}${num(p.n, 0)} ${t('dash_orders_n')} (${p.pct}%)`;
   const segs = parts.map((p) => {
     const len = (p.v / total) * C;
     const sg = `<circle r="${R}" cx="60" cy="60" fill="none" stroke="${p.color}" stroke-width="14" stroke-dasharray="${Math.max(0.01, len - gap)} ${C}" stroke-dashoffset="${-off}" ${p.href ? `class="dv-link" onclick="location.hash='${esc(p.href)}'"` : ''} data-tip="${esc(tip(p))}"/>`;
@@ -3530,7 +3532,7 @@ function dashValCols(rows0, n = 6) {
   const total = list.reduce((x, r) => x + r.v, 0);
   const max = Math.max(...list.map((r) => r.v));
   const parts = list.map((r, i) => ({ ...r, color: r.muted ? '#b5ab98' : COLORS[i % COLORS.length], pct: Math.round((r.v / total) * 100) }));
-  const tip = (p) => `${p.label}: ${money(p.v)} · ${num(p.n, 0)} ${t('dash_orders_n')} (${p.pct}%)`;
+  const tip = (p) => `${p.label}: ${money(p.v)}${SEP()}${num(p.n, 0)} ${t('dash_orders_n')} (${p.pct}%)`;
   return `<div class="val-cols">
     <div class="vc-plot">${parts.map((p) => `<div class="vc-col" ${p.href ? `onclick="location.hash='${esc(p.href)}'" style="cursor:pointer"` : ''} data-tip="${esc(tip(p))}">
       <b class="vc-amt">${esc(num(p.v, 3))}</b><small class="vc-pct">${p.pct}%</small>
@@ -3690,7 +3692,7 @@ async function pageDashboard(el) {
     poByWh.set(o.warehouse_id, a);
   });
   const supVal = [...spendAgg].map(([id, a]) => ({ label: supName(id), v: a.v, n: a.n, href: supHref(id) }));
-  const bldVal = blds.filter((b) => b.warehouse_id && poByWh.has(b.warehouse_id)).map((b) => ({ label: `${b.code} — ${nm(b)}`, v: poByWh.get(b.warehouse_id).v, n: poByWh.get(b.warehouse_id).n, href: canView('buildings') ? `#/buildings/${b.id}` : '' }));
+  const bldVal = blds.filter((b) => b.warehouse_id && poByWh.has(b.warehouse_id)).map((b) => ({ label: `${b.code} - ${nm(b)}`, v: poByWh.get(b.warehouse_id).v, n: poByWh.get(b.warehouse_id).n, href: canView('buildings') ? `#/buildings/${b.id}` : '' }));
   const prByWh = new Map();
   prRows.forEach((r) => { if (r.warehouse_id) prByWh.set(r.warehouse_id, (prByWh.get(r.warehouse_id) || 0) + 1); });
 
@@ -3700,8 +3702,8 @@ async function pageDashboard(el) {
     { k: 'on_hold', color: 'var(--kw-red)' }, { k: 'completed', color: 'var(--kw-green)' },
   ];
   const stParts = ST.map((s) => ({ label: t(`bst_${s.k}`), n: blds.filter((b) => b.status === s.k).length, color: s.color }));
-  const bldCount = topCount(blds.filter((b) => b.warehouse_id).map((b) => ({ label: `${b.code} — ${nm(b)}`, v: prByWh.get(b.warehouse_id) || 0, href: canView('buildings') ? `#/buildings/${b.id}` : '' })), 'dash_requests_n');
-  const bldStock = topN(blds.filter((b) => b.warehouse_id).map((b) => ({ label: `${b.code} — ${nm(b)}`, v: valOf([b.warehouse_id]), href: canView('buildings') ? `#/buildings/${b.id}` : '' })), 8);
+  const bldCount = topCount(blds.filter((b) => b.warehouse_id).map((b) => ({ label: `${b.code} - ${nm(b)}`, v: prByWh.get(b.warehouse_id) || 0, href: canView('buildings') ? `#/buildings/${b.id}` : '' })), 'dash_requests_n');
+  const bldStock = topN(blds.filter((b) => b.warehouse_id).map((b) => ({ label: `${b.code} - ${nm(b)}`, v: valOf([b.warehouse_id]), href: canView('buildings') ? `#/buildings/${b.id}` : '' })), 8);
 
   const kpi = (k, label, value, href, extra = '') => `<${href ? `a href="${href}"` : 'div'} class="card kpi kpi-${k} tilt ${extra}">${dashIco(k)}
       <div class="kpi-body"><div class="label">${esc(label)}</div><div class="value">${value}</div></div></${href ? 'a' : 'div'}>`;
@@ -3748,12 +3750,12 @@ function movementsTable(rows, { admin = false } = {}) {
       <th>${esc(t('date'))}</th><th>${esc(t('type'))}</th><th>${esc(t('item'))}</th><th>${esc(t('warehouse'))}</th>
       <th class="num">${esc(t('quantity'))}</th><th>${esc(t('note'))}</th><th>${esc(t('user'))}</th>${admin ? '<th class="no-print"></th>' : ''}</tr></thead><tbody>
     ${rows.map((m) => `<tr><td>${esc(dt(m.created_at, true))}</td><td>${esc(t(`mv_${m.movement_type}`))}</td>
-      <td>${esc(m.items?.sku)} — ${esc(nm(m.items))}</td><td>${esc(nm(m.warehouses) || m.warehouses?.code)}</td>
+      <td>${esc(m.items?.sku)} - ${esc(nm(m.items))}</td><td>${esc(nm(m.warehouses) || m.warehouses?.code)}</td>
       <td class="num ${m.quantity < 0 ? 'neg' : 'pos'}">${m.quantity > 0 ? '+' : ''}${num(m.quantity, 3)} ${esc(m.items?.unit)}</td>
       <td>${esc(m.note)}</td><td>${esc(m.profiles?.full_name ?? '')}</td>
       ${admin ? `<td class="no-print">${m.ref_type === 'po_return' ? '' : `<div class="act-btns">
-        <button class="btn sm" data-mv-edit="${m.id}" title="${esc(t('edit'))}">✎ <span>${esc(t('edit'))}</span></button>
-        <button class="btn sm danger" data-mv-del="${m.id}" title="${esc(t('delete'))}">✕</button></div>`}</td>` : ''}</tr>`).join('')}
+        <button class="btn sm" data-mv-edit="${m.id}" title="${esc(t('edit'))}">${ico('edit')} <span>${esc(t('edit'))}</span></button>
+        <button class="btn sm danger" data-mv-del="${m.id}" title="${esc(t('delete'))}">${ico('x')}</button></div>`}</td>` : ''}</tr>`).join('')}
   </tbody></table></div>`;
 }
 
@@ -3765,7 +3767,7 @@ function movementEditForm(m) {
   const isAdj = m.movement_type === 'adjustment';
   const qty = isAdj ? Number(m.quantity) : Math.abs(Number(m.quantity));
   const body = `
-    <div class="hint">${esc(t(`mv_${m.movement_type}`))} — ${esc(m.items?.sku)} — ${esc(nm(m.items))} — ${esc(m.warehouses?.code)}</div>
+    <div class="hint">${esc(t(`mv_${m.movement_type}`))} - ${esc(m.items?.sku)} - ${esc(nm(m.items))} - ${esc(m.warehouses?.code)}</div>
     ${m.ref_type === 'transfer' ? `<div class="hint">${esc(t('mv_transfer_hint'))}</div>` : ''}
     <div class="form-grid">
       <label class="field req"><span>${esc(t('quantity'))}</span><input name="qty" type="number" step="any" ${isAdj ? '' : 'min="0"'} value="${qty}" required></label>
@@ -3798,7 +3800,7 @@ async function pageStock(el) {
   const rows = sortSku(await q(sb.from('v_stock').select('*').order('sku')));
   el.innerHTML = `
     <div class="page-head"><h1>${esc(t('stock'))}</h1>
-      ${can('move_in') || can('move_adjust') ? `<button class="btn" id="xl-import">⤒ ${esc(t('upload_excel'))}</button>` : ''}<button class="btn" id="csv">${'⤓ ' + esc(t('export_excel'))}</button></div>
+      ${can('move_in') || can('move_adjust') ? `<button class="btn" id="xl-import">${ico('upload')} ${esc(t('upload_excel'))}</button>` : ''}<button class="btn" id="csv">${ico('download')} ${esc(t('export_excel'))}</button></div>
     <div class="card">
       <div class="toolbar">
         <input id="search" placeholder="${esc(t('search'))}">
@@ -3840,10 +3842,10 @@ async function pageMovements(el) {
   el.innerHTML = `
     <div class="page-head"><h1>${esc(t('movements'))}</h1>
       ${canMoveAny() || can('pr_store') ? `<div class="btn-row">
-        ${can('pr_store') ? `<button class="btn" id="pr-store">🛒 ${esc(t('pr_for_store'))}</button>` : ''}
+        ${can('pr_store') ? `<button class="btn" id="pr-store">${esc(t('pr_for_store'))}</button>` : ''}
         ${can('move_in') ? `<button class="btn primary" data-mv="receipt">+ ${esc(t('new_receipt'))}</button>` : ''}
         ${can('move_out') ? `<button class="btn" data-mv="issue">− ${esc(t('new_issue'))}</button>` : ''}
-        ${can('move_transfer') ? `<button class="btn" data-mv="transfer">⇄ ${esc(t('new_transfer'))}</button>` : ''}
+        ${can('move_transfer') ? `<button class="btn" data-mv="transfer">${esc(t('new_transfer'))}</button>` : ''}
         ${can('move_adjust') ? `<button class="btn" data-mv="adjustment">± ${esc(t('new_adjustment'))}</button>` : ''}
       </div>` : ''}
     </div>
@@ -3854,7 +3856,7 @@ async function pageMovements(el) {
         <select id="f-wh">${whOptions({ all: true, empty: `${t('warehouse')}: ${t('all')}` })}</select>
         <select id="f-item">${options(state.refs.items, { label: itemLabel, empty: `${t('item')}: ${t('all')}` })}</select>
         <input type="date" id="f-from" title="${esc(t('date_from'))}"><input type="date" id="f-to" title="${esc(t('date_to'))}">
-        <button class="btn" id="csv">${'⤓ ' + esc(t('export_excel'))}</button>
+        <button class="btn" id="csv">${ico('download')} ${esc(t('export_excel'))}</button>
       </div>
       <div id="list"></div>
     </div>`;
@@ -3997,7 +3999,7 @@ function initLinesEditor(form, withPrice, initial = [], { keepIds = false, lineS
         sums.set(sid, (sums.get(sid) ?? 0) + v);
       });
       $$('#lfoot .sup-sum', form).forEach((x) => x.remove());
-      if (sums.size > 1) $('#lfoot', form).insertAdjacentHTML('afterbegin', [...sums].map(([sid, v]) => `<tr class="sup-sum"><td colspan="7">${esc(t('total'))} — ${esc(supNameOf(sid) || t('no_supplier'))}</td><td class="num">${esc(money(v))}</td><td></td></tr>`).join(''));
+      if (sums.size > 1) $('#lfoot', form).insertAdjacentHTML('afterbegin', [...sums].map(([sid, v]) => `<tr class="sup-sum"><td colspan="7">${esc(t('total'))} - ${esc(supNameOf(sid) || t('no_supplier'))}</td><td class="num">${esc(money(v))}</td><td></td></tr>`).join(''));
     }
   };
   const add = (l = {}) => {
@@ -4009,7 +4011,7 @@ function initLinesEditor(form, withPrice, initial = [], { keepIds = false, lineS
       <td><input name="lqty" type="number" step="any" min="0" placeholder="${esc(t('quantity'))}" value="${esc(l.quantity ?? '')}"></td>
       <td class="lunit"><select name="lunit">${pickUnitOptions(l.unit || state.refs.items.find((i) => i.id === l.item_id)?.unit)}</select></td>
       ${withPrice ? `<td><input name="lprice" type="number" step="0.001" min="0" placeholder="${esc(t('unit_price'))}" value="${esc(l.unit_price ?? '')}"></td><td class="lhist"></td><td class="num ltotal"></td>` : ''}
-      <td><button type="button" class="btn sm danger" data-rm>✕</button></td>`;
+      <td><button type="button" class="btn sm danger" data-rm>${ico('x')}</button></td>`;
     body.appendChild(tr);
     if (keepIds && l.id) tr.dataset.lid = l.id;
     if (lineSup && l.list_price != null) tr.dataset.list = l.list_price;   // no longer used; earlier entries are kept as they are
@@ -4103,7 +4105,7 @@ function rfqSuppliersPicker(selected = [], exclude = []) {
     <div class="msel">
       <div class="msel-box" tabindex="0" role="button"><span class="msel-chips"></span><span class="msel-caret">▾</span></div>
       <div class="msel-panel" hidden>
-        <input type="search" class="sup-filter" placeholder="🔍 ${esc(t('search'))}">
+        <input type="search" class="sup-filter" placeholder="${esc(t('search'))}">
         <div class="msel-list">${list.map((x) => `<label class="sup-opt" data-name="${esc(normAr(`${x.name} ${x.phone ?? ''}`))}"><input type="checkbox" name="sup" value="${x.id}" data-label="${esc(x.name)}" ${sel.has(x.id) ? 'checked' : ''}>
           <span>${esc(x.name)}${srSmall(x.id)}</span>${x.phone ? `<small class="muted" dir="ltr">${esc(x.phone)}</small>` : ''}</label>`).join('') || `<div class="empty">${esc(t('no_data'))}</div>`}</div>
       </div>
@@ -4116,7 +4118,7 @@ function bindSuppliersPicker(form, placeholder = null) {
   const draw = () => {
     const on = $$('[name=sup]:checked', box);
     chips.innerHTML = on.length ? on.map((c) => `<span class="msel-chip">${esc(c.dataset.label)}<b data-un="${c.value}">×</b></span>`).join('')
-      : `<span class="muted">${placeholder ? esc(placeholder) : `— ${esc(t('rfq_pick_placeholder'))} —`}</span>`;
+      : `<span class="muted">${placeholder ? esc(placeholder) : `${esc(t('rfq_pick_placeholder'))}`}</span>`;
   };
   const openP = (v) => { panel.hidden = !v; box.classList.toggle('open', v); if (v) { f.value = ''; f.dispatchEvent(new Event('input')); f.focus(); } };
   $('.msel-box', box).onclick = (e) => {
@@ -4139,7 +4141,7 @@ function rfqForm(r = null, kind = prKind(r?.request_type)) {
   let getLines; let wCheck = () => true;
   const withSup = canT(kind, 'rfq') && !r;
   return openModal({
-    title: r ? `${t('edit')} — ${r.number}` : `📋 ${t('rfq_new')}`, wide: true,
+    title: r ? `${t('edit')}: ${r.number}` : `${t('rfq_new')}`, wide: true,
     submitLabel: r ? t('save') : t('submit_request'),
     body: `<div class="notice">${esc(t(isMaint(kind) ? 'rfq_no_approvals_m' : 'rfq_no_approvals'))}</div>
       <div class="form-grid">
@@ -4182,10 +4184,10 @@ function rfqForm(r = null, kind = prKind(r?.request_type)) {
 function rfqQuoteForm(r, x) {
   const qp = Object.fromEntries((x.rfq_quotes ?? []).map((qq) => [qq.rfq_line_id, qq.unit_price]));
   return openModal({
-    title: `💰 ${t('rfq_enter_prices')} — ${x.suppliers?.name ?? ''}`, wide: true,
+    title: `${t('rfq_enter_prices')}: ${x.suppliers?.name ?? ''}`, wide: true,
     body: `<div class="table-wrap"><table class="quote-table"><thead><tr><th class="ln">#</th><th>${esc(t('item'))}</th><th class="num">${esc(t('quantity'))}</th><th>${esc(t('unit'))}</th>
         <th>${esc(t('unit_price'))}</th><th class="num">${esc(t('total'))}</th></tr></thead><tbody>
-      ${r.rfq_lines.map((l, i) => `<tr><td class="ln">${i + 1}</td><td>${esc(`${l.items?.sku ?? ''} — ${nm(l.items)}`)}</td><td class="num">${num(l.quantity, 3)}</td>
+      ${r.rfq_lines.map((l, i) => `<tr><td class="ln">${i + 1}</td><td>${esc(`${l.items?.sku ?? ''} - ${nm(l.items)}`)}</td><td class="num">${num(l.quantity, 3)}</td>
         <td>${esc(l.unit || l.items?.unit || '')}</td>
         <td><input type="number" step="0.001" min="0" name="p_${l.id}" value="${qp[l.id] ?? ''}" data-q="${l.quantity}" placeholder="0.000" style="max-width:140px"><div data-rise="${l.id}"></div></td>
         <td class="num" data-tot="${l.id}">—</td></tr>`).join('')}
@@ -4241,20 +4243,20 @@ function rfqComparisonHtml(r, canPick) {
   if (!all.length) return `<div class="empty">${esc(t('rfq_no_quotes'))}</div>`;
   const isChosen = (o) => r.chosen_supplier_id === o.x.supplier_id;
   const place = (o, i) => (o ? `<div class="pod-col p${i + 1}">
-      ${best && o.total === best.total ? `<b class="pod-badge">★ ${esc(t('rfq_lowest'))}</b>` : ''}
-      <h4>${isChosen(o) ? '✓ ' : ''}${esc(o.name)}</h4><strong>${money(o.total)}</strong><small>${esc(t('rfq_deliver'))}: ${esc(rfqDays(o.x.delivery_days))}</small>
+      ${best && o.total === best.total ? `<b class="pod-badge">${esc(t('rfq_lowest'))}</b>` : ''}
+      <h4>${isChosen(o) ? `${ico('check')} ` : ''}${esc(o.name)}</h4><strong>${money(o.total)}</strong><small>${esc(t('rfq_deliver'))}: ${esc(rfqDays(o.x.delivery_days))}</small>
       <div class="pod-block" aria-hidden="true"><span>${i + 1}</span></div></div>` : '');
   const target = all.find(isChosen) ?? best;
   // saved = the average of the complete offers minus the chosen one, as trg_po_rfq_saving stores it on the order
   const diff = target?.complete && avg != null ? Math.round((avg - target.total) * 1000) / 1000 : null;
   const bar = target ? `<div class="rfq-win"><div>${diff > 0 ? `<strong>${esc(t('rfq_saved').replace('{v}', money(diff)))}</strong><small>${esc(t(target === best ? 'rfq_saved_best' : 'rfq_saved_sub').replace('{a}', money(avg)))}</small>`
       : `<small>${esc(t(avg == null ? 'rfq_one_offer' : 'rfq_same_price'))}</small>`}</div>
-      ${canPick && target === best ? `<button class="btn rfq-win-btn no-print" data-pick="${best.x.supplier_id}">${esc(t('rfq_pick').replace('{s}', best.name))}</button>` : isChosen(target) ? `<b>✓ ${esc(target.name)}</b>` : ''}</div>` : '';
+      ${canPick && target === best ? `<button class="btn rfq-win-btn no-print" data-pick="${best.x.supplier_id}">${esc(t('rfq_pick').replace('{s}', best.name))}</button>` : isChosen(target) ? `<b>${ico('check')} ${esc(target.name)}</b>` : ''}</div>` : '';
   const lowest = r.rfq_lines.map((l, i) => { const ps = all.map((o) => o.prices[i]).filter((v) => v != null); return ps.length > 1 ? Math.min(...ps) : null; });
   const ch = (o) => (isChosen(o) ? 'chosen' : '');
   return `${ranked.length ? `<div class="podium"><div class="pod-top"><span>${esc(t('rfq_got').replace('{q}', all.length).replace('{n}', r.rfq_suppliers.length))}</span></div>
       <div class="pod-towers">${TOWERS_SVG}</div><div class="pod-row">${place(ranked[1], 1)}${place(ranked[0], 0)}${place(ranked[2], 2)}</div>${SADU}</div>` : ''}
-    <div class="table-wrap"><table class="cmp-table"><thead><tr><th>${esc(t('rfq_unit_price'))}</th>${all.map((o) => `<th class="num ${ch(o)}">${isChosen(o) ? '✓ ' : ''}${esc(o.name)}</th>`).join('')}</tr></thead><tbody>
+    <div class="table-wrap"><table class="cmp-table"><thead><tr><th>${esc(t('rfq_unit_price'))}</th>${all.map((o) => `<th class="num ${ch(o)}">${isChosen(o) ? `${ico('check')} ` : ''}${esc(o.name)}</th>`).join('')}</tr></thead><tbody>
     ${r.rfq_lines.map((l, i) => `<tr><td data-label=""><div class="cmp-item">${itemArt(l.items?.name_ar, l.items?.name_en)}<span><strong>${esc(nm(l.items))}</strong> <small class="muted">${num(l.quantity, 3)} ${esc(l.unit || l.items?.unit || '')}</small>${pstat(l.item_id) ? `<small class="muted no-print cmp-last">${esc(t('last_price'))}: ${num(pstat(l.item_id).last_price)}</small>` : ''}</span></div></td>
         ${all.map((o) => `<td class="num ${ch(o)}">${o.prices[i] == null ? '<span class="muted">—</span>' : `<span class="${o.prices[i] === lowest[i] ? 'low' : ''}">${fils(o.prices[i])}</span>`}</td>`).join('')}</tr>`).join('')}</tbody>
     <tfoot>
@@ -4262,7 +4264,7 @@ function rfqComparisonHtml(r, canPick) {
       <tr><td data-label=""><strong>${esc(t('rfq_deliver'))}</strong></td>${all.map((o) => `<td class="num ${ch(o)}">${esc(rfqDays(o.x.delivery_days))}</td>`).join('')}</tr>
       ${all.some((o) => supRate(o.x.supplier_id)?.score != null) ? `<tr class="no-print"><td data-label=""><strong>${esc(t('sr_title'))}</strong></td>${all.map((o) => `<td class="num ${ch(o)}">${srSmall(o.x.supplier_id) || esc(t('sr_none'))}</td>`).join('')}</tr>` : ''}
       ${all.some((o) => o.x.quote_notes) ? `<tr><td data-label="">${esc(t('notes'))}</td>${all.map((o) => `<td class="${ch(o)}"><small>${esc(o.x.quote_notes ?? '')}</small></td>`).join('')}</tr>` : ''}
-      ${canPick ? `<tr class="no-print"><td data-label=""></td>${all.map((o) => `<td class="num"><button class="btn sm" data-pick="${o.x.supplier_id}">✓ ${esc(t('rfq_choose'))}</button></td>`).join('')}</tr>` : ''}
+      ${canPick ? `<tr class="no-print"><td data-label=""></td>${all.map((o) => `<td class="num"><button class="btn sm" data-pick="${o.x.supplier_id}">${esc(t('rfq_choose'))}</button></td>`).join('')}</tr>` : ''}
     </tfoot></table></div>${bar}`;
 }
 
@@ -4275,12 +4277,12 @@ async function rfqLinkDialog(r, x) {
   const sent = () => { if (!x.sent_at) { x.sent_at = new Date().toISOString(); sb.from('rfq_suppliers').update({ sent_at: x.sent_at }).eq('id', x.id).then(() => {}); } };
   const phone = waNumber(x.suppliers?.phone);
   return openModal({
-    title: `🔗 ${t('rfq_link_title')} — ${x.suppliers?.name ?? ''}`,
+    title: `${t('rfq_link_title')}: ${x.suppliers?.name ?? ''}`,
     body: `<div class="notice">${esc(t('rfq_link_note'))}</div>
       <label class="field"><span>${esc(t('wa_message'))}</span><textarea name="msg" rows="7">${esc(message)}</textarea></label>
       <div class="wa-row"><strong>${esc(x.suppliers?.name ?? '')}</strong>
-        ${phone ? `<button type="button" class="btn sm wa-btn" data-wa="${esc(phone)}">📲 ${esc(x.suppliers.phone)}</button>` : `<small class="muted">${esc(t('wa_no_number'))}</small>`}</div>
-      <div class="wa-row"><input name="wa_free" type="tel" dir="ltr" placeholder="9xxxxxxx"><button type="button" class="btn sm wa-btn" data-wa-free>📲 ${esc(t('send'))}</button></div>
+        ${phone ? `<button type="button" class="btn sm wa-btn" data-wa="${esc(phone)}">${ico('whatsapp')} ${esc(x.suppliers.phone)}</button>` : `<small class="muted">${esc(t('wa_no_number'))}</small>`}</div>
+      <div class="wa-row"><input name="wa_free" type="tel" dir="ltr" placeholder="9xxxxxxx"><button type="button" class="btn sm wa-btn" data-wa-free>${ico('whatsapp')} ${esc(t('send'))}</button></div>
       <div class="wa-row"><input name="link" dir="ltr" readonly value="${esc(link)}"><button type="button" class="btn sm" data-copy>⧉ ${esc(t('rfq_link_copy'))}</button></div>`,
     onOpen: (form) => {
       const go = (n) => { window.open(waLink(n, form.msg.value), '_blank'); sent(); };
@@ -4301,7 +4303,7 @@ const rfqQuoted = (x) => !!x.quoted_at || (x.rfq_quotes ?? []).length > 0;
 function rfqStepper(r) {
   const st = [['done'], [r.status === 'closed' ? 'done' : 'current']];
   return `<div class="stepper rfq-stepper">${[[1, 'rfq_step1', 'rfq_step1_who'], [2, 'rfq_step2', isMaint(r.request_type) ? 'mstep2_who' : 'rfq_step2_who']].map(([n, a, b], i) => `<div class="step ${st[i][0]}">
-    <div class="dot">${st[i][0] === 'done' ? '✓' : n}</div><div class="lbl">${esc(t(a))}<small>${esc(t(b))}</small></div></div>`).join('<div class="bar-line"></div>')}
+    <div class="dot">${st[i][0] === 'done' ? ico('check') : n}</div><div class="lbl">${esc(t(a))}<small>${esc(t(b))}</small></div></div>`).join('<div class="bar-line"></div>')}
     <div class="rfq-progress muted">${esc(t('rfq_progress').replace('{s}', r.rfq_suppliers.filter((x) => x.sent_at).length).replace('{q}', r.rfq_suppliers.filter(rfqQuoted).length).replace('{n}', r.rfq_suppliers.length))}</div></div>`;
 }
 
@@ -4320,11 +4322,11 @@ async function pageRfq(el, id) {
   // يطلب عروض الأسعار والسعر مخفي عنه: يختار الموردين ويرسل لهم، ولا تظهر له الأسعار ولا المقارنة
   const noPrice = isMaint(r.request_type) && mpriceHidden();
   el.innerHTML = `
-    <div class="page-head"><a class="btn no-print" href="${prPath(r.request_type)}" onclick="window.__rfqBack=1">${state.lang === 'ar' ? '→' : '←'} ${esc(t('back'))}</a>
-      <h1>${esc(t('rfq_doc'))} — ${esc(r.number)} ${rfqBadge(r.status)}</h1>
+    <div class="page-head"><a class="btn no-print" href="${prPath(r.request_type)}" onclick="window.__rfqBack=1">${ico('back')} ${esc(t('back'))}</a>
+      <h1>${esc(t('rfq_doc'))} ${esc(r.number)} ${rfqBadge(r.status)}</h1>
       <div class="btn-row no-print">
-        ${(canR && open) || ownerEdit ? `<button class="btn" data-act="edit">✎ ${esc(t('edit'))}</button>` : ''}
-        ${canR && canP && !r.pr_id ? `<button class="btn ${open ? '' : 'primary'}" data-act="to-pr">⇢ ${esc(t('rfq_to_pr'))}</button>` : ''}
+        ${(canR && open) || ownerEdit ? `<button class="btn" data-act="edit">${esc(t('edit'))}</button>` : ''}
+        ${canR && canP && !r.pr_id ? `<button class="btn ${open ? '' : 'primary'}" data-act="to-pr">${esc(t('rfq_to_pr'))}</button>` : ''}
         ${canR && !open ? `<button class="btn" data-act="reopen">${esc(t('rfq_reopen'))}</button>` : ''}
         ${canR || ownerEdit || canT(r.request_type, 'del_pr') ? `<button class="btn danger" data-act="del">${esc(t('delete'))}</button>` : ''}
         <button class="btn" onclick="window.print()">${esc(t('print'))}</button>
@@ -4337,36 +4339,36 @@ async function pageRfq(el, id) {
       ${u ? `<div><small>${esc(t('bunit'))}</small>${esc(unitLabel(u))}</div>` : ''}
       <div><small>${esc(t('req_type'))}</small>${rtBadge(r.request_type) || '—'}</div>
       <div><small>${esc(t('rfq_reply_by'))}</small>${esc(r.needed_by ? dt(r.needed_by) : '—')}</div>
-      ${chosen ? `<div><small>${esc(t('rfq_chosen'))}</small><strong>✓ ${esc(chosen.suppliers?.name ?? '')}</strong></div>` : ''}
+      ${chosen ? `<div><small>${esc(t('rfq_chosen'))}</small><strong>${ico('check')} ${esc(chosen.suppliers?.name ?? '')}</strong></div>` : ''}
       ${r.pr_id ? `<div><small>${esc(t('request_doc'))}</small><a href="${prPath(r.request_type, r.pr_id)}">${esc(t('open_pr'))}</a></div>` : ''}
       ${r.notes ? `<div><small>${esc(t('notes'))}</small>${esc(r.notes)}</div>` : ''}
     </div>
     <div class="card"><div class="table-wrap"><table><thead><tr>
       <th class="ln">${esc(t('line_no'))}</th><th>${esc(t('item'))}</th><th class="num">${esc(t('quantity'))}</th><th>${esc(t('unit'))}</th></tr></thead><tbody>
-      ${r.rfq_lines.map((l, i) => `<tr><td class="ln">${i + 1}</td><td>${esc(`${l.items?.sku ?? ''} — ${nm(l.items)}`)}</td>
+      ${r.rfq_lines.map((l, i) => `<tr><td class="ln">${i + 1}</td><td>${esc(`${l.items?.sku ?? ''} - ${nm(l.items)}`)}</td>
         <td class="num">${num(l.quantity, 3)}</td><td>${esc(l.unit || l.items?.unit || '')}</td></tr>`).join('')}
     </tbody></table></div></div>
     ${noPrice && !canR ? '' : `<div class="card"><div class="card-pad rfq-sec-head"><h3>${esc(t('rfq_suppliers'))}</h3>
       ${canR && open ? `<button class="btn sm primary no-print" data-act="add-sup">+ ${esc(t('rfq_add_suppliers'))}</button>` : ''}</div>
       ${canR && open ? `<p class="hint no-print" style="margin:0 16px 8px">${esc(t('rfq_send_hint'))}</p>` : ''}
       <div class="table-wrap"><table><thead><tr><th>${esc(t('supplier'))}</th><th>${esc(t('phone'))}</th><th>${esc(t('rfq_sent_col'))}</th><th>${esc(t('rfq_quote_col'))}</th><th class="no-print"></th></tr></thead><tbody>
-      ${r.rfq_suppliers.map((x) => `<tr class="${x.supplier_id === r.chosen_supplier_id ? 'row-chosen' : ''}"><td><strong>${x.supplier_id === r.chosen_supplier_id ? '✓ ' : ''}${esc(x.suppliers?.name ?? '')}</strong></td><td dir="ltr">${esc(x.suppliers?.phone ?? '—')}</td>
-        <td>${x.sent_at ? `<span class="badge ok" style="white-space:nowrap">✓ ${esc(t('rfq_sent'))}</span> <small class="muted">${esc(dt(x.sent_at, true))}</small>` : `<span class="badge">${esc(t('rfq_not_sent'))}</span>`}</td>
-        <td>${rfqQuoted(x) ? `<span class="badge ok" style="white-space:nowrap">✓ ${esc(t('rfq_quoted'))}</span>` : `<span class="badge">${esc(t('rfq_waiting'))}</span>`}</td>
-        <td class="actions rfq-acts no-print">${canR ? `${open ? `<button class="btn sm primary" data-link="${x.id}">🔗 ${esc(t('rfq_link'))}</button>` : ''}
-          <button class="btn sm" data-send="${x.id}">📄 ${esc(t('rfq_send'))}</button>
-          ${open ? `${noPrice ? '' : `<button class="btn sm" data-quote="${x.id}">💰 ${esc(t('rfq_enter_prices'))}</button>`}
-          <button class="btn sm danger" data-rm="${x.id}">✕</button>` : ''}` : ''}</td></tr>`).join('')
+      ${r.rfq_suppliers.map((x) => `<tr class="${x.supplier_id === r.chosen_supplier_id ? 'row-chosen' : ''}"><td><strong>${x.supplier_id === r.chosen_supplier_id ? `${ico('check')} ` : ''}${esc(x.suppliers?.name ?? '')}</strong></td><td dir="ltr">${esc(x.suppliers?.phone ?? '—')}</td>
+        <td>${x.sent_at ? `<span class="badge ok" style="white-space:nowrap">${esc(t('rfq_sent'))}</span> <small class="muted">${esc(dt(x.sent_at, true))}</small>` : `<span class="badge">${esc(t('rfq_not_sent'))}</span>`}</td>
+        <td>${rfqQuoted(x) ? `<span class="badge ok" style="white-space:nowrap">${esc(t('rfq_quoted'))}</span>` : `<span class="badge">${esc(t('rfq_waiting'))}</span>`}</td>
+        <td class="actions rfq-acts no-print">${canR ? `${open ? `<button class="btn sm primary" data-link="${x.id}">${ico('link')} ${esc(t('rfq_link'))}</button>` : ''}
+          <button class="btn sm" data-send="${x.id}">${esc(t('rfq_send'))}</button>
+          ${open ? `${noPrice ? '' : `<button class="btn sm" data-quote="${x.id}">${esc(t('rfq_enter_prices'))}</button>`}
+          <button class="btn sm danger" data-rm="${x.id}">${ico('x')}</button>` : ''}` : ''}</td></tr>`).join('')
         || `<tr><td colspan="99" class="empty">${esc(t(canR ? 'rfq_no_suppliers' : isMaint(r.request_type) ? 'rfq_wait_purchasing_m' : 'rfq_wait_purchasing'))}</td></tr>`}
       </tbody></table></div></div>
-    ${noPrice ? '' : `<div class="card"><div class="card-pad"><h3 style="margin:0">⚖ ${esc(t('rfq_compare'))}</h3></div>${rfqComparisonHtml(r, canR && open)}</div>`}`}`;
+    ${noPrice ? '' : `<div class="card"><div class="card-pad"><h3 style="margin:0">${esc(t('rfq_compare'))}</h3></div>${rfqComparisonHtml(r, canR && open)}</div>`}`}`;
   const refresh = () => pageRfq(el, id);
   const wrap = (fn) => async () => { try { await fn(); } catch (e) { toast(errMsg(e), true); } };
 
   $$('[data-send]', el).forEach((b) => { b.onclick = wrap(async () => {
     const x = r.rfq_suppliers.find((s) => s.id === Number(b.dataset.send));
     await sendPdfDialog({
-      title: `${t('rfq_doc')} ${r.number} — ${x.suppliers?.name ?? ''}`,
+      title: `${t('rfq_doc')} ${r.number}: ${x.suppliers?.name ?? ''}`,
       makeFile: () => buildRfqPdf(r, x.suppliers),
       caption: t('rfq_caption').replace('{num}', `${t('rfq_doc')}: ${r.number}`).replace('{company}', COMPANY_NAME[state.lang])
         + (r.needed_by ? `\n${t('rfq_reply_by')}: ${dt(r.needed_by)}` : ''),
@@ -4410,7 +4412,7 @@ async function pageRfq(el, id) {
     if (act === 'reopen') { await q(sb.from('rfqs').update({ status: 'open', chosen_supplier_id: null, closed_at: null }).eq('id', r.id)); refresh(); }
     if (act === 'add-sup') {
       const ok = await openModal({
-        title: `+ ${t('rfq_add_suppliers')} — ${r.number}`, wide: true,
+        title: `${t('rfq_add_suppliers')}: ${r.number}`, wide: true,
         body: rfqSuppliersPicker([], r.rfq_suppliers.map((x) => x.supplier_id)),
         onOpen: (form) => bindSuppliersPicker(form),
         onSubmit: async (form) => {
@@ -4423,13 +4425,13 @@ async function pageRfq(el, id) {
       if (ok) { toast(t('saved')); refresh(); }
     }
     if (act === 'del') {
-      if (!(await confirmBox(`${t('delete')} — ${r.number}؟`))) return;
+      if (!(await confirmBox(`${t('delete')} - ${r.number}؟`))) return;
       await q(sb.from('rfqs').delete().eq('id', r.id)); toast(t('deleted')); location.hash = prPath(r.request_type);
     }
     if (act === 'to-pr') {
       const chosenX = chosen;
       const prId = await openModal({
-        title: `⇢ ${t('rfq_to_pr')} — ${r.number}`,
+        title: `${t('rfq_to_pr')}: ${r.number}`,
         body: `<div class="notice">${esc(t('rfq_to_pr_hint'))}</div>
           ${isMaint(r.request_type) ? '<input type="hidden" name="request_type" value="maintenance">' : reqTypeField(r.request_type ?? '')}
           <label class="field" ${noPrice ? 'hidden' : ''}><span>${esc(t('supplier'))}</span><select name="supplier_id"><option value="">—</option>
@@ -4444,7 +4446,7 @@ async function pageRfq(el, id) {
           const pr = await q(sb.from('purchase_requests').insert({
             warehouse_id: r.warehouse_id, unit_id: r.unit_id, request_type: form.request_type.value, needed_by: r.needed_by,
             direct_unit: state.refs.warehouses.find((w) => w.id === r.warehouse_id)?.kind === 'site',
-            notes: [r.notes, `${t('rfq_from')} ${r.number}`].filter(Boolean).join(' — '),
+            notes: [r.notes, `${t('rfq_from')} ${r.number}`].filter(Boolean).join(' - '),
             supplier_id: sid, requested_by: state.session.user.id,
           }).select().single());
           try {
@@ -4483,16 +4485,16 @@ async function pageRequests(el, id, kind = 'contracting') {
   el.innerHTML = `
     <div class="page-head"><h1>${esc(t(maint ? 'mrequests' : 'requests'))}</h1>
       <div class="btn-row">
-        ${(canT(kind, 'pr') || canT(kind, 'rfq')) && !only ? `<button class="btn" id="add-rfq">📋 ${esc(t('rfq_new'))}</button>` : ''}
-        ${can('pr_store') ? `<button class="btn" id="add-store">🛒 ${esc(t('pr_for_store'))}</button>` : ''}
+        ${(canT(kind, 'pr') || canT(kind, 'rfq')) && !only ? `<button class="btn" id="add-rfq">${esc(t('rfq_new'))}</button>` : ''}
+        ${can('pr_store') ? `<button class="btn" id="add-store">${esc(t('pr_for_store'))}</button>` : ''}
         ${can(maint ? 'mpr' : 'pr') ? `<button class="btn primary" id="add">+ ${esc(t(maint ? 'new_mrequest' : 'new_request'))}</button>` : ''}</div></div>
     <div class="workflow-strip">${prSteps(kind).map(([a, b], i) => `<div><b>${i + 1}</b><span>${esc(a)}</span><small>${esc(b)}</small></div>`).join('<i>›</i>')}</div>
     <div class="tabs">
       ${inbox.length ? `<button data-tab="inbox">${esc(t('tab_inbox'))} (${rows.filter((r) => inbox.includes(r.status)).length})</button>` : ''}
       ${only ? '' : `<button data-tab="open">${esc(t('tab_open'))} (${rows.filter((r) => PR_OPEN.includes(r.status)).length})</button>
-      ${drafts.length ? `<button data-tab="drafts">📝 ${esc(t('tab_drafts'))} (${drafts.length})</button>` : ''}
+      ${drafts.length ? `<button data-tab="drafts">${esc(t('tab_drafts'))} (${drafts.length})</button>` : ''}
       <button data-tab="all">${esc(t('tab_all'))} (${rows.length})</button>
-      <button data-tab="rfq">📋 ${esc(t('rfqs_tab'))} (${rfqs.length})</button>`}
+      <button data-tab="rfq">${esc(t('rfqs_tab'))} (${rfqs.length})</button>`}
     </div>
     <div class="card"><div class="table-wrap"><table class="rep-modern"><thead><tr>
       <th>${esc(t('number'))}</th><th>${esc(t('req_type'))}</th><th>${esc(t('date'))}</th><th>${esc(t('requested_by'))}</th><th>${esc(t('deliver_to'))}</th>
@@ -4507,7 +4509,7 @@ async function pageRequests(el, id, kind = 'contracting') {
       $('#tbody', el).innerHTML = rfqs.length ? rfqs.map((x) => `<tr style="cursor:pointer" data-rfq="${x.id}">
         <td><strong>${esc(x.number)}</strong></td><td><span class="rm-date">${esc(dt(x.created_at))}</span></td><td>${rmUser(x.creator?.full_name)}</td>
         <td>${x.warehouses ? `<span class="rm-place">${esc(whLabel(x.warehouses))}</span>` : ''}${x.unit_id ? `<br><small class="muted">${esc(t('bunit'))}: ${esc(unitLabel(unitById(x.unit_id)))}</small>` : ''}</td>
-        <td class="num">${x.rfq_lines.length}</td>${maskP ? '' : `<td>${x.rfq_suppliers.length ? `${x.rfq_suppliers.length} — ${esc(t('rfq_quoted'))}: ${x.rfq_suppliers.filter((s) => s.quoted_at).length}` : `<span class="muted">${esc(t(maint ? 'rfq_wait_purchasing_m' : 'rfq_wait_purchasing'))}</span>`}</td>`}
+        <td class="num">${x.rfq_lines.length}</td>${maskP ? '' : `<td>${x.rfq_suppliers.length ? `${x.rfq_suppliers.length} - ${esc(t('rfq_quoted'))}: ${x.rfq_suppliers.filter((s) => s.quoted_at).length}` : `<span class="muted">${esc(t(maint ? 'rfq_wait_purchasing_m' : 'rfq_wait_purchasing'))}</span>`}</td>`}
         <td>${rfqBadge(x.status)}</td></tr>`).join('') : `<tr><td colspan="99" class="empty">${esc(t('no_data'))}</td></tr>`;
       return;
     }
@@ -4578,7 +4580,7 @@ async function newRequestDialog({ store = false, draft = null, copy = null, kind
   };
   let savedDraft = false;
   const newId = await openModal({
-    title: draft ? `${t('edit_draft')} — ${draft.number}` : copy ? `${t('repeat_request')} — ${copy.number}` : `${t(store ? 'pr_for_store' : maint ? 'new_mrequest' : 'new_request')}${store ? ` — ${t(`rt_${kind}`)}` : ''}`, wide: true,
+    title: draft ? `${t('edit_draft')}: ${draft.number}` : copy ? `${t('repeat_request')}: ${copy.number}` : `${t(store ? 'pr_for_store' : maint ? 'new_mrequest' : 'new_request')}${store ? ` - ${t(`rt_${kind}`)}` : ''}`, wide: true,
     body: `${copy ? `<div class="notice">${esc(t('repeat_hint'))}</div>` : ''}
       ${stopped.length ? `<div class="notice danger">${esc(t('repeat_stopped'))}: ${esc(stopped.map((l) => nm(l.items)).join('، '))}</div>` : ''}
       <div class="form-grid">
@@ -4594,7 +4596,7 @@ async function newRequestDialog({ store = false, draft = null, copy = null, kind
       // زر "حفظ الطلب" بجانب "تقديم الطلب": يحفظ بدون تقديم ولا يحتاج كل الحقول
       const sub = $('button[type=submit]', form);
       const keep = document.createElement('button');
-      keep.type = 'button'; keep.className = 'btn'; keep.textContent = `💾 ${t('save_draft')}`;
+      keep.type = 'button'; keep.className = 'btn'; keep.textContent = t('save_draft');
       sub.before(keep);
       keep.onclick = async () => {
         if (!form.warehouse_id.value) { toast(t('err_required'), true); form.warehouse_id.focus(); return; }
@@ -4635,8 +4637,8 @@ function prStepper(r) {
     if (n === cur && (r.status === 'rejected' || r.status === 'cancelled')) cls = 'stopped';
     if (r.status === 'cancelled' && n === 1) cls = 'stopped';
     const when = cls === 'done' ? at(acts[i]) : null;
-    return `<div class="step ${cls}"><div class="dot">${cls === 'done' ? '✓' : cls === 'stopped' ? '✕' : n}</div>
-      <div class="lbl">${esc(title)}<small>${esc(who)}</small>${when ? `<time class="step-at">🕒 ${esc(dt(when, true))}</time>` : ''}</div></div>`;
+    return `<div class="step ${cls}"><div class="dot">${cls === 'done' ? ico('check') : cls === 'stopped' ? ico('x') : n}</div>
+      <div class="lbl">${esc(title)}<small>${esc(who)}</small>${when ? `<time class="step-at">${esc(dt(when, true))}</time>` : ''}</div></div>`;
   }).join('<div class="bar-line"></div>')}</div>`;
 }
 
@@ -4658,7 +4660,7 @@ async function pageRequestDetail(el, id) {
   const maint = isMaint(rt);
   const steps = prSteps(rt);
   // عنوان لوحة المرحلة: رقم المرحلة في مسار هذا النوع
-  const stepHead = (n) => `${esc(steps[n - 1][0])} — ${esc(steps[n - 1][1])}`;
+  const stepHead = (n) => `${esc(steps[n - 1][0])} - ${esc(steps[n - 1][1])}`;
   const mine = r.requested_by === state.session.user.id;
   const canPrice = canT(rt, 'price') && ['submitted', 'returned'].includes(s);
   const canProp = maint && can('mprop') && s === 'priced';
@@ -4691,34 +4693,34 @@ async function pageRequestDetail(el, id) {
       <th class="ln-col">${esc(t('line_no'))}</th><th>${esc(t('item'))}</th><th class="num">${esc(t('quantity'))}</th><th>${esc(t('unit'))}</th>
       ${multiSup ? `<th>${esc(t('line_supplier'))}</th>` : ''}
       ${hasPrices ? `<th class="num">${esc(t('unit_price'))}</th><th class="no-print">${esc(t('price_history'))}</th><th class="num">${esc(t('total'))}</th>` : ''}</tr></thead><tbody>
-      ${lines.map((l, i) => `<tr><td class="ln">${i + 1}</td><td>${esc(l.items.sku)} — ${esc(nm(l.items))}</td><td class="num">${num(l.quantity, 3)}</td><td>${esc(l.unit || l.items.unit)}</td>
+      ${lines.map((l, i) => `<tr><td class="ln">${i + 1}</td><td>${esc(l.items.sku)} - ${esc(nm(l.items))}</td><td class="num">${num(l.quantity, 3)}</td><td>${esc(l.unit || l.items.unit)}</td>
         ${multiSup ? `<td>${esc(supNameOf(lineSid(l)) || '—')}</td>` : ''}
         ${hasPrices ? `<td class="num ${pstat(l.item_id) && (Number(l.unit_price) > Number(pstat(l.item_id).avg_price) || (rises && priceRise(l))) ? 'neg' : ''}">${num(l.unit_price)}</td><td class="no-print lhist">${priceHistoryHtml(l.item_id, Number(l.unit_price), rises ? priceRise(l) : null)}${rises ? riseHtml(priceRise(l)) : ''}</td><td class="num">${num(Number(l.quantity) * Number(l.unit_price || 0))}</td>` : ''}</tr>`).join('')}
-    </tbody>${hasPrices ? `<tfoot>${multiSup ? supIds.map((sid) => `<tr class="sup-sum"><td colspan="6">${esc(t('total'))} — ${esc(supNameOf(sid) || t('no_supplier'))}</td><td class="no-print"></td><td class="num">${esc(money(supSum(sid)))}</td></tr>`).join('') : ''}
+    </tbody>${hasPrices ? `<tfoot>${multiSup ? supIds.map((sid) => `<tr class="sup-sum"><td colspan="6">${esc(t('total'))} - ${esc(supNameOf(sid) || t('no_supplier'))}</td><td class="no-print"></td><td class="num">${esc(money(supSum(sid)))}</td></tr>`).join('') : ''}
       <tr><td colspan="${multiSup ? 6 : 5}">${esc(t('total'))}</td><td class="no-print"></td><td class="num">${esc(money(prTotal(lines)))}</td></tr>
-      ${Number(r.discount) > 0 ? `<tr><td colspan="${multiSup ? 6 : 5}">${esc(t('po_discount'))}${multiSup ? ` — ${esc(supNameOf(r.supplier_id) || '')}` : ''}</td><td class="no-print"></td><td class="num">- ${esc(money(r.discount))}</td></tr>
+      ${Number(r.discount) > 0 ? `<tr><td colspan="${multiSup ? 6 : 5}">${esc(t('po_discount'))}${multiSup ? ` - ${esc(supNameOf(r.supplier_id) || '')}` : ''}</td><td class="no-print"></td><td class="num">- ${esc(money(r.discount))}</td></tr>
       <tr><td colspan="${multiSup ? 6 : 5}">${esc(t('po_net'))}</td><td class="no-print"></td><td class="num">${esc(money(prTotal(lines) - Number(r.discount)))}</td></tr>` : ''}</tfoot>` : ''}</table></div>`;
 
   el.innerHTML = `
-    <div class="page-head"><a class="btn no-print" href="${prPath(rt)}">${state.lang === 'ar' ? '→' : '←'} ${esc(t('back'))}</a>
-      <h1>${esc(t(maint ? 'mrequest_doc' : 'request_doc'))} — ${esc(r.number)} ${prBadge(s, rt)}</h1>
+    <div class="page-head"><a class="btn no-print" href="${prPath(rt)}">${ico('back')} ${esc(t('back'))}</a>
+      <h1>${esc(t(maint ? 'mrequest_doc' : 'request_doc'))} ${esc(r.number)} ${prBadge(s, rt)}</h1>
       <div class="btn-row">
-        ${pos.map((x) => `<a class="btn primary" href="#/orders/${x.id}">${esc(t('view_po'))} ${esc(x.number)}${pos.length > 1 ? ` — ${esc(x.suppliers?.name ?? '')}` : ''}</a>`).join('')}
-        ${s === 'draft' && mine ? `<button class="btn" data-act="draft-edit">✎ ${esc(t('edit_draft'))}</button>
+        ${pos.map((x) => `<a class="btn primary" href="#/orders/${x.id}">${esc(t('view_po'))} ${esc(x.number)}${pos.length > 1 ? ` - ${esc(x.suppliers?.name ?? '')}` : ''}</a>`).join('')}
+        ${s === 'draft' && mine ? `<button class="btn" data-act="draft-edit">${esc(t('edit_draft'))}</button>
           <button class="btn primary" data-act="draft-submit">${esc(t('submit_request'))}</button>
-          <button class="btn danger" data-act="draft-del">✕ ${esc(t('delete_draft'))}</button>` : ''}
+          <button class="btn danger" data-act="draft-del">${esc(t('delete_draft'))}</button>` : ''}
         ${s === 'submitted' && (mine || canT(rt, 'del_pr')) ? `<button class="btn danger" data-act="cancel">${esc(t('cancel_request'))}</button>` : ''}
-        ${docOpen && canDoc(rt, 'invoice') ? `<button class="btn" data-act="invoice">📄 ${esc(t('supplier_invoice'))}</button>` : ''}
-        ${docOpen && canDoc(rt, 'pay') ? `<button class="btn" data-act="payment">💳 ${esc(t('payment'))}</button>` : ''}
-        ${canCopyPr(r) ? `<button class="btn" data-act="copy">🔁 ${esc(t('repeat_request'))}</button>` : ''}
-        ${PR_OPEN.includes(s) ? `<button class="btn" data-act="remind">⏰ ${esc(t('send_reminder'))}</button>` : ''}
-        ${s === 'draft' ? '' : `<button class="btn wa-main" data-act="wa">📲 ${esc(t('whatsapp'))}</button>`}
-        ${isAdmin() ? `<button class="btn" data-act="admin-edit">✎ ${esc(t('admin_edit'))}</button>
-          <button class="btn danger" data-act="admin-del">✕ ${esc(t('admin_delete'))}</button>` : ''}
+        ${docOpen && canDoc(rt, 'invoice') ? `<button class="btn" data-act="invoice">${esc(t('supplier_invoice'))}</button>` : ''}
+        ${docOpen && canDoc(rt, 'pay') ? `<button class="btn" data-act="payment">${esc(t('payment'))}</button>` : ''}
+        ${canCopyPr(r) ? `<button class="btn" data-act="copy">${esc(t('repeat_request'))}</button>` : ''}
+        ${PR_OPEN.includes(s) ? `<button class="btn" data-act="remind">${esc(t('send_reminder'))}</button>` : ''}
+        ${s === 'draft' ? '' : `<button class="btn wa-main" data-act="wa">${ico('whatsapp')} ${esc(t('whatsapp'))}</button>`}
+        ${isAdmin() ? `<button class="btn" data-act="admin-edit">${esc(t('admin_edit'))}</button>
+          <button class="btn danger" data-act="admin-del">${esc(t('admin_delete'))}</button>` : ''}
         <button class="btn" onclick="window.print()">${esc(t('print'))}</button>
       </div></div>
     ${prStepper(r)}
-    ${s === 'draft' ? `<div class="notice">📝 ${esc(t('draft_hint'))}</div>` : ''}
+    ${s === 'draft' ? `<div class="notice">${esc(t('draft_hint'))}</div>` : ''}
     ${budgetHtml}
     ${rises && !canPrice ? riseNoticeHtml(lines, { tip: canProp || canGM || canFin || canFinal ? 'rise_tip_ok' : 'rise_tip_info' }) : ''}
     ${PR_OPEN.includes(s) && r.unit_id ? warrantyNoticeHtml(warrantyHits(r.unit_id, lines.map((l) => l.item_id)), r.unit_id) : ''}
@@ -4746,10 +4748,10 @@ async function pageRequestDetail(el, id) {
         <label class="field req"><span>${esc(t('supplier'))}</span><select name="supplier_id">${supOptions(activeS(), r.supplier_id)}</select></label>
         <label class="field"><span>${esc(t('notes'))}</span><input name="notes" value="${esc(r.notes ?? '')}"></label>
         ${isSite && isAdmin() ? `<label class="field req"><span>${esc(t('pr_dest'))}</span><select name="dest">
-          <option value="plot" ${destNow === 'plot' ? 'selected' : ''}>${esc(t('dest_plot'))} — ${esc(t('no_storage'))}</option>
-          ${destUnits.map((u) => `<option value="${u.id}" ${String(u.id) === destNow ? 'selected' : ''}>${esc(t('dest_unit'))}: ${esc(unitLabel(u))} — ${esc(t('no_storage'))}</option>`).join('')}
+          <option value="plot" ${destNow === 'plot' ? 'selected' : ''}>${esc(t('dest_plot'))} - ${esc(t('no_storage'))}</option>
+          ${destUnits.map((u) => `<option value="${u.id}" ${String(u.id) === destNow ? 'selected' : ''}>${esc(t('dest_unit'))}: ${esc(unitLabel(u))} - ${esc(t('no_storage'))}</option>`).join('')}
           <option value="store" ${destNow === 'store' ? 'selected' : ''}>${esc(t('dest_store'))}</option>
-        </select></label>` : isSite ? `<label class="field"><span>${esc(t('pr_dest'))}</span><input value="${esc(destText(r))}" disabled title="${esc(t('dest_admin_only'))}"><small class="hint">🔒 ${esc(t('dest_admin_only'))}</small></label>` : ''}
+        </select></label>` : isSite ? `<label class="field"><span>${esc(t('pr_dest'))}</span><input value="${esc(destText(r))}" disabled title="${esc(t('dest_admin_only'))}"><small class="hint">${ico('lock')} ${esc(t('dest_admin_only'))}</small></label>` : ''}
       </div>
       ${canDoc(rt, 'invoice') ? invoiceFieldsHtml(r) : ''}
       ${canDoc(rt, 'pay') ? paymentFieldsHtml(r) : ''}
@@ -4769,9 +4771,9 @@ async function pageRequestDetail(el, id) {
       <h3>${stepHead(3)}</h3>
       <label class="field"><span>${esc(t('comment'))}</span><textarea class="decide-comment" rows="2" placeholder="${esc(t('comment_required_hint'))}"></textarea></label>
       <div class="btn-row">
-        <button class="btn primary" data-gm="prop_approve">✓ ${esc(t('gm_approve'))}</button>
-        <button class="btn" data-gm="prop_return">↺ ${esc(t('gm_return'))}</button>
-        <button class="btn danger" data-gm="prop_reject">✕ ${esc(t('gm_reject'))}</button>
+        <button class="btn primary" data-gm="prop_approve">${esc(t('gm_approve'))}</button>
+        <button class="btn" data-gm="prop_return">${esc(t('gm_return'))}</button>
+        <button class="btn danger" data-gm="prop_reject">${esc(t('gm_reject'))}</button>
       </div>
     </div>` : ''}
 
@@ -4780,9 +4782,9 @@ async function pageRequestDetail(el, id) {
       <h3>${stepHead(maint ? 4 : 3)}</h3>
       <label class="field"><span>${esc(t('comment'))}</span><textarea class="decide-comment" rows="2" placeholder="${esc(t('comment_required_hint'))}"></textarea></label>
       <div class="btn-row">
-        <button class="btn primary" data-gm="gm_approve">✓ ${esc(t('gm_approve'))}</button>
-        <button class="btn" data-gm="gm_return">↺ ${esc(t('gm_return'))}</button>
-        <button class="btn danger" data-gm="gm_reject">✕ ${esc(t('gm_reject'))}</button>
+        <button class="btn primary" data-gm="gm_approve">${esc(t('gm_approve'))}</button>
+        <button class="btn" data-gm="gm_return">${esc(t('gm_return'))}</button>
+        <button class="btn danger" data-gm="gm_reject">${esc(t('gm_reject'))}</button>
       </div>
     </div>` : ''}
 
@@ -4791,9 +4793,9 @@ async function pageRequestDetail(el, id) {
       <h3>${stepHead(maint ? 5 : 4)}</h3>
       <label class="field"><span>${esc(t('comment'))}</span><textarea class="decide-comment" rows="2" placeholder="${esc(t('comment_required_hint'))}"></textarea></label>
       <div class="btn-row">
-        <button class="btn primary" data-gm="fin_approve">✓ ${esc(t('gm_approve'))}</button>
-        <button class="btn" data-gm="fin_return">↺ ${esc(t('gm_return'))}</button>
-        <button class="btn danger" data-gm="fin_reject">✕ ${esc(t('gm_reject'))}</button>
+        <button class="btn primary" data-gm="fin_approve">${esc(t('gm_approve'))}</button>
+        <button class="btn" data-gm="fin_return">${esc(t('gm_return'))}</button>
+        <button class="btn danger" data-gm="fin_reject">${esc(t('gm_reject'))}</button>
       </div>
     </div>` : ''}
 
@@ -4802,12 +4804,12 @@ async function pageRequestDetail(el, id) {
       <h3>${stepHead(maint ? 6 : 5)}</h3>
       <p class="hint" style="margin:0 0 12px">${esc(t('final_hint'))}</p>
       ${multiSup ? `<div class="notice">${esc(t('final_split_hint').replace('{n}', supIds.length))}</div>` : ''}
-      <button class="btn primary" id="final-btn">✓ ${esc(t('final_approve'))}</button>
+      <button class="btn primary" id="final-btn">${esc(t('final_approve'))}</button>
     </div>` : ''}
 
     <div class="card card-pad" style="margin-top:16px"><h3>${esc(t('approvals'))}</h3>
       <ol class="timeline">${r.purchase_request_events.map((e) => `<li class="ev-${esc(e.action)}">
-        <div><strong>${esc(t(maint && e.action === 'price' ? 'ev_mprice' : `ev_${e.action}`))}</strong> — ${esc(e.profiles?.full_name ?? '')} <span class="muted">(${esc(t(`role_${e.profiles?.role ?? 'viewer'}`))})</span></div>
+        <div><strong>${esc(t(maint && e.action === 'price' ? 'ev_mprice' : `ev_${e.action}`))}</strong> - ${esc(e.profiles?.full_name ?? '')} <span class="muted">(${esc(t(`role_${e.profiles?.role ?? 'viewer'}`))})</span></div>
         <small>${esc(dt(e.created_at, true))}</small>${e.comment ? `<div class="ev-comment">${esc(e.comment)}</div>` : ''}</li>`).join('')}</ol>
       ${['draft', 'cancelled', 'rejected'].includes(s) ? '' : `<form class="delay-form no-print" id="delay-form">
         <label class="field"><span>${esc(t('delay_note'))}</span><input name="note" maxlength="500" placeholder="${esc(t('delay_note_ph'))}"></label>
@@ -4914,7 +4916,7 @@ async function pageRequestDetail(el, id) {
     try { await act('submit'); refresh(); } catch (e) { toast(errMsg(e), true); }
   });
   $('[data-act=draft-del]', el)?.addEventListener('click', async () => {
-    if (!(await confirmBox(`${t('delete_draft')} — ${r.number}؟`))) return;
+    if (!(await confirmBox(`${t('delete_draft')} - ${r.number}؟`))) return;
     try { await q(sb.from('purchase_requests').delete().eq('id', r.id)); toast(t('deleted')); location.hash = prPath(rt); } catch (e) { toast(errMsg(e), true); }
   });
   $('[data-act=admin-edit]', el)?.addEventListener('click', async () => {
@@ -4928,8 +4930,8 @@ async function pageRequestDetail(el, id) {
     const lastEv = [...r.purchase_request_events].reverse().find((e) => !['remind', 'admin_edit', 'delay_note'].includes(e.action));
     const days = Math.floor((Date.now() - new Date(lastEv?.created_at || r.created_at)) / 86400000);
     const sent = await openModal({
-      title: `${t('send_reminder')} — ${r.number}`,
-      submitLabel: `⏰ ${t('send_reminder')}`,
+      title: `${t('send_reminder')}: ${r.number}`,
+      submitLabel: `${t('send_reminder')}`,
       body: `<p class="hint" style="margin:0 0 12px">${esc(t('remind_to'))}: <strong>${esc(who)}</strong><br>
         ${esc(t('remind_waiting'))}: <strong>${esc(waitText(days))}</strong></p>
         <label class="field"><span>${esc(t('comment'))}</span><textarea name="note" rows="2" placeholder="${esc(t('comment_optional'))}"></textarea></label>`,
@@ -4947,14 +4949,14 @@ async function pageRequestDetail(el, id) {
     const total = prTotal(lines);
     const msg = [t('wa_greeting'), `${t(`wa_pr_${s}`)}`, `${t(maint ? 'mrequest_doc' : 'request_doc')}: ${r.number}`,
       r.request_type ? `${t('req_type')}: ${t(`rt_${r.request_type}`)}` : '',
-      r.warehouses ? `${t('deliver_to')}: ${whLabel(r.warehouses)}${r.unit_id ? ` — ${t('bunit')} ${unitById(r.unit_id)?.unit_no ?? ''}` : ''}` : '',
+      r.warehouses ? `${t('deliver_to')}: ${whLabel(r.warehouses)}${r.unit_id ? ` - ${t('bunit')} ${unitById(r.unit_id)?.unit_no ?? ''}` : ''}` : '',
       // invoice value after the supplier discount (if any)
       total ? (Number(r.discount) > 0 ? `${t('po_net')}: ${money(total - Number(r.discount))} (${t('po_discount')}: ${money(r.discount)})` : `${t('total')}: ${money(total)}`) : '', `${t('wa_link')}: ${appLink(prPath(rt, r.id))}`].filter(Boolean).join('\n');
     whatsappDialog({ title: r.number, message: msg, roles: next, userIds: ['ordered', 'rejected', 'returned', 'cancelled'].includes(s) ? [r.requested_by] : [] });
   });
   $('[data-act=admin-del]', el)?.addEventListener('click', async () => {
     if (po) { toast(t('err_PR_HAS_PO'), true); return; }
-    if (!(await confirmBox(`${t('admin_delete')} — ${r.number}؟`))) return;
+    if (!(await confirmBox(`${t('admin_delete')} - ${r.number}؟`))) return;
     try { await q(sb.rpc('admin_delete_pr', { p_id: r.id })); toast(t('deleted')); location.hash = prPath(rt); }
     catch (e) { toast(errMsg(e), true); }
   });
@@ -4966,7 +4968,7 @@ const isAdmin = () => state.profile?.role === 'admin';
 function adminPrForm(r) {
   let getLines;
   return openModal({
-    title: `${t('admin_edit')} — ${r.number}`, wide: true,
+    title: `${t('admin_edit')}: ${r.number}`, wide: true,
     body: `<div class="notice">${esc(t('admin_pr_hint'))}</div>
       <div class="form-grid">
         <label class="field req"><span>${esc(t('deliver_to'))}</span><select name="warehouse_id" required>${whOptions({ selected: r.warehouse_id, empty: '—' })}</select></label>
@@ -5085,8 +5087,8 @@ async function pageOrders(el, id) {
     .order('created_at', { ascending: false }));
   el.innerHTML = `
     <div class="page-head"><h1>${esc(t('orders'))}</h1>
-      <button class="btn" id="csv">${'⤓ ' + esc(t('export_excel'))}</button>
-      ${canPayAny() ? `<button class="btn" id="batch-pay">💳 ${esc(t('bp_btn'))}</button>` : ''}
+      <button class="btn" id="csv">${ico('download')} ${esc(t('export_excel'))}</button>
+      ${canPayAny() ? `<button class="btn" id="batch-pay">${esc(t('bp_btn'))}</button>` : ''}
       ${can('po') ? `<button class="btn primary" id="add">+ ${esc(t('new_order'))}</button>` : ''}</div>
     <div class="card">
       <div class="toolbar"><select id="f-st"><option value="">${esc(t('status'))}: ${esc(t('all'))}</option>
@@ -5106,7 +5108,7 @@ async function pageOrders(el, id) {
     const sum = (f) => Math.round(counted.reduce((s, r) => s + f(r), 0) * 1000) / 1000;
     return { count: counted.length, skipped: list.length - counted.length, total: sum(poNet), paid: sum(poPaid), unpaid: sum((r) => (r.status === 'cancelled' ? 0 : Math.max(poBal(r), 0))), returned: sum((r) => returnsValue(r.purchase_returns)) };
   };
-  const sumNote = (s) => [s.skipped ? t('po_sum_skipped').replace('{n}', num(s.skipped)) : '', s.returned > 0 ? `${t('returned_value')}: ${money(s.returned)}` : ''].filter(Boolean).join(' · ');
+  const sumNote = (s) => [s.skipped ? t('po_sum_skipped').replace('{n}', num(s.skipped)) : '', s.returned > 0 ? `${t('returned_value')}: ${money(s.returned)}` : ''].filter(Boolean).join(SEP());
   const draw = () => {
     const st = $('#f-st', el).value;
     const term = $('#search', el).value.trim().toLowerCase();
@@ -5146,7 +5148,7 @@ function orderForm(po = null, preset = {}) {
   const admin = !!(po && po.status !== 'draft');   // completed PO corrected by the system admin
   const recvd = admin && po.purchase_order_lines.some((l) => Number(l.received_qty) > 0);
   return openModal({
-    title: po ? `${admin ? t('admin_edit') : t('edit')} — ${po.number}` : t('new_order'), wide: true,
+    title: po ? `${admin ? t('admin_edit') : t('edit')}: ${po.number}` : t('new_order'), wide: true,
     body: `${admin ? `<div class="notice">${esc(t(recvd ? 'admin_po_hint_recv' : 'admin_po_hint'))}</div>` : ''}<div class="form-grid">
         <label class="field req"><span>${esc(t('supplier'))}</span><select name="supplier_id" required>${supOptions(activeS(), po?.supplier_id)}</select></label>
         <label class="field req"><span>${esc(t('warehouse'))}</span><select name="warehouse_id" required ${recvd ? 'disabled' : ''}>${whOptions({ selected: po?.warehouse_id ?? preset.warehouse_id, empty: '—' })}</select></label>
@@ -5329,7 +5331,7 @@ async function renderDocPdf(spec) {
       ctx.save(); ctx.globalAlpha = 0.07; ctx.drawImage(mark, (PW - w) / 2, (PH - h) / 2, w, h); ctx.restore();
     }
     hline(PH - 70, LINE, 1);
-    text(spec.number ? `${spec.number} — ${today()}` : today(), M, PH - 40, { size: 17, color: MUTED, dir: 'ltr' });
+    text(spec.number ? `${spec.number} - ${today()}` : today(), M, PH - 40, { size: 17, color: MUTED, dir: 'ltr' });
     text(`${i + 1} / ${pages.length}`, PW - M, PH - 40, { size: 17, color: MUTED, align: 'end', dir: 'ltr' });
   });
   const LIMIT = PH - 100;
@@ -5469,7 +5471,7 @@ function deliveryMeta(rec) {
   const b = state.refs.buildings.find((x) => x.warehouse_id === rec.warehouse_id);
   const u = rec.unit_id ? unitById(rec.unit_id) : null;
   return [
-    [t('deliver_to'), `${nm(rec.warehouses)}${u ? ` — ${t('bunit')} ${u.unit_no}` : ''}`],
+    [t('deliver_to'), `${nm(rec.warehouses)}${u ? ` - ${t('bunit')} ${u.unit_no}` : ''}`],
     ...(b && bAddress(b) ? [[t('address'), bAddress(b)]] : []),
     ...(b?.guard_phone ? [[t('engineer'), `${b.engineer ?? ''} ${b.guard_phone}`.trim()]] : []),
   ];
@@ -5503,11 +5505,11 @@ async function buildPoPdf(po) {
       ...deliveryMeta(po).slice(1),
       ...(po.request_type ? [[t('req_type'), t(`rt_${po.request_type}`)]] : []),
       ...(po.purchase_requests?.number ? [[t('request_doc'), po.purchase_requests.number]] : []),
-      ...(po.payment_method ? [[t('pay_method'), `${t(`pm_${po.payment_method}`)}${po.cheque_no ? ` — ${po.cheque_no}` : ''}`]] : []),
+      ...(po.payment_method ? [[t('pay_method'), `${t(`pm_${po.payment_method}`)}${po.cheque_no ? ` - ${po.cheque_no}` : ''}`]] : []),
       ...(po.invoice_no ? [[t('invoice_no'), po.invoice_no]] : []),
     ],
     cols: [['#', 0.06, 'start'], [t('item'), 0.42, 'start'], [t('quantity'), 0.12, 'end'], [t('unit'), 0.1, 'start'], [t('unit_price'), 0.14, 'end'], [t('total'), 0.16, 'end']],
-    rows: ls.map((l, i) => [i + 1, `${l.items?.sku ?? ''} — ${nm(l.items)}`, num(l.quantity, 3), l.unit || l.items?.unit || '', num(l.unit_price), num(Number(l.quantity) * Number(l.unit_price))]),
+    rows: ls.map((l, i) => [i + 1, `${l.items?.sku ?? ''} - ${nm(l.items)}`, num(l.quantity, 3), l.unit || l.items?.unit || '', num(l.unit_price), num(Number(l.quantity) * Number(l.unit_price))]),
     subtotals: Number(po.discount) > 0 ? [{ label: t('total'), value: money(poTotal(ls)) }, { label: t('po_discount'), value: `- ${money(po.discount)}` }] : [],
     total: { label: Number(po.discount) > 0 ? t('po_net') : t('total'), value: money(poNet(po)) },
     notes: [po.notes ? `${t('notes')}: ${po.notes}` : ''],
@@ -5528,7 +5530,7 @@ function buildRfqPdf(r, sup) {
       ...(r.request_type ? [[t('req_type'), t(`rt_${r.request_type}`)]] : []),
     ],
     cols: [['#', 0.06, 'start'], [t('item'), 0.42, 'start'], [t('quantity'), 0.12, 'end'], [t('unit'), 0.1, 'start'], [t('unit_price'), 0.14, 'end'], [t('total'), 0.16, 'end']],
-    rows: r.rfq_lines.map((l, i) => [i + 1, `${l.items?.sku ?? ''} — ${nm(l.items)}`, num(l.quantity, 3), l.unit || l.items?.unit || '', '', '']),
+    rows: r.rfq_lines.map((l, i) => [i + 1, `${l.items?.sku ?? ''} - ${nm(l.items)}`, num(l.quantity, 3), l.unit || l.items?.unit || '', '', '']),
     fillBlanks: true, rowHeight: 56,
     total: { label: t('total'), value: '..................' },
     notes: [t('rfq_note'), r.notes ? `${t('notes')}: ${r.notes}` : ''],
@@ -5553,25 +5555,25 @@ async function sendPdfDialog({ title, makeFile, caption, recips, linkPrefix, onS
   };
   const canShareFiles = () => !!(navigator.canShare && file && navigator.canShare({ files: [file] }));
   return openModal({
-    title: `📄 ${title}`,
-    body: `<div id="pdf-state" class="pdf-state">⏳ ${esc(t('pdf_making'))}</div>
+    title: title,
+    body: `<div id="pdf-state" class="pdf-state">${esc(t('pdf_making'))}</div>
       <div id="pdf-actions" hidden>
         <div class="btn-row pdf-main">
-          <button type="button" class="btn primary" id="pdf-share">📤 ${esc(t('pdf_share'))}</button>
-          <button type="button" class="btn" id="pdf-dl">⤓ ${esc(t('pdf_download'))}</button>
-          <button type="button" class="btn" id="pdf-view">👁 ${esc(t('pdf_view'))}</button>
+          <button type="button" class="btn primary" id="pdf-share">${esc(t('pdf_share'))}</button>
+          <button type="button" class="btn" id="pdf-dl">${ico('download')} ${esc(t('pdf_download'))}</button>
+          <button type="button" class="btn" id="pdf-view">${esc(t('pdf_view'))}</button>
         </div>
         <p class="hint" id="pdf-hint"></p>
         <label class="field"><span>${esc(t('pdf_caption'))}</span><textarea name="msg" rows="4">${esc(caption)}</textarea></label>
         <h4 class="wa-h">${esc(t('pdf_send_link'))}</h4>
         ${recips.map((r) => `<div class="wa-row"><div><strong>${esc(r.name || '—')}</strong> <small class="muted">${esc(r.sub)}</small></div>
-          ${waNumber(r.phone) ? `<button type="button" class="btn sm wa-btn" data-wa="${esc(waNumber(r.phone))}">📲 ${esc(r.phone)}</button>` : `<small class="muted">${esc(t('wa_no_number'))}</small>`}</div>`).join('')
+          ${waNumber(r.phone) ? `<button type="button" class="btn sm wa-btn" data-wa="${esc(waNumber(r.phone))}">${ico('whatsapp')} ${esc(r.phone)}</button>` : `<small class="muted">${esc(t('wa_no_number'))}</small>`}</div>`).join('')
           || `<div class="empty">${esc(t('wa_nobody'))}</div>`}
-        <div class="wa-row"><input name="wa_free" type="tel" dir="ltr" placeholder="9xxxxxxx"><button type="button" class="btn sm wa-btn" data-wa-free>📲 ${esc(t('send'))}</button></div>
+        <div class="wa-row"><input name="wa_free" type="tel" dir="ltr" placeholder="9xxxxxxx"><button type="button" class="btn sm wa-btn" data-wa-free>${ico('whatsapp')} ${esc(t('send'))}</button></div>
       </div>`,
     onOpen: async (form) => {
       try { file = await makeFile(); } catch (e) { $('#pdf-state', form).textContent = errMsg(e); return; }
-      $('#pdf-state', form).textContent = `✓ ${file.name} — ${(file.size / 1024).toFixed(0)} KB`;
+      $('#pdf-state', form).textContent = `${file.name} - ${(file.size / 1024).toFixed(0)} KB`;
       $('#pdf-actions', form).hidden = false;
       const share = $('#pdf-share', form);
       if (canShareFiles()) $('#pdf-hint', form).textContent = t('pdf_hint_share');
@@ -5586,7 +5588,7 @@ async function sendPdfDialog({ title, makeFile, caption, recips, linkPrefix, onS
         const w = window.open('', '_blank');
         try {
           const l = await getLink();
-          const msg = `${form.msg.value}\n\n📄 ${t('pdf_link_label')}: ${l}`;
+          const msg = `${form.msg.value}\n\n${t('pdf_link_label')}: ${l}`;
           if (w) w.location = waLink(num, msg); else location.href = waLink(num, msg);
           sent();
         } catch (e) { w?.close(); toast(errMsg(e), true); }
@@ -5604,7 +5606,7 @@ async function sendPoPdf(po, target) {
   const isSupplier = target === 'supplier';
   const caption = isSupplier
     ? `${t('wa_greeting')}\n${t('wa_po_to_supplier')} ${COMPANY_NAME[state.lang]}\n${t('po_doc')}: ${po.number}\n${poTotalLines(po).join('\n')}\n${t('wa_supplier_confirm')}`
-    : `${t('wa_greeting')}\n${t('wa_po_to_storekeeper')}\n${t('po_doc')}: ${po.number} — ${po.suppliers?.name ?? ''}\n${t('wa_confirm_receipt')}: ${appLink(`#/orders/${po.id}`)}`;
+    : `${t('wa_greeting')}\n${t('wa_po_to_storekeeper')}\n${t('po_doc')}: ${po.number} - ${po.suppliers?.name ?? ''}\n${t('wa_confirm_receipt')}: ${appLink(`#/orders/${po.id}`)}`;
   let recips = [];
   if (isSupplier) recips = [{ name: po.suppliers?.name, sub: t('supplier'), phone: po.suppliers?.phone }];
   else {
@@ -5612,7 +5614,7 @@ async function sendPoPdf(po, target) {
     recips = people.filter((p) => p.active && p.role === 'storekeeper').map((p) => ({ name: p.full_name, sub: t('role_storekeeper'), phone: p.whatsapp }));
   }
   return sendPdfDialog({
-    title: `${t(isSupplier ? 'wa_send_supplier' : 'wa_send_storekeeper')} — ${po.number}`,
+    title: `${t(isSupplier ? 'wa_send_supplier' : 'wa_send_storekeeper')}: ${po.number}`,
     makeFile: () => buildPoPdf(po), caption, recips, linkPrefix: `po_pdf/${po.id}`,
   });
 }
@@ -5622,7 +5624,7 @@ function poDeliveryInfo(po) {
   const b = state.refs.buildings.find((x) => x.warehouse_id === po.warehouse_id);
   const u = po.unit_id ? unitById(po.unit_id) : null;
   return [
-    `${t('deliver_to')}: ${nm(po.warehouses)}${u ? ` — ${t('bunit')} ${u.unit_no}` : ''}`,
+    `${t('deliver_to')}: ${nm(po.warehouses)}${u ? ` - ${t('bunit')} ${u.unit_no}` : ''}`,
     b && bAddress(b) ? `${t('address')}: ${bAddress(b)}` : '',
     b?.guard_phone ? `${t('engineer')}: ${b.engineer ?? ''} ${b.guard_phone}`.trim() : '',
   ];
@@ -5631,7 +5633,7 @@ function poSupplierMessage(po) {
   const ls = po.purchase_order_lines;
   return [t('wa_greeting'), `${t('wa_po_to_supplier')} ${COMPANY_NAME[state.lang]}`,
     `${t('po_doc')}: ${po.number}`, `${t('order_date')}: ${dt(po.order_date)}`, '',
-    ...ls.map((l, i) => `${i + 1}) ${nm(l.items)} — ${num(l.quantity, 3)} ${l.unit || l.items.unit || ''} × ${num(l.unit_price)} = ${num(Number(l.quantity) * Number(l.unit_price))}`),
+    ...ls.map((l, i) => `${i + 1}) ${nm(l.items)} - ${num(l.quantity, 3)} ${l.unit || l.items.unit || ''} × ${num(l.unit_price)} = ${num(Number(l.quantity) * Number(l.unit_price))}`),
     '', ...poTotalLines(po),
     ...(po.payment_method ? [`${t('pay_method')}: ${t(`pm_${po.payment_method}`)}`] : []),
     ...poDeliveryInfo(po).filter(Boolean), ...(po.notes ? [`${t('notes')}: ${po.notes}`] : []), '', t('wa_supplier_confirm'),
@@ -5640,18 +5642,18 @@ function poSupplierMessage(po) {
 function poStorekeeperMessage(po) {
   const ls = po.purchase_order_lines;
   return [t('wa_greeting'), t('wa_po_to_storekeeper'), `${t('po_doc')}: ${po.number}`,
-    `${t('supplier')}: ${po.suppliers?.name ?? ''}${po.suppliers?.phone ? ` — ${po.suppliers.phone}` : ''}`, ...poDeliveryInfo(po).filter(Boolean), '',
-    ...ls.map((l, i) => `${i + 1}) ${nm(l.items)} — ${num(Number(l.quantity) - Number(l.received_qty || 0), 3)} ${l.unit || l.items.unit || ''}`),
+    `${t('supplier')}: ${po.suppliers?.name ?? ''}${po.suppliers?.phone ? ` - ${po.suppliers.phone}` : ''}`, ...poDeliveryInfo(po).filter(Boolean), '',
+    ...ls.map((l, i) => `${i + 1}) ${nm(l.items)} - ${num(Number(l.quantity) - Number(l.received_qty || 0), 3)} ${l.unit || l.items.unit || ''}`),
     '', `${t('wa_confirm_receipt')}: ${appLink(`#/orders/${po.id}`)}`,
   ].join('\n').replace(/\n{3,}/g, '\n\n').trim();
 }
 const sendPoToSupplier = (po) => whatsappDialog({
-  title: `${t('wa_send_supplier')} — ${po.number}`, message: poSupplierMessage(po), others: false,
+  title: `${t('wa_send_supplier')}: ${po.number}`, message: poSupplierMessage(po), others: false,
   extra: [{ name: po.suppliers?.name, sub: t('supplier'), phone: po.suppliers?.phone }],
   note: waNumber(po.suppliers?.phone) ? '' : t('wa_supplier_no_phone'),
 });
 const sendPoToStorekeeper = (po) => whatsappDialog({
-  title: `${t('wa_send_storekeeper')} — ${po.number}`, message: poStorekeeperMessage(po), roles: ['storekeeper'], others: false,
+  title: `${t('wa_send_storekeeper')}: ${po.number}`, message: poStorekeeperMessage(po), roles: ['storekeeper'], others: false,
 });
 
 async function pageOrderDetail(el, id) {
@@ -5676,24 +5678,24 @@ async function pageOrderDetail(el, id) {
   if (s === 'draft') await refreshPriceStats();
   const budgetHtml = s === 'draft' ? await budgetNoticeHtml(po.warehouse_id, poNet(po)).catch(() => '') : '';
   el.innerHTML = `
-    <div class="page-head"><a class="btn no-print" href="#/orders">${state.lang === 'ar' ? '→' : '←'} ${esc(t('back'))}</a>
-      <h1>${esc(t('po_doc'))} — ${esc(po.number)} ${badge(s)}</h1>
+    <div class="page-head"><a class="btn no-print" href="#/orders">${ico('back')} ${esc(t('back'))}</a>
+      <h1>${esc(t('po_doc'))} ${esc(po.number)} ${badge(s)}</h1>
       <div class="btn-row">
         ${s === 'draft' && can('po_edit') ? `<button class="btn" data-act="edit">${esc(t('edit'))}</button>` : ''}
         ${s === 'draft' && can('approve') ? `<button class="btn primary" data-act="approved">${esc(t('approve'))}</button>` : ''}
         ${s === 'approved' && can('po') ? `<button class="btn primary" data-act="sent">${esc(t('send_supplier'))}</button>` : ''}
         ${receivable ? `<button class="btn primary" data-act="receive_all">${esc(t('receive'))}</button>` : ''}
-        ${['approved', 'sent', 'partially_received'].includes(s) && (can('po') || can('receive')) ? `<button class="btn wa-main" data-act="wa-store">📲 ${esc(t('wa_storekeeper_btn'))}</button>` : ''}
-        ${['sent', 'partially_received'].includes(s) && can('po') ? `<button class="btn wa-main" data-act="wa-supplier">📲 ${esc(t('wa_supplier_btn'))}</button>` : ''}
+        ${['approved', 'sent', 'partially_received'].includes(s) && (can('po') || can('receive')) ? `<button class="btn wa-main" data-act="wa-store">${ico('whatsapp')} ${esc(t('wa_storekeeper_btn'))}</button>` : ''}
+        ${['sent', 'partially_received'].includes(s) && can('po') ? `<button class="btn wa-main" data-act="wa-supplier">${ico('whatsapp')} ${esc(t('wa_supplier_btn'))}</button>` : ''}
         ${['draft', 'approved', 'sent'].includes(s) && can('po_del') ? `<button class="btn danger" data-act="cancelled">${esc(t('cancel_order'))}</button>` : ''}
         ${s === 'draft' && can('po_del') ? `<button class="btn danger" data-act="delete">${esc(t('delete'))}</button>` : ''}
-        <button class="btn wa-main" data-act="wa">📲 ${esc(t('whatsapp'))}</button>
-        ${s !== 'cancelled' && canDoc(po.request_type, 'invoice') ? `<button class="btn" data-act="invoice">📄 ${esc(t('supplier_invoice'))}</button>` : ''}
-        ${(s !== 'cancelled' || po.paid) && canDoc(po.request_type, 'pay') ? `<button class="btn" data-act="payment">💳 ${esc(t('payment'))}</button>` : ''}
-        ${canReturn ? `<button class="btn" data-act="return">↩ ${esc(t('ret_new'))}</button>` : ''}
-        ${s !== 'draft' && isAdmin() ? `<button class="btn" data-act="admin-edit">✎ ${esc(t('admin_edit'))}</button>
-          <button class="btn danger" data-act="admin-del">✕ ${esc(t('admin_delete'))}</button>` : ''}
-        <button class="btn" data-act="excel">⤓ ${esc(t('export_excel'))}</button>
+        <button class="btn wa-main" data-act="wa">${ico('whatsapp')} ${esc(t('whatsapp'))}</button>
+        ${s !== 'cancelled' && canDoc(po.request_type, 'invoice') ? `<button class="btn" data-act="invoice">${esc(t('supplier_invoice'))}</button>` : ''}
+        ${(s !== 'cancelled' || po.paid) && canDoc(po.request_type, 'pay') ? `<button class="btn" data-act="payment">${esc(t('payment'))}</button>` : ''}
+        ${canReturn ? `<button class="btn" data-act="return">${esc(t('ret_new'))}</button>` : ''}
+        ${s !== 'draft' && isAdmin() ? `<button class="btn" data-act="admin-edit">${esc(t('admin_edit'))}</button>
+          <button class="btn danger" data-act="admin-del">${esc(t('admin_delete'))}</button>` : ''}
+        <button class="btn" data-act="excel">${ico('download')} ${esc(t('export_excel'))}</button>
         <button class="btn" onclick="window.print()">${esc(t('print'))}</button>
       </div></div>
     ${budgetHtml}
@@ -5706,7 +5708,7 @@ async function pageOrderDetail(el, id) {
       <div><small>${esc(t('req_type'))}</small>${rtBadge(po.request_type) || '—'}</div>
       <div><small>${esc(t('order_date'))}</small>${esc(poOrderDt(po))}</div>
       <div><small>${esc(t('received_date'))}</small>${esc(poRecvDt(po) || '—')}</div>
-      ${canArrive || po.arrived_at ? `<div><small>${esc(t('arrived_at'))}</small>${esc(po.arrived_at ? dt(po.arrived_at, true) : '—')}${canArrive ? ` <button class="btn sm no-print" data-act="arrived" title="${esc(t('edit'))}">✎</button>` : ''}</div>` : ''}
+      ${canArrive || po.arrived_at ? `<div><small>${esc(t('arrived_at'))}</small>${esc(po.arrived_at ? dt(po.arrived_at, true) : '—')}${canArrive ? ` <button class="btn sm no-print" data-act="arrived" title="${esc(t('edit'))}">${ico('edit')}</button>` : ''}</div>` : ''}
       ${invoiceMeta(po)}
       ${paymentMeta(po)}
       ${po.purchase_requests ? `<div><small>${esc(t('request_doc'))}</small><a href="${prPath(po.request_type, po.request_id)}">${esc(po.purchase_requests.number)}</a></div>` : ''}
@@ -5718,10 +5720,10 @@ async function pageOrderDetail(el, id) {
       <th class="num">${esc(t('total'))}</th><th class="num no-print">${esc(t('received'))}</th><th class="num no-print">${esc(t('remaining'))}</th>${receivable ? '<th class="no-print"></th>' : ''}
     </tr></thead><tbody>
       ${po.purchase_order_lines.map((l, i) => { const rem = Number(l.quantity) - Number(l.received_qty); return `<tr>
-        <td class="ln">${i + 1}</td><td>${esc(l.items.sku)} — ${esc(nm(l.items))}</td><td class="num">${num(l.quantity, 3)}</td><td>${esc(l.unit || l.items.unit)}</td>
+        <td class="ln">${i + 1}</td><td>${esc(l.items.sku)} - ${esc(nm(l.items))}</td><td class="num">${num(l.quantity, 3)}</td><td>${esc(l.unit || l.items.unit)}</td>
         <td class="num">${num(l.unit_price)}</td><td class="num">${num(l.quantity * l.unit_price)}</td>
         <td class="num no-print">${num(l.received_qty, 3)}</td><td class="num no-print ${rem > 0 ? 'neg' : 'pos'}">${num(rem, 3)}</td>
-        ${receivable ? `<td class="no-print">${rem > 0 ? `<button class="btn sm" data-recv="${l.id}">${esc(t('receive'))}</button>` : '✓'}</td>` : ''}</tr>`; }).join('')}
+        ${receivable ? `<td class="no-print">${rem > 0 ? `<button class="btn sm" data-recv="${l.id}">${esc(t('receive'))}</button>` : ico('check')}</td>` : ''}</tr>`; }).join('')}
     </tbody><tfoot>${Number(po.discount) > 0 ? `<tr><td colspan="5">${esc(t('total'))}</td><td class="num">${esc(money(poTotal(po.purchase_order_lines)))}</td><td colspan="3" class="no-print"></td></tr>
       <tr><td colspan="5">${esc(t('po_discount'))}</td><td class="num">- ${esc(money(po.discount))}</td><td colspan="3" class="no-print"></td></tr>` : ''}
       <tr><td colspan="5">${esc(t(Number(po.discount) > 0 ? 'po_net' : 'total'))}</td><td class="num">${esc(money(poNet(po)))}</td><td colspan="3" class="no-print"></td></tr></tfoot>
@@ -5729,7 +5731,7 @@ async function pageOrderDetail(el, id) {
     <div style="margin-top:16px">${po.request_id ? await approvalSignatures(po.request_id)
       : sigGrid([{ label: t('sig_created'), name: po.creator?.full_name, sig: sigOf.get(po.created_by), at: po.created_at },
         { label: t('sig_gm'), name: po.approver?.full_name, sig: sigOf.get(po.approved_by), noPrint: !po.approver }])}</div>
-    ${returns.length ? `<div class="card card-pad no-print" style="margin-top:16px"><h3>↩ ${esc(t('ret_docs'))}</h3>
+    ${returns.length ? `<div class="card card-pad no-print" style="margin-top:16px"><h3>${esc(t('ret_docs'))}</h3>
       <div class="table-wrap"><table><thead><tr><th>${esc(t('ret_doc'))}</th><th>${esc(t('date'))}</th><th>${esc(t('invoice_no'))}</th>
         <th class="num">${esc(t('lines'))}</th><th class="num">${esc(t('total'))}</th><th></th></tr></thead><tbody>
         ${returns.map((r) => `<tr style="cursor:pointer" data-ret-open="${r.id}"><td><strong>${esc(r.number)}</strong></td><td>${esc(dt(r.return_date))}</td>
@@ -5744,7 +5746,7 @@ async function pageOrderDetail(el, id) {
     const l = po.purchase_order_lines.find((x) => String(x.id) === b.dataset.recv);
     const rem = Number(l.quantity) - Number(l.received_qty);
     const ok = await openModal({
-      title: `${t('receive')} — ${l.items.sku} ${nm(l.items)}`,
+      title: `${t('receive')}: ${l.items.sku} ${nm(l.items)}`,
       body: `<label class="field req"><span>${esc(t('receive_qty'))} (${esc(t('remaining'))}: ${num(rem, 3)})</span>
         <input name="qty" type="number" inputmode="decimal" step="any" min="0" max="${rem}" value="" placeholder="0" required></label>
         ${arrivedField()}
@@ -5767,15 +5769,15 @@ async function pageOrderDetail(el, id) {
           [...po.purchase_order_lines.map((l, i) => [i + 1, l.items.sku, nm(l.items), Number(l.quantity), l.unit || l.items.unit, Number(l.unit_price), Number(l.quantity) * Number(l.unit_price), Number(l.received_qty)]),
             ...(Number(po.discount) > 0 ? [['', '', t('total'), '', '', '', poTotal(po.purchase_order_lines), ''], ['', '', t('po_discount'), '', '', '', -Number(po.discount), ''],
               ['', '', t('po_net'), '', '', '', poNet(po), '']] : [])],
-          `${t('po_doc')} ${po.number} — ${po.suppliers?.name ?? ''}`);
+          `${t('po_doc')} ${po.number} - ${po.suppliers?.name ?? ''}`);
         return;
       }
       if (act === 'edit' || act === 'admin-edit') { if (await orderForm(po)) { toast(t('saved')); await loadRefs(); refresh(); } return; }
       if (act === 'wa') {
         const ls = po.purchase_order_lines;
-        const head = [t('wa_greeting'), `${t('po_doc')}: ${po.number} — ${t(`st_${s}`)}`, `${t('supplier')}: ${po.suppliers?.name ?? ''}`,
-          `${t('warehouse')}: ${nm(po.warehouses)}${po.unit_id ? ` — ${t('bunit')} ${unitById(po.unit_id)?.unit_no ?? ''}` : ''}`,
-          ...ls.slice(0, 15).map((l, i) => `${i + 1}) ${nm(l.items)} — ${num(l.quantity, 3)} ${l.unit || l.items.unit || ''}`),
+        const head = [t('wa_greeting'), `${t('po_doc')}: ${po.number} - ${t(`st_${s}`)}`, `${t('supplier')}: ${po.suppliers?.name ?? ''}`,
+          `${t('warehouse')}: ${nm(po.warehouses)}${po.unit_id ? ` - ${t('bunit')} ${unitById(po.unit_id)?.unit_no ?? ''}` : ''}`,
+          ...ls.slice(0, 15).map((l, i) => `${i + 1}) ${nm(l.items)} - ${num(l.quantity, 3)} ${l.unit || l.items.unit || ''}`),
           ls.length > 15 ? `… +${ls.length - 15}` : '', ...poTotalLines(po)];
         const internal = [...head, `${t('wa_link')}: ${appLink(`#/orders/${po.id}`)}`].filter(Boolean).join('\n');
         // PO PDF like the print layout (before full receiving it carries the purchasing signature only), sent with the message (share on phone / download / signed link)
@@ -5798,8 +5800,8 @@ async function pageOrderDetail(el, id) {
         if (pick === 'balance') { refresh(); return; }
         const avail = canBalance() ? await supplierBalance(po.supplier_id) : null;
         const ok = await openModal({
-          title: `${t('payment')} — ${po.number}`,
-          body: `${avail != null ? `<div class="hint">💰 ${esc(t('sb_available'))}: <strong>${esc(money(avail))}</strong> — ${esc(t('total'))}: <strong>${esc(money(poNet(po) - returnsValue(returns)))}</strong>${returns.length ? ` <small class="muted">(${esc(t('sb_after_ret').replace('{r}', money(returnsValue(returns))))})</small>` : ''}</div>` : ''}
+          title: `${t('payment')}: ${po.number}`,
+          body: `${avail != null ? `<div class="hint">${esc(t('sb_available'))}: <strong>${esc(money(avail))}</strong> - ${esc(t('total'))}: <strong>${esc(money(poNet(po) - returnsValue(returns)))}</strong>${returns.length ? ` <small class="muted">(${esc(t('sb_after_ret').replace('{r}', money(returnsValue(returns))))})</small>` : ''}</div>` : ''}
             ${paymentFieldsHtml(po, { balance: s !== 'cancelled', amount: s !== 'cancelled' })}
             ${s !== 'cancelled' && can('po_edit') ? discountFieldHtml(po) : ''}`,
           onOpen: (form) => { bindPaymentFields(form); if (form.discount) bindDiscountField(form, () => poTotal(po.purchase_order_lines)); },
@@ -5819,7 +5821,7 @@ async function pageOrderDetail(el, id) {
       if (act === 'return') {
         const open = po.purchase_order_lines.map((l) => ({ l, max: Number(l.received_qty) - returnedOf(l.id) })).filter((x) => x.max > 0);
         const ok = await openModal({
-          title: `${t('ret_new')} — ${po.number}`, wide: true,
+          title: `${t('ret_new')}: ${po.number}`, wide: true,
           body: `<div class="meta" style="margin-bottom:12px">
               <div><small>${esc(t('po_doc'))}</small><strong>${esc(po.number)}</strong></div>
               <div><small>${esc(t('supplier'))}</small>${esc(po.suppliers?.name ?? '')}</div>
@@ -5827,7 +5829,7 @@ async function pageOrderDetail(el, id) {
             <label class="field req"><span>${esc(t('ret_date'))}</span><input name="rdate" type="date" value="${today()}" required></label>
             <div class="table-wrap"><table><thead><tr><th>${esc(t('item'))}</th><th class="num">${esc(t('received'))}</th><th class="num">${esc(t('ret_prev'))}</th>
               <th class="num">${esc(t('ret_qty'))}</th></tr></thead><tbody>
-              ${open.map(({ l, max }) => `<tr><td>${esc(l.items.sku)} — ${esc(nm(l.items))} <small class="muted">${esc(l.unit || l.items.unit || '')}</small></td>
+              ${open.map(({ l, max }) => `<tr><td>${esc(l.items.sku)} - ${esc(nm(l.items))} <small class="muted">${esc(l.unit || l.items.unit || '')}</small></td>
                 <td class="num">${num(l.received_qty, 3)}</td><td class="num">${num(Number(l.received_qty) - max, 3)}</td>
                 <td class="num"><input type="number" step="any" min="0" max="${max}" data-ret="${l.id}" placeholder="0" style="width:90px"></td></tr>`).join('')}
             </tbody></table></div>
@@ -5850,7 +5852,7 @@ async function pageOrderDetail(el, id) {
       }
       if (act === 'admin-del') {
         const recv = po.purchase_order_lines.some((l) => Number(l.received_qty) > 0) || returns.length > 0;
-        const msg = `${t('admin_delete')} — ${po.number}؟${recv ? ` ${t('admin_del_po_recv')}` : ''}${po.request_id ? ` ${t('admin_del_po_pr')}` : ''}`;
+        const msg = `${t('admin_delete')} - ${po.number}؟${recv ? ` ${t('admin_del_po_recv')}` : ''}${po.request_id ? ` ${t('admin_del_po_pr')}` : ''}`;
         if (!(await confirmBox(msg))) return;
         await q(sb.rpc('admin_delete_po', { p_id: po.id }));
         toast(t('deleted')); location.hash = '#/orders'; return;
@@ -5862,7 +5864,7 @@ async function pageOrderDetail(el, id) {
       }
       if (act === 'arrived') {
         const ok = await openModal({
-          title: `${t('arrived_at')} — ${po.number}`, body: arrivedField(po.arrived_at),
+          title: `${t('arrived_at')}: ${po.number}`, body: arrivedField(po.arrived_at),
           onSubmit: async (f) => {
             const arrived = readArrived(f); if (arrived === false) return false;
             await q(sb.rpc('set_po_arrived', { p_order_id: po.id, p_at: arrived }));
@@ -5877,11 +5879,11 @@ async function pageOrderDetail(el, id) {
         // Quantities start empty so the storekeeper types what actually arrived (an empty line = nothing received).
         const rows = po.purchase_order_lines.map((l, i) => ({ l, n: i + 1, rem: Number(l.quantity) - Number(l.received_qty) })).filter((x) => x.rem > 0);
         const ok = await openModal({
-          title: `${t('receive')} — ${po.number}`, wide: true, submitLabel: t('recv_confirm'),
+          title: `${t('receive')}: ${po.number}`, wide: true, submitLabel: t('recv_confirm'),
           body: `<p class="muted">${esc(t('recv_hint'))}</p>
             <div class="table-wrap"><table><thead><tr><th class="ln-col">${esc(t('line_no'))}</th><th>${esc(t('item'))}</th>
               <th class="num">${esc(t('quantity'))}</th><th>${esc(t('unit'))}</th><th class="num">${esc(t('receive_qty'))}</th></tr></thead><tbody>
-              ${rows.map((x) => `<tr><td class="ln">${x.n}</td><td>${esc(x.l.items.sku)} — ${esc(nm(x.l.items))}</td>
+              ${rows.map((x) => `<tr><td class="ln">${x.n}</td><td>${esc(x.l.items.sku)} - ${esc(nm(x.l.items))}</td>
                 <td class="num">${num(x.rem, 3)}</td><td>${esc(x.l.unit || x.l.items.unit)}</td>
                 <td class="num"><input name="rq" data-line="${x.l.id}" data-max="${x.rem}" type="number" inputmode="decimal" step="any" min="0" max="${x.rem}" value="" placeholder="0" style="width:90px"></td></tr>`).join('')}
             </tbody></table></div>
@@ -5933,11 +5935,11 @@ async function pageReturnDetail(el, id) {
   const ls = r.purchase_return_lines.sort((a, b) => a.id - b.id);
   const rDisc = Number(r.discount || 0);
   el.innerHTML = `
-    <div class="page-head"><a class="btn no-print" href="#/orders/${r.order_id}">${state.lang === 'ar' ? '→' : '←'} ${esc(t('back'))}</a>
-      <h1>${esc(t('ret_doc'))} — ${esc(r.number)}</h1>
+    <div class="page-head"><a class="btn no-print" href="#/orders/${r.order_id}">${ico('back')} ${esc(t('back'))}</a>
+      <h1>${esc(t('ret_doc'))} ${esc(r.number)}</h1>
       <div class="btn-row">
-        <button class="btn" data-act="pdf">⤓ ${esc(t('export_pdf'))}</button>
-        <button class="btn" data-act="excel">⤓ ${esc(t('export_excel'))}</button>
+        <button class="btn" data-act="pdf">${ico('download')} ${esc(t('export_pdf'))}</button>
+        <button class="btn" data-act="excel">${ico('download')} ${esc(t('export_excel'))}</button>
         <button class="btn" onclick="window.print()">${esc(t('print'))}</button>
       </div></div>
     <div class="card card-pad" style="margin-bottom:16px"><div class="meta">
@@ -5952,7 +5954,7 @@ async function pageReturnDetail(el, id) {
     <div class="card"><div class="table-wrap"><table><thead><tr>
       <th class="ln-col">${esc(t('line_no'))}</th><th>${esc(t('item'))}</th><th class="num">${esc(t('ret_qty'))}</th><th>${esc(t('unit'))}</th>
       <th class="num">${esc(t('unit_price'))}</th><th class="num">${esc(t('total'))}</th></tr></thead><tbody>
-      ${ls.map((x, i) => `<tr><td class="ln">${i + 1}</td><td>${esc(x.items?.sku)} — ${esc(nm(x.items))}</td><td class="num">${num(x.quantity, 3)}</td>
+      ${ls.map((x, i) => `<tr><td class="ln">${i + 1}</td><td>${esc(x.items?.sku)} - ${esc(nm(x.items))}</td><td class="num">${num(x.quantity, 3)}</td>
         <td>${esc(x.unit || x.items?.unit || '')}</td><td class="num">${num(x.unit_price)}</td><td class="num">${num(x.quantity * x.unit_price)}</td></tr>`).join('')}
     </tbody><tfoot>${rDisc > 0 ? `<tr><td colspan="5">${esc(t('total'))}</td><td class="num">${esc(money(poTotal(ls)))}</td></tr>
       <tr><td colspan="5">${esc(t('ret_discount'))}</td><td class="num">- ${esc(money(rDisc))}</td></tr>` : ''}
@@ -5965,7 +5967,7 @@ async function pageReturnDetail(el, id) {
         downloadExcel(r.number, [t('line_no'), t('sku'), t('item'), t('ret_qty'), t('unit'), t('unit_price'), t('total')],
           [...ls.map((x, i) => [i + 1, x.items?.sku, nm(x.items), Number(x.quantity), x.unit || x.items?.unit, Number(x.unit_price), Number(x.quantity) * Number(x.unit_price)]),
             ...(rDisc > 0 ? [['', '', t('ret_discount'), '', '', '', -rDisc], ['', '', t('po_net'), '', '', '', retNet(r)]] : [])],
-          `${t('ret_doc')} ${r.number} — ${r.suppliers?.name ?? ''} — ${t('invoice_no')}: ${r.invoice_no ?? ''}`);
+          `${t('ret_doc')} ${r.number} - ${r.suppliers?.name ?? ''} - ${t('invoice_no')}: ${r.invoice_no ?? ''}`);
         return;
       }
       b.disabled = true;
@@ -5979,7 +5981,7 @@ async function pageReturnDetail(el, id) {
           [t('warehouse'), nm(r.warehouses)],
         ],
         cols: [['#', 0.06, 'start'], [t('item'), 0.42, 'start'], [t('ret_qty'), 0.12, 'end'], [t('unit'), 0.1, 'start'], [t('unit_price'), 0.14, 'end'], [t('total'), 0.16, 'end']],
-        rows: ls.map((x, i) => [i + 1, `${x.items?.sku ?? ''} — ${nm(x.items)}`, num(x.quantity, 3), x.unit || x.items?.unit || '', num(x.unit_price), num(Number(x.quantity) * Number(x.unit_price))]),
+        rows: ls.map((x, i) => [i + 1, `${x.items?.sku ?? ''} - ${nm(x.items)}`, num(x.quantity, 3), x.unit || x.items?.unit || '', num(x.unit_price), num(Number(x.quantity) * Number(x.unit_price))]),
         subtotals: rDisc > 0 ? [{ label: t('total'), value: money(poTotal(ls)) }, { label: t('ret_discount'), value: `- ${money(rDisc)}` }] : [],
         total: { label: t(rDisc > 0 ? 'po_net' : 'total'), value: money(retNet(r)) },
         notes: [r.notes ? `${t('notes')}: ${r.notes}` : ''],
@@ -6032,15 +6034,15 @@ async function supplierEntries(sids = null) {
     const fromBal = o.paid && o.payment_method === 'balance';
     if (v && !off) ents.push({ sid: o.supplier_id, date: day(o.order_date), desc: t('ss_purchase') + (fromBal ? ` (${t('ss_paid_bal')})` : ''), doc: o.number, inv: o.invoice_no ?? '', our: 0, due: v, href: `#/orders/${o.id}`, k: 0 });
     const paid = fromBal ? 0 : poPaid(o);
-    if (paid) ents.push({ sid: o.supplier_id, date: day(o.paid_at || o.order_date), desc: [t('ss_payment'), pm(o.payment_method, o.cheque_no), off ? t('ss_cancelled') : ''].filter(Boolean).join(' — '), doc: o.number, inv: o.invoice_no ?? '', our: paid, due: 0, href: `#/orders/${o.id}`, k: 1 });
+    if (paid) ents.push({ sid: o.supplier_id, date: day(o.paid_at || o.order_date), desc: [t('ss_payment'), pm(o.payment_method, o.cheque_no), off ? t('ss_cancelled') : ''].filter(Boolean).join(' - '), doc: o.number, inv: o.invoice_no ?? '', our: paid, due: 0, href: `#/orders/${o.id}`, k: 1 });
   });
   rets.forEach((r) => {
     const v = retNet(r);
-    if (v) ents.push({ sid: r.supplier_id, date: day(r.return_date), desc: `${t('ss_return')}${r.purchase_orders?.number ? ` — ${r.purchase_orders.number}` : ''}`, doc: r.number, inv: r.invoice_no ?? '', our: v, due: 0, href: `#/returns/${r.id}`, k: 2 });
+    if (v) ents.push({ sid: r.supplier_id, date: day(r.return_date), desc: `${t('ss_return')}${r.purchase_orders?.number ? ` - ${r.purchase_orders.number}` : ''}`, doc: r.number, inv: r.invoice_no ?? '', our: v, due: 0, href: `#/returns/${r.id}`, k: 2 });
   });
   led.filter((x) => !x.order_id).forEach((x) => {
     const dep = x.kind === 'deposit';
-    ents.push({ sid: x.supplier_id, date: day(x.entry_date), desc: [t(dep ? 'ss_deposit' : 'ss_withdraw'), pm(x.payment_method, x.cheque_no), x.notes ?? ''].filter(Boolean).join(' — '),
+    ents.push({ sid: x.supplier_id, date: day(x.entry_date), desc: [t(dep ? 'ss_deposit' : 'ss_withdraw'), pm(x.payment_method, x.cheque_no), x.notes ?? ''].filter(Boolean).join(' - '),
       doc: '', inv: '', our: dep ? Number(x.amount) : 0, due: dep ? 0 : Number(x.amount), href: `#/suppliers/${x.supplier_id}`, k: 3 });
   });
   return ents.sort((a, b) => a.date.localeCompare(b.date) || a.k - b.k || String(a.doc).localeCompare(String(b.doc)));
@@ -6106,7 +6108,7 @@ async function pageReports(el, tab = 'valuation') {
   const labels = { valuation: 'rep_valuation', low: 'rep_low', item: 'rep_item', consumption: 'rep_consumption', units: 'rep_units', movements: 'rep_movements', purchases: 'rep_purchases', payments: 'rep_payments', returns: 'rep_returns', suppliers: 'rep_suppliers', transport: 'rep_transport', monthly: 'rep_monthly', plots: 'rep_plots', speed: 'rep_speed' };
   el.innerHTML = `
     <div class="page-head"><h1>${esc(t('reports'))}</h1>
-      <button class="btn" id="csv">${'⤓ ' + esc(t('export_excel'))}</button><button class="btn" id="pdf">${'⤓ ' + esc(t('export_pdf'))}</button><button class="btn" onclick="window.print()">${esc(t('print'))}</button></div>
+      <button class="btn" id="csv">${ico('download')} ${esc(t('export_excel'))}</button><button class="btn" id="pdf">${ico('download')} ${esc(t('export_pdf'))}</button><button class="btn" onclick="window.print()">${esc(t('print'))}</button></div>
     <div class="tabs no-print">${tabs.map((k) => `<button class="${k === tab ? 'active' : ''}" data-tab="${k}">${esc(t(labels[k]))}</button>`).join('')}</div>
     <div class="card"><div id="rep-filters"></div><div id="rep"></div></div>`;
   $$('[data-tab]', el).forEach((b) => { b.onclick = () => { location.hash = `#/reports/${b.dataset.tab}`; }; });
@@ -6124,7 +6126,7 @@ async function pageReports(el, tab = 'valuation') {
   };
   $('#csv', el).onclick = () => {
     const p = periodText();
-    downloadExcel(`report_${tab}${fileTag}`, csv.headers, csv.rows, (csvTitle || t(labels[tab])) + (p ? ` — ${p}` : ''));
+    downloadExcel(`report_${tab}${fileTag}`, csv.headers, csv.rows, (csvTitle || t(labels[tab])) + (p ? ` - ${p}` : ''));
   };
   // PDF: the tables shown on screen, as displayed (same engine as the purchase order PDF)
   let pdfTabs = [];
@@ -6139,7 +6141,7 @@ async function pageReports(el, tab = 'valuation') {
       const wide = maxCols > 6; const many = maxCols > 9 || tab === 'speed';
       const file = await renderDocPdf({
         number: '', title: csvTitle || t(labels[tab]), fileName: `report_${tab}${fileTag}_${today()}.pdf`,
-        subtitle: [per, sub || periodText()].filter(Boolean).join(' · '),
+        subtitle: [per, sub || periodText()].filter(Boolean).join(SEP()),
         meta: [[t('date'), dt(today())], ...pdfMeta],
         tables: pdfTabs, landscape: many, fontSize: wide ? 16 : 20,
       });
@@ -6197,7 +6199,7 @@ async function pageReports(el, tab = 'valuation') {
     $('#rep-filters', el).innerHTML = `<div class="toolbar">
       <label>${esc(t('rm_month'))}</label><select id="mmonth">${Array.from({ length: 12 }, (_, i) => `<option value="${i + 1}" ${i + 1 === cm ? 'selected' : ''}>${esc(monthName(cy, i + 1, false))}</option>`).join('')}</select>
       <select id="myear">${periodYears().map((y) => `<option value="${y}" ${y === cy ? 'selected' : ''}>${y}</option>`).join('')}</select>
-      <select id="mbld">${options(state.refs.buildings, { label: (b) => `${b.code} — ${nm(b)}`, empty: `${t('building')}: ${t('all')}` })}</select>
+      <select id="mbld">${options(state.refs.buildings, { label: (b) => `${b.code} - ${nm(b)}`, empty: `${t('building')}: ${t('all')}` })}</select>
       <button class="btn primary" id="run">${esc(t('run'))}</button></div>`;
     const go = () => runMonthly().catch((e) => toast(errMsg(e), true));
     $('#run', el).onclick = go;
@@ -6212,7 +6214,7 @@ async function pageReports(el, tab = 'valuation') {
   if (tab === 'suppliers' && !preset.s) preset.s = Number(location.hash.split('/')[3]) || null;
   $('#rep-filters', el).innerHTML = `<div class="toolbar">
     ${tab === 'item' ? `<select id="ritem" data-kind="item">${options(state.refs.items, { label: itemLabel, selected: preset.i, empty: `${t('item')}: ${t('all')}` })}</select>` : ''}
-    ${tab === 'units' ? `<select id="ubld">${options(state.refs.buildings, { label: (b) => `${b.code} — ${nm(b)}`, selected: preset.b, empty: `— ${t('choose_plot')} —` })}</select>
+    ${tab === 'units' ? `<select id="ubld">${options(state.refs.buildings, { label: (b) => `${b.code} - ${nm(b)}`, selected: preset.b, empty: `${t('choose_plot')}` })}</select>
       <select id="unit"></select>` : ''}
     <label>${esc(t('period'))}</label><select id="per">${periodOptions()}</select>
     <select id="pyear">${periodYears().map((y) => `<option value="${y}" ${y === new Date().getFullYear() ? 'selected' : ''}>${y}</option>`).join('')}</select>
@@ -6224,7 +6226,7 @@ async function pageReports(el, tab = 'valuation') {
     ${tab === 'purchases' ? `<div class="msel rep-msel">
       <div class="msel-box" tabindex="0" role="button"><span class="msel-chips"></span><span class="msel-caret">▾</span></div>
       <div class="msel-panel" hidden>
-        <input type="search" class="sup-filter" placeholder="🔍 ${esc(t('search'))}">
+        <input type="search" class="sup-filter" placeholder="${esc(t('search'))}">
         <div class="msel-list">${state.refs.suppliers.map((x) => `<label class="sup-opt" data-name="${esc(normAr(`${x.name} ${x.phone ?? ''}`))}"><input type="checkbox" name="sup" value="${x.id}" data-label="${esc(x.name)}">
           <span>${esc(x.name)}</span>${x.phone ? `<small class="muted" dir="ltr">${esc(x.phone)}</small>` : ''}</label>`).join('') || `<div class="empty">${esc(t('no_data'))}</div>`}</div>
       </div></div>` : ''}
@@ -6232,11 +6234,11 @@ async function pageReports(el, tab = 'valuation') {
       ${REQ_TYPES.map((x) => `<option value="${x}">${esc(t(`rt_${x}`))}</option>`).join('')}</select>` : ''}
     ${tab === 'payments' ? `<select id="pstat"><option value="">${esc(t('pay_status'))}: ${esc(t('all'))}</option>
       <option value="no">${esc(t('paid_no'))}</option><option value="yes">${esc(t('paid_yes'))}</option></select>
-      <select id="pbld">${options(state.refs.buildings, { label: (b) => `${b.code} — ${nm(b)}`, empty: `${t('building')}: ${t('all')}` })}</select>
+      <select id="pbld">${options(state.refs.buildings, { label: (b) => `${b.code} - ${nm(b)}`, empty: `${t('building')}: ${t('all')}` })}</select>
       <select id="punit" disabled><option value="">${esc(t('all_units'))}</option></select>
       <select id="psup">${options(state.refs.suppliers, { label: (x) => x.name, empty: `${t('supplier')}: ${t('all')}` })}</select>` : ''}
-    ${tab === 'transport' ? `<select id="tbld">${options(state.refs.buildings, { label: (b) => `${b.code} — ${nm(b)}`, empty: `${t('building')}: ${t('all')}` })}</select>` : ''}
-    ${tab === 'consumption' ? `<select id="bld">${options(state.refs.buildings, { label: (b) => `${b.code} — ${nm(b)}`, empty: `${t('building')}: ${t('all')}` })}</select>` : ''}
+    ${tab === 'transport' ? `<select id="tbld">${options(state.refs.buildings, { label: (b) => `${b.code} - ${nm(b)}`, empty: `${t('building')}: ${t('all')}` })}</select>` : ''}
+    ${tab === 'consumption' ? `<select id="bld">${options(state.refs.buildings, { label: (b) => `${b.code} - ${nm(b)}`, empty: `${t('building')}: ${t('all')}` })}</select>` : ''}
     <button class="btn primary" id="run">${esc(t('run'))}</button></div>`;
   if (tab === 'item') searchableSelect($('#ritem', el));
   if (tab === 'purchases') bindSuppliersPicker($('#rep-filters', el), `${t('supplier')}: ${t('all')}`);
@@ -6266,7 +6268,7 @@ async function pageReports(el, tab = 'valuation') {
       const rets = await q(qry);
       const lines = rets.flatMap((r) => r.purchase_return_lines.sort((a, b) => a.id - b.id).map((x) => ({ r, x, v: Number(x.quantity) * Number(x.unit_price) * retFactor(r) })));   // after the order's discount
       const total = lines.reduce((s2, { v }) => s2 + v, 0);
-      $('#rep', el).innerHTML = `<div class="rep-sub">${esc(t('ret_count'))}: <strong>${num(rets.length, 0)}</strong> · ${esc(t('total'))}: <strong>${esc(money(total))}</strong></div>`
+      $('#rep', el).innerHTML = `<div class="rep-sub">${esc(t('ret_count'))}: <strong>${num(rets.length, 0)}</strong>${SEP()}${esc(t('total'))}: <strong>${esc(money(total))}</strong></div>`
         + table([t('ret_doc'), t('date'), t('po_doc'), t('invoice_no'), t('supplier'), t('sku'), t('item'), t('ret_qty'), t('unit'), t('unit_price'), rets.some((r) => Number(r.discount) > 0) ? t('po_net') : t('value')],
           lines.map(({ r, x, v }) => [r.number, { v: xlDate(r.return_date), d: dt(r.return_date) }, r.purchase_orders?.number ?? '', r.invoice_no ?? '', r.suppliers?.name ?? '',
             x.items?.sku, nm(x.items), N(x.quantity, 3), x.unit || x.items?.unit || '', N(x.unit_price), N(v)]),
@@ -6303,8 +6305,8 @@ async function pageReports(el, tab = 'valuation') {
       });
       const balOf = (id) => Number(bal.find((x) => x.item_id === Number(id))?.quantity ?? 0);
       const list = Object.entries(agg).sort((x, y) => y[1].useVal - x[1].useVal);
-      csvTitle = `${t('rep_consumption')} — ${b.code} ${nm(b)}`;
-      $('#rep', el).innerHTML = `<div class="rep-sub"><strong>${esc(b.code)} — ${esc(nm(b))}</strong>${b.area ? ` · ${esc(b.area)}` : ''} · ${esc(from ? dt(from) : '…')} – ${esc(to ? dt(to) : '…')}</div>`
+      csvTitle = `${t('rep_consumption')} - ${b.code} ${nm(b)}`;
+      $('#rep', el).innerHTML = `<div class="rep-sub"><strong>${esc(b.code)} - ${esc(nm(b))}</strong>${b.area ? `${SEP()}${esc(b.area)}` : ''}${SEP()}${esc(from ? dt(from) : '…')} – ${esc(to ? dt(to) : '…')}</div>`
         + table([t('sku'), t('item'), t('unit'), t('qty_supplied'), t('qty_consumed'), t('qty_returned'), t('site_balance'), t('consumed_value')],
           list.map(([id, a]) => [a.it?.sku, nm(a.it), a.it?.unit, N(a.sup, 3), N(a.use, 3), N(a.ret, 3), N(balOf(id), 3), N(a.useVal)]), [3, 4, 5, 6, 7],
           [t('total'), '', '', '', '', '', '', money(list.reduce((s2, [, a]) => s2 + a.useVal, 0))]);
@@ -6346,7 +6348,7 @@ async function pageReports(el, tab = 'valuation') {
       const place = (o) => {
         const b = state.refs.buildings.find((y) => y.warehouse_id === o.warehouse_id);
         const u = o.unit_id ? unitById(o.unit_id) : null;
-        return [b ? `${t('place_plot')} ${nm(b)}` : nm(o.warehouses), u ? `${t('place_unit')} ${u.unit_no}` : ''].filter(Boolean).join(' — ');
+        return [b ? `${t('place_plot')} ${nm(b)}` : nm(o.warehouses), u ? `${t('place_unit')} ${u.unit_no}` : ''].filter(Boolean).join(' - ');
       };
       rows.forEach((o) => {
         o.val = poNet(o);
@@ -6355,10 +6357,10 @@ async function pageReports(el, tab = 'valuation') {
       });
       const tot = (f) => rows.reduce((s2, o) => s2 + o[f], 0);
       const picked = sids.map((x) => state.refs.suppliers.find((y) => y.id === x)?.name).filter(Boolean);
-      csvTitle = [t('rep_purchases'), rt ? t(`rt_${rt}`) : '', picked.join('، ')].filter(Boolean).join(' — ');
+      csvTitle = [t('rep_purchases'), rt ? t(`rt_${rt}`) : '', picked.join('، ')].filter(Boolean).join(' - ');
       // summary cards on top, like the supplier statement
       const net = tot('due') - tot('our');
-      const cards = `<div class="rep-sub">${esc(t('po_count'))}: <strong>${num(rows.length, 0)}</strong>${rt ? ` · ${esc(t('req_type'))}: ${rtBadge(rt)}` : ''} · ${esc(from ? dt(from) : '…')} – ${esc(to ? dt(to) : '…')}</div>
+      const cards = `<div class="rep-sub">${esc(t('po_count'))}: <strong>${num(rows.length, 0)}</strong>${rt ? `${SEP()}${esc(t('req_type'))}: ${rtBadge(rt)}` : ''}${SEP()}${esc(from ? dt(from) : '…')} – ${esc(to ? dt(to) : '…')}</div>
         <div class="grid kpis rep-kpis">
           <div class="card kpi"><div class="label">${esc(t('po_total'))}</div><div class="value">${esc(money(tot('val')))}</div></div>
           <div class="card kpi"><div class="label">${esc(t('ss_total_our'))}</div><div class="value pos">${esc(money(tot('our')))}</div></div>
@@ -6381,9 +6383,9 @@ async function pageReports(el, tab = 'valuation') {
           const c = tr.children; const name = o.suppliers?.name ?? '-';
           c[0].innerHTML = `<span class="rm-sup"><strong>${esc(name)}</strong></span>`;
           // supplier invoice number: a link to the purchase order details
-          c[1].innerHTML = o.invoice_no ? `<a class="rm-inv" href="#/orders/${o.id}" title="${esc(o.number ?? '')}">🧾 ${esc(o.invoice_no)}</a>` : '<span class="rm-zero">—</span>';
+          c[1].innerHTML = o.invoice_no ? `<a class="rm-inv" href="#/orders/${o.id}" title="${esc(o.number ?? '')}">${ico('file')} ${esc(o.invoice_no)}</a>` : '<span class="rm-zero">—</span>';
           c[2].innerHTML = `<span class="rm-date">${esc(dt(o.order_date))}</span>`;
-          c[3].innerHTML = place(o) ? `<span class="rm-place">📍 ${esc(place(o))}</span>` : '<span class="rm-zero">—</span>';
+          c[3].innerHTML = place(o) ? `<span class="rm-place">${ico('pin')} ${esc(place(o))}</span>` : '<span class="rm-zero">—</span>';
           c[4].innerHTML = pill(o.our, 'our');
           c[5].innerHTML = pill(o.due, 'due');
           c[6].innerHTML = amt(o.val);
@@ -6407,7 +6409,7 @@ async function pageReports(el, tab = 'valuation') {
     // balance as text: positive = علينا (we owe), negative = لنا
     const balTxt = (v) => (Math.abs(v) < 0.0005 ? money(0) : `${money(Math.abs(v))} ${t(v > 0 ? 'ss_due' : 'ss_our')}`);
     const balCell = (v) => ({ v: Number(v.toFixed(3)), d: balTxt(v) });
-    const period = from || to ? ` · ${esc(from ? dt(from) : '…')} – ${esc(to ? dt(to) : '…')}` : '';
+    const period = from || to ? `${SEP()}${esc(from ? dt(from) : '…')} – ${esc(to ? dt(to) : '…')}` : '';
 
     if (sid) {
       const sup = state.refs.suppliers.find((x) => x.id === sid);
@@ -6418,10 +6420,10 @@ async function pageReports(el, tab = 'valuation') {
       rows.forEach((e) => { run += e.due - e.our; e.run = run; });
       const our = rows.reduce((s2, e) => s2 + e.our, 0);
       const due = rows.reduce((s2, e) => s2 + e.due, 0);
-      csvTitle = `${t('rep_suppliers')} — ${sup?.name ?? ''}`;
+      csvTitle = `${t('rep_suppliers')} - ${sup?.name ?? ''}`;
       const head = from ? [{ date: from, desc: t('ss_opening'), doc: '', inv: '', our: open < 0 ? -open : 0, due: open > 0 ? open : 0, run: open }] : [];
       const all = [...head, ...rows];
-      $('#rep', el).innerHTML = `<div class="rep-sub"><strong>${esc(sup?.name ?? '')}</strong>${sup?.phone ? ` · ${esc(sup.phone)}` : ''}${period}</div>
+      $('#rep', el).innerHTML = `<div class="rep-sub"><strong>${esc(sup?.name ?? '')}</strong>${sup?.phone ? `${SEP()}${esc(sup.phone)}` : ''}${period}</div>
         <div class="grid kpis rep-kpis">
           <div class="card kpi"><div class="label">${esc(t('ss_total_our'))}</div><div class="value pos">${esc(money(our + (open < 0 ? -open : 0)))}</div></div>
           <div class="card kpi"><div class="label">${esc(t('ss_total_due'))}</div><div class="value">${esc(money(due + (open > 0 ? open : 0)))}</div></div>
@@ -6488,7 +6490,7 @@ async function pageReports(el, tab = 'valuation') {
     const sid = $('#psup', el).value;
     if (sid) qry = qry.eq('supplier_id', Number(sid));
     const rows = await q(qry);
-    const place = (o) => { const x = state.refs.buildings.find((y) => y.warehouse_id === o.warehouse_id); return x ? `${x.code} — ${nm(x)}` : nm(o.warehouses); };
+    const place = (o) => { const x = state.refs.buildings.find((y) => y.warehouse_id === o.warehouse_id); return x ? `${x.code} - ${nm(x)}` : nm(o.warehouses); };
     const val = (o) => poNet(o);
     const paidSum = rows.reduce((s2, o) => s2 + poPaid(o), 0);                    // actually paid
     const unpaidSum = rows.reduce((s2, o) => s2 + Math.max(poBal(o), 0), 0);     // still due, after returns
@@ -6496,10 +6498,10 @@ async function pageReports(el, tab = 'valuation') {
     const sup = state.refs.suppliers.find((x) => String(x.id) === sid);
     const u = uid ? unitById(uid) : null;
     const parts = [ps ? t(ps === 'yes' ? 'paid_yes' : 'paid_no') : '', b ? `${b.code} ${nm(b)}` : '', u ? `${t('bunit')} ${u.unit_no}` : '', sup ? sup.name : ''].filter(Boolean);
-    csvTitle = [t('rep_payments'), ...parts].join(' — ');
+    csvTitle = [t('rep_payments'), ...parts].join(' - ');
     $('#rep', el).innerHTML = `<div class="rep-sub">${esc(t('po_count'))}: <strong>${num(rows.length, 0)}</strong>
-        · ${esc(t('paid_yes'))}: <strong>${esc(money(paidSum))}</strong>
-        · ${esc(t('paid_no'))}: <strong>${esc(money(unpaidSum))}</strong>${retSum > 0 ? ` · ${esc(t('returned_value'))}: <strong>${esc(money(retSum))}</strong>` : ''}</div>`
+       ${SEP()}${esc(t('paid_yes'))}: <strong>${esc(money(paidSum))}</strong>
+       ${SEP()}${esc(t('paid_no'))}: <strong>${esc(money(unpaidSum))}</strong>${retSum > 0 ? `${SEP()}${esc(t('returned_value'))}: <strong>${esc(money(retSum))}</strong>` : ''}</div>`
       + table([t('po_doc'), t('order_date'), t('supplier'), t('building'), t('bunit'), t('invoice_no'), t('pay_method'), t('cheque_no'), t('pay_status'), t('due_date'), t('paid_date'), t('value')],
         rows.map((o) => [o.number, { v: xlDate(o.order_date), d: dt(o.order_date) }, o.suppliers?.name ?? '', place(o), o.unit_id ? (unitById(o.unit_id)?.unit_no ?? '') : '',
           o.invoice_no ?? '', o.payment_method ? t(`pm_${o.payment_method}`) : '', o.cheque_no ?? '', t(o.paid ? 'paid_yes' : 'paid_no'),
@@ -6530,10 +6532,10 @@ async function pageReports(el, tab = 'valuation') {
     }
     const lines = pos.flatMap((o) => o.purchase_order_lines.filter((l) => tIds.includes(l.item_id)).sort((a, b) => a.id - b.id).map((l) => ({ o, l, v: Number(l.quantity) * Number(l.unit_price) })));
     const total = lines.reduce((s2, x) => s2 + x.v, 0);
-    const period = from || to ? ` · ${esc(from ? dt(from) : '…')} – ${esc(to ? dt(to) : '…')}` : '';
+    const period = from || to ? `${SEP()}${esc(from ? dt(from) : '…')} – ${esc(to ? dt(to) : '…')}` : '';
     if (one) {
-      csvTitle = `${t('rep_transport')} — ${one.code} ${nm(one)}`;
-      $('#rep', el).innerHTML = `<div class="rep-sub"><strong>${esc(one.code)} — ${esc(nm(one))}</strong>${one.area ? ` · ${esc(one.area)}` : ''}${period} · ${esc(t('total'))}: <strong>${esc(money(total))}</strong></div>`
+      csvTitle = `${t('rep_transport')} - ${one.code} ${nm(one)}`;
+      $('#rep', el).innerHTML = `<div class="rep-sub"><strong>${esc(one.code)} - ${esc(nm(one))}</strong>${one.area ? `${SEP()}${esc(one.area)}` : ''}${period}${SEP()}${esc(t('total'))}: <strong>${esc(money(total))}</strong></div>`
         + table([t('po_doc'), t('date'), t('supplier'), t('unit_no'), t('item'), t('quantity'), t('unit'), t('unit_price'), t('value')],
           lines.map(({ o, l, v }) => [o.number, { v: xlDate(o.order_date), d: dt(o.order_date) }, o.suppliers?.name ?? '', o.unit_id ? (unitById(o.unit_id)?.unit_no ?? '') : '',
             nm(l.items), N(l.quantity, 3), l.unit || l.items?.unit || '', N(l.unit_price), N(v)]), [5, 7, 8],
@@ -6610,9 +6612,9 @@ async function pageReports(el, tab = 'valuation') {
     // the chosen type is kept in the address: #/reports/speed/maintenance
     const { k: kind, list: rows } = kinds.find((x) => x.k === location.hash.split('/')[3]) ?? kinds.find((x) => x.list.length) ?? kinds[0];
     const kindTitle = kindName(kind);
-    csvTitle = `${t('rep_speed')} — ${kindTitle}`; fileTag = `_${kind}`; pdfTabs = [];
+    csvTitle = `${t('rep_speed')} - ${kindTitle}`; fileTag = `_${kind}`; pdfTabs = [];
     const txt = (r) => (!r.done ? `${span(r.min)} ${t('rs_so_far')}` : r.approx ? (!r.min ? t('dur_same_day') : `${span(r.min)} ${t('rs_approx')}`) : span(r.min));
-    const place = (o) => [nm(o.warehouses), o.unit_id && unitById(o.unit_id) ? `${t('bunit')} ${unitById(o.unit_id).unit_no}` : ''].filter(Boolean).join(' — ');
+    const place = (o) => [nm(o.warehouses), o.unit_id && unitById(o.unit_id) ? `${t('bunit')} ${unitById(o.unit_id).unit_no}` : ''].filter(Boolean).join(' - ');
     const count = (k) => rows.filter((r) => r.rate === k).length;
     const CATS = ['fast', 'mid', 'slow'];
     const RATE_CLS = { fast: 'our', mid: 'mid', slow: 'due' };
@@ -6648,10 +6650,10 @@ async function pageReports(el, tab = 'valuation') {
       });
     });
     const stays = (r) => PARTIES.filter((k) => r.at[k] >= 1).map((k) => ({ k, txt: `${t(`rs_st_${k}`)}: ${span(r.at[k])}` }));
-    const staysTxt = (r) => stays(r).map((x) => x.txt).join(' · ');
+    const staysTxt = (r) => stays(r).map((x) => x.txt).join(SEP());
     // total row: the time of each party over all the requests shown, in hours and not in days
     const sums = PARTIES.map((k) => [k, rows.reduce((s2, r) => s2 + (r.at[k] ?? 0), 0)]).filter(([, m]) => m >= 1);
-    const sumsTxt = sums.map(([k, m]) => `${t(`rs_st_${k}`)}: ${hours(m)}`).join(' · ');
+    const sumsTxt = sums.map(([k, m]) => `${t(`rs_st_${k}`)}: ${hours(m)}`).join(SEP());
     const sumTop = Math.max(...sums.map(([, m]) => m));
     const late = rows.filter((r) => r.min > dayMin);
     // average: over the requests that have left the party
@@ -6672,7 +6674,7 @@ async function pageReports(el, tab = 'valuation') {
     const offDays = cfg.weekend.map((d) => new Date(Date.UTC(2024, 0, d)).toLocaleDateString(locale(), { weekday: 'long', timeZone: 'UTC' })).join('، ');
     const usual = cfg.start === '08:00' && cfg.end === '17:00' && String(cfg.weekend) === '5';
     const dayRule = [fill('rs_day_rule', { h: hours(dayMin), s: hour(cfg.start), e: hour(cfg.end), off: offDays || '—' }), usual ? t('rs_day_example') : ''].filter(Boolean).join(' ');
-    const speedTxt = CATS.map((k) => `${t(`rs_r_${k}`)} ${pctTxt(share(k), 0)}`).join(' · ');
+    const speedTxt = CATS.map((k) => `${t(`rs_r_${k}`)} ${pctTxt(share(k), 0)}`).join(SEP());
     const saveRule = fill('rs_save_rule', { s: money(saved), b: money(before) });
     // ring on a 0–100 scale; segs: [css class, percentage], one after the other
     const card = (cls, title, center, segs, rule, facts) => {
@@ -6687,17 +6689,17 @@ async function pageReports(el, tab = 'valuation') {
         <button type="button" class="perf-open no-print">${esc(t('rs_open'))}<span aria-hidden="true">${state.lang === 'ar' ? '‹' : '›'}</span></button></section>`;
     };
     const tbl = table([t('request_doc'), t('rs_rate'), t('rs_why'), t('rs_time'), t('supplier'), t('rs_place'), t('rs_submitted'), t('rs_received'), t('rs_saved')],
-      rows.map((r) => [r.o.purchase_requests?.number ?? r.o.number, rateTxt(r), [staysTxt(r), ...r.why].filter(Boolean).join(' — '), txt(r), r.o.suppliers?.name ?? '', place(r.o),
+      rows.map((r) => [r.o.purchase_requests?.number ?? r.o.number, rateTxt(r), [staysTxt(r), ...r.why].filter(Boolean).join(' - '), txt(r), r.o.suppliers?.name ?? '', place(r.o),
         { v: xlDate(r.o.requested_at), d: dt(r.o.requested_at, true) }, !r.done ? '' : { v: r.o.received_at ? xlDate(r.o.received_at) : r.o.received_date, d: poRecvDt(r.o) },
         { v: Number(r.saved.toFixed(3)), d: r.saved > 0 ? `${num(r.saved)} (${pctTxt((r.saved / r.before) * 100, 1)})` : '0' }]), [8],
       [t('total'), '', sumsTxt, '', '', '', '', '', money(saved)]);
     const kindBtn = ({ k, list }) => {
       const n = list.filter((r) => CATS.includes(r.rate)).length;
       const fast = n ? `${pctTxt((list.filter((r) => r.rate === 'fast').length / n) * 100, 0)} ${t('rs_r_fast')}` : '';
-      return `<button type="button" class="rk ${k}${k === kind ? ' on' : ''}" data-kind="${k}" aria-pressed="${k === kind}"><strong>${esc(kindName(k))}</strong><span>${esc([reqs(list.length), fast].filter(Boolean).join(' · '))}</span></button>`;
+      return `<button type="button" class="rk ${k}${k === kind ? ' on' : ''}" data-kind="${k}" aria-pressed="${k === kind}"><strong>${esc(kindName(k))}</strong><span>${esc([reqs(list.length), fast].filter(Boolean).join(SEP()))}</span></button>`;
     };
     $('#rep', el).innerHTML = `<div class="rk-tabs no-print" role="group" aria-label="${esc(t('req_type'))}">${kinds.map(kindBtn).join('')}</div>
-      <div class="rep-sub"><strong>${esc(kindTitle)}</strong> · ${esc(from ? dt(from) : '…')} – ${esc(to ? dt(to) : '…')}</div>
+      <div class="rep-sub"><strong>${esc(kindTitle)}</strong>${SEP()}${esc(from ? dt(from) : '…')} – ${esc(to ? dt(to) : '…')}</div>
       ${rows.length ? `<div class="perf">
         ${card('speed', t('rs_speed'), [pctTxt(share('fast'), 0), t('rs_r_fast')], CATS.map((k) => [k, share(k)]), t('rs_speed_rule'), [...CATS.map((k) => [t(`rs_r_${k}`), `${num(count(k))} (${pctTxt(share(k), 0)})`, k]), [t('rs_avg'), avg]])}
         ${card('save', t('rs_save'), [pctTxt(save, 1)], [['', save]], saveRule, [[t('rs_saved_kpi'), money(saved)], [t('rs_saved_n'), `${num(ordered.filter((r) => r.saved > 0).length)} / ${num(ordered.length)}`]])}
@@ -6731,12 +6733,12 @@ async function pageReports(el, tab = 'valuation') {
       const saveRow = (r) => `${r.saved > 0 ? `<div class="pf-track save" aria-hidden="true"><i style="width:${pct((r.saved / topSaved) * 100)}%"></i></div>` : ''}
           <p class="pf-sub">${(r.saved > 0 ? [[t('rs_before'), r.before], [t('rs_after'), r.before - r.saved], [t('po_discount'), Number(r.o.discount || 0)], [t('rs_src_rfq'), Number(r.o.rfq_saving || 0)]].filter(([, v], i) => i < 2 || v > 0) : [[t('rs_value'), r.before]]).map(([k, v]) => `<span>${esc(k)}: <b>${esc(money(v))}</b></span>`).join('')}</p>`;
       const row = (r) => `<a class="pf-row" href="${linkOf(r)}">
-          <div class="pf-top"><strong>${esc(r.o.purchase_requests?.number ?? r.o.number)}</strong><span class="pf-who">${esc([r.o.suppliers?.name, place(r.o)].filter(Boolean).join(' · '))}</span>
+          <div class="pf-top"><strong>${esc(r.o.purchase_requests?.number ?? r.o.number)}</strong><span class="pf-who">${esc([r.o.suppliers?.name, place(r.o)].filter(Boolean).join(SEP()))}</span>
             ${speed ? `<b>${esc(txt(r))}</b><span class="pf-pill ${r.rate}">${esc(rateTxt(r))}</span>` : r.saved > 0 ? `<b class="pf-saved">${esc(money(r.saved))}</b><span class="pf-pill save">${esc(pctTxt((r.saved / r.before) * 100, 1))}</span>` : ''}</div>
           ${speed ? speedRow(r) : saveRow(r)}</a>`;
       const head = speed ? [[t('rs_speed'), `${pctTxt(share('fast'), 0)} ${t('rs_r_fast')}`], [t('rs_avg'), avg]] : [[t('rs_save'), pctTxt(save, 1)], [t('rs_saved_kpi'), money(saved)], [t('rs_before'), money(before)]];
       openModal({
-        title: `${t(speed ? 'rs_speed' : 'rs_save')} — ${kindTitle}`, wide: true,
+        title: `${t(speed ? 'rs_speed' : 'rs_save')}: ${kindTitle}`, wide: true,
         body: `<div class="pf-head">${head.map(([k, v]) => `<div><span>${esc(k)}</span><strong>${esc(v)}</strong></div>`).join('')}</div>
           <div class="seg pf-seg">${tabs.map((x) => `<button type="button" data-k="${x.k}">${esc(x.label)} <small>${num(x.list.length, 0)}</small></button>`).join('')}</div>
           ${speed ? `<p class="pf-key">${esc(t('rs_marks'))}</p>` : ''}<div class="pf-list"></div>`,
@@ -6845,7 +6847,7 @@ async function pageReports(el, tab = 'valuation') {
     const share = (a) => pct(tot.cur > 0 ? (a.cur / tot.cur) * 100 : null);
     const change = (a) => pct(a.prev > 0 ? ((a.cur - a.prev) / a.prev) * 100 : null);
     const plotOf = (wh) => state.refs.buildings.find((x) => x.warehouse_id === wh);
-    const plotName = (wh) => { const b = plotOf(wh); return b ? `${b.code} — ${nm(b)}` : nm(state.refs.warehouses.find((x) => x.id === wh)) || t('rm_no_plot'); };
+    const plotName = (wh) => { const b = plotOf(wh); return b ? `${b.code} - ${nm(b)}` : nm(state.refs.warehouses.find((x) => x.id === wh)) || t('rm_no_plot'); };
     const catName = (id) => (id ? nm(state.refs.categories.find((x) => x.id === id)) || t('rm_no_cat') : t('rm_no_cat'));
     const byVal = (a, b) => b.cur - a.cur || b.prev - a.prev;
     const pl = [...plots.values()].sort(byVal);
@@ -6861,13 +6863,13 @@ async function pageReports(el, tab = 'valuation') {
 
     const html = secs.map((x) => `<h3 class="rep-h">${esc(x.title)}</h3><div data-msec>${table(x.h, x.r, nums, x.f)}</div>`).join('');
     secs.forEach((x, i) => { pdfTabs[i].title = x.title; });
-    csvTitle = [t('rep_monthly'), mCur, one ? `${one.code} ${nm(one)}` : ''].filter(Boolean).join(' — ');
+    csvTitle = [t('rep_monthly'), mCur, one ? `${one.code} ${nm(one)}` : ''].filter(Boolean).join(' - ');
     const kpi = (label, value, cls = '') => `<div class="card kpi"><div class="label">${esc(label)}</div><div class="value ${cls}">${esc(value)}</div></div>`;
     const d = diffCell(tot);
-    $('#rep', el).innerHTML = `<div class="rep-sub"><strong>${esc(mCur)}</strong>${one ? ` · <strong>${esc(one.code)} — ${esc(nm(one))}</strong>` : ''} · ${esc(t('rm_vs'))} ${esc(mPrev)}${cur === kwDay(new Date()).slice(0, 7) ? ` · ${esc(t('rm_open_month'))}` : ''}</div>
+    $('#rep', el).innerHTML = `<div class="rep-sub"><strong>${esc(mCur)}</strong>${one ? `${SEP()}<strong>${esc(one.code)} - ${esc(nm(one))}</strong>` : ''}${SEP()}${esc(t('rm_vs'))} ${esc(mPrev)}${cur === kwDay(new Date()).slice(0, 7) ? `${SEP()}${esc(t('rm_open_month'))}` : ''}</div>
       <div class="grid kpis rep-kpis">
-        ${kpi(`${t('rm_spent')} — ${mCur}`, money(tot.cur))}
-        ${kpi(`${t('rm_spent')} — ${mPrev}`, money(tot.prev))}
+        ${kpi(`${t('rm_spent')} - ${mCur}`, money(tot.cur))}
+        ${kpi(`${t('rm_spent')} - ${mPrev}`, money(tot.prev))}
         ${kpi(t('rm_diff'), `${d.v > 0 ? '\u200e+' : ''}${money(d.v)}${tot.prev > 0 ? ` (${change(tot).d})` : ''}`, d.v < 0 ? 'pos' : '')}
         ${kpi(t('po_count'), num(tot.pos.size, 0))}
         ${tot.ret > 0.0005 ? kpi(t('rm_returns'), money(tot.ret)) : ''}
@@ -6893,14 +6895,14 @@ async function pageReports(el, tab = 'valuation') {
   async function runItem(from, to) {
     const iid = $('#ritem', el).value ? Number($('#ritem', el).value) : null;
     const it = iid ? itemById(iid) : null;
-    const period = from || to ? ` · ${esc(from ? dt(from) : '…')} – ${esc(to ? dt(to) : '…')}` : '';
+    const period = from || to ? `${SEP()}${esc(from ? dt(from) : '…')} – ${esc(to ? dt(to) : '…')}` : '';
     const place = (o) => {
       const b = state.refs.buildings.find((y) => y.warehouse_id === o.warehouse_id);
       const u = o.unit_id ? unitById(o.unit_id) : null;
       const w = state.refs.warehouses.find((y) => y.id === o.warehouse_id);
-      return [b ? `${t('place_plot')} ${nm(b)}` : (w ? nm(w) : ''), u ? `${t('place_unit')} ${u.unit_no}` : ''].filter(Boolean).join(' — ');
+      return [b ? `${t('place_plot')} ${nm(b)}` : (w ? nm(w) : ''), u ? `${t('place_unit')} ${u.unit_no}` : ''].filter(Boolean).join(' - ');
     };
-    const whName = (id) => { const w = state.refs.warehouses.find((y) => y.id === id); return w ? `${w.code} — ${nm(w)}` : ''; };
+    const whName = (id) => { const w = state.refs.warehouses.find((y) => y.id === id); return w ? `${w.code} - ${nm(w)}` : ''; };
     let qry = sb.from('purchase_orders').select('id, number, order_date, status, warehouse_id, unit_id, supplier_id, suppliers(name), purchase_order_lines!inner(id, item_id, quantity, unit_price, received_qty, unit)')
       .not('status', 'in', '(draft,cancelled)').order('order_date').order('id');
     if (iid) qry = qry.eq('purchase_order_lines.item_id', iid);
@@ -6925,7 +6927,7 @@ async function pageReports(el, tab = 'valuation') {
       const list = [...agg.entries()].filter(([, a]) => a.it).sort((x, y) => y[1].val - x[1].val);
       const total = sumBy(list, ([, a]) => a.val);
       csvTitle = t('rep_item');
-      $('#rep', el).innerHTML = `<div class="rep-sub">${esc(t('ri_count'))}: <strong>${num(list.length, 0)}</strong> · ${esc(t('ri_value'))}: <strong>${esc(money(total))}</strong>${period}</div>`
+      $('#rep', el).innerHTML = `<div class="rep-sub">${esc(t('ri_count'))}: <strong>${num(list.length, 0)}</strong>${SEP()}${esc(t('ri_value'))}: <strong>${esc(money(total))}</strong>${period}</div>`
         + table([t('sku'), t('item'), t('unit'), t('ri_qty_bought'), t('received'), t('avg_price'), t('po_count'), t('ri_sup_count'), t('ri_balance'), t('value')],
           list.map(([id, a]) => [a.it.sku, nm(a.it), a.it.unit ?? '', N(a.qty, 3), N(a.rec, 3), N(a.qty ? a.val / a.qty : 0), N(a.pos.size, 0), N(a.sups.size, 0), N(bal(id), 3), N(a.val)]),
           [3, 4, 5, 6, 7, 8, 9], [t('total'), '', '', '', '', '', '', '', '', money(total)]);
@@ -6979,8 +6981,8 @@ async function pageReports(el, tab = 'valuation') {
     const t4 = table(H4, R4, [3]);
     const titles = [t('ri_by_supplier'), t('orders'), t('ri_stock'), t('movements')];
     titles.forEach((x, i) => { if (pdfTabs[i]) pdfTabs[i].title = x; });
-    csvTitle = `${t('rep_item')} — ${it.sku} ${nm(it)}`;
-    $('#rep', el).innerHTML = `<div class="rep-sub"><strong>${esc(it.sku)} — ${esc(nm(it))}</strong>${unit ? ` · ${esc(t('unit'))}: ${esc(unit)}` : ''}${period}</div>
+    csvTitle = `${t('rep_item')} - ${it.sku} ${nm(it)}`;
+    $('#rep', el).innerHTML = `<div class="rep-sub"><strong>${esc(it.sku)} - ${esc(nm(it))}</strong>${unit ? `${SEP()}${esc(t('unit'))}: ${esc(unit)}` : ''}${period}</div>
       <div class="grid kpis rep-kpis">
         ${kpi(t('ri_balance'), `${num(balance, 3)} ${unit}`)}
         ${kpi(t('ri_qty_bought'), `${num(qty, 3)} ${unit}`)}
@@ -7045,8 +7047,8 @@ async function pageReports(el, tab = 'valuation') {
     const mval = (m) => -Number(m.quantity) * Number(m.unit_cost ?? itemById(m.item_id)?.unit_cost ?? 0);
     const livePo = pos.filter(poCounts);
     const livePr = prs.filter((r) => !['cancelled', 'rejected'].includes(r.status));
-    const period = (from || to ? ` · ${esc(from ? dt(from) : '…')} – ${esc(to ? dt(to) : '…')}` : '')
-      + (rt ? ` · ${esc(t('req_type'))}: ${rtBadge(rt)}` : '');
+    const period = (from || to ? `${SEP()}${esc(from ? dt(from) : '…')} – ${esc(to ? dt(to) : '…')}` : '')
+      + (rt ? `${SEP()}${esc(t('req_type'))}: ${rtBadge(rt)}` : '');
 
     if (!uid) {
       // summary: one line per unit
@@ -7062,10 +7064,10 @@ async function pageReports(el, tab = 'valuation') {
           N(po.reduce((s2, o) => s2 + poNet(o), 0))];
       });
       const sum = (i, d = 3) => num(rows.reduce((s2, r) => s2 + r[i].v, 0), d);
-      const split = rt ? [] : [`${t('po_value')} — ${t('rt_maintenance')}`, `${t('po_value')} — ${t('rt_contracting')}`];
+      const split = rt ? [] : [`${t('po_value')} - ${t('rt_maintenance')}`, `${t('po_value')} - ${t('rt_contracting')}`];
       const last = rt ? 7 : 9;
-      csvTitle = `${t('rep_units')} — ${b.code} ${nm(b)}`;
-      $('#rep', el).innerHTML = `<div class="rep-sub"><strong>${esc(b.code)} — ${esc(nm(b))}</strong> · ${esc(t('bunits'))}: ${units.length}${period}</div>`
+      csvTitle = `${t('rep_units')} - ${b.code} ${nm(b)}`;
+      $('#rep', el).innerHTML = `<div class="rep-sub"><strong>${esc(b.code)} - ${esc(nm(b))}</strong>${SEP()}${esc(t('bunits'))}: ${units.length}${period}</div>`
         + (lines.length ? table([t('unit_no'), t('unit_type'), t('floor'), t('consumed_value'), t('pr_count'), t('pr_total'), t('po_count'), ...split, rt ? t('po_value') : t('po_total')],
           rows, rt ? [3, 4, 5, 6, 7] : [3, 4, 5, 6, 7, 8, 9],
           [t('total'), '', '', sum(3), sum(4, 0), sum(5), sum(6, 0), ...(rt ? [] : [sum(7), sum(8)]), sum(last)])
@@ -7100,20 +7102,20 @@ async function pageReports(el, tab = 'valuation') {
     const poRows = seePo ? pos : pos.filter((o) => o.number);
     const H3 = [t('number'), t('req_type'), t('order_date'), ...(seePo ? [t('supplier')] : []), t('status'), t('total')];
     const R3 = poRows.map((o) => [o.number, rtTxt(o.request_type), o.order_date, ...(seePo ? [o.suppliers?.name ?? ''] : []), t(`st_${o.status}`), N(poNet(o))]);
-    const poTitle = seePo ? t('orders') : `${t('orders')} — ${t('rt_maintenance')}`;
+    const poTitle = seePo ? t('orders') : `${t('orders')} - ${t('rt_maintenance')}`;
     const kpi = (label, value) => `<div class="card kpi"><div class="label">${esc(label)}</div><div class="value">${esc(value)}</div></div>`;
     const sec = (title, html) => `<h3 class="rep-h">${esc(title)}</h3>${html}`;
     const t1 = table(H1, R1, [3, 4], [t('total'), '', '', '', money(matTotal)]);
     const t2 = table(H2, R2, [4], [t('total'), '', '', '', money(livePr.reduce((s2, r) => s2 + prTotal(r.purchase_request_lines), 0))]);
     const t3 = table(H3, R3, [H3.length - 1], [t('total'), ...H3.slice(2).map(() => ''), money(poRows.filter(poCounts).reduce((s2, o) => s2 + poNet(o), 0))]);
     [rt ? `${matTitle} (${t('all_types')})` : matTitle, t('pr_all'), poTitle].forEach((x, i) => { if (pdfTabs[i]) pdfTabs[i].title = x; });
-    $('#rep', el).innerHTML = `<div class="rep-sub"><strong>${esc(b.code)} — ${esc(nm(b))}</strong> · ${plotOnly ? '' : `${esc(t('bunit'))}: `}<strong>${esc(uName)}</strong>${period}</div>
+    $('#rep', el).innerHTML = `<div class="rep-sub"><strong>${esc(b.code)} - ${esc(nm(b))}</strong>${SEP()}${plotOnly ? '' : `${esc(t('bunit'))}: `}<strong>${esc(uName)}</strong>${period}</div>
       <div class="grid kpis rep-kpis">
         ${kpi(t('consumed_value'), money(matTotal))}
         ${kpi(t('pr_count'), num(livePr.length, 0))}
         ${kpi(t('po_count'), num(poCount(livePo), 0))}
         ${rt ? kpi(t('po_value'), money(livePo.reduce((s2, o) => s2 + poNet(o), 0)))
-    : `${kpi(`${t('po_value')} — ${t('rt_maintenance')}`, money(poSum(livePo, 'maintenance')))}${kpi(`${t('po_value')} — ${t('rt_contracting')}`, money(poSum(livePo, 'contracting')))}`}
+    : `${kpi(`${t('po_value')} - ${t('rt_maintenance')}`, money(poSum(livePo, 'maintenance')))}${kpi(`${t('po_value')} - ${t('rt_contracting')}`, money(poSum(livePo, 'contracting')))}`}
       </div>
       ${sec(rt ? `${matTitle} (${t('all_types')})` : matTitle, t1)}${sec(t('pr_all'), t2)}${sec(poTitle, t3)}`;
     // links to documents
@@ -7127,10 +7129,10 @@ async function pageReports(el, tab = 'valuation') {
     const blank = [''];
     csv = { headers: H1, rows: [
       ...R1.map(flat), [t('total'), '', '', '', matTotal], blank,
-      [`— ${t('pr_all')} —`], H2, ...R2.map(flat), blank,
-      [`— ${poTitle} —`], H3, ...R3.map(flat),
+      [`${t('pr_all')}`], H2, ...R2.map(flat), blank,
+      [`${poTitle}`], H3, ...R3.map(flat),
     ] };
-    csvTitle = `${t('rep_units')} — ${b.code} ${nm(b)} — ${plotOnly ? '' : `${t('bunit')} `}${u.unit_no}`;
+    csvTitle = `${t('rep_units')} - ${b.code} ${nm(b)} - ${plotOnly ? '' : `${t('bunit')} `}${u.unit_no}`;
   }
   const fillUnits = (sel = null) => {
     const bid = Number($('#ubld', el).value);
@@ -7194,8 +7196,8 @@ function permissionsDialog(u, role, save = null) {
   const sw = (key, on, title, desc) => `<button type="button" class="px-item ${on ? 'on' : ''}" role="switch" aria-checked="${on}" data-sw="${esc(key)}">
     <span class="px-txt"><strong>${esc(title)}</strong>${desc ? `<small>${esc(desc)}</small>` : ''}</span><span class="px-sw" aria-hidden="true"><i></i></span></button>`;
   const allSw = (on) => sw('all', on, t('px_all')).replace('px-item', 'px-item px-all');
-  const secRow = (id, ico, title, sub, on, ed) => `<button type="button" class="px-sec ${on ? 'on' : ''}" data-sec="${id}">
-    <span class="px-ico" aria-hidden="true">${ico}</span><span class="px-txt"><strong>${esc(title)}${ed ? ` <span class="badge info">${esc(t('px_edited'))}</span>` : ''}</strong><small>${esc(sub)}</small></span><span class="px-go" aria-hidden="true">${state.lang === 'ar' ? '‹' : '›'}</span></button>`;
+  const secRow = (id, title, sub, on, ed) => `<button type="button" class="px-sec ${on ? 'on' : ''}" data-sec="${id}">
+    <span class="px-ico">${navIco({ catalog: 'items', plots: 'warehouses' }[id] || id)}</span><span class="px-txt"><strong>${esc(title)}${ed ? ` <span class="badge info">${esc(t('px_edited'))}</span>` : ''}</strong><small>${esc(sub)}</small></span><span class="px-go" aria-hidden="true">${state.lang === 'ar' ? '‹' : '›'}</span></button>`;
   const summary = (s) => {
     const act = new Set(perms.active(vals));
     const on = s.items.filter(([k]) => act.has(k)).map(([, title]) => pl(title));
@@ -7204,15 +7206,15 @@ function permissionsDialog(u, role, save = null) {
     return on.length <= 4 ? on.join(sep) : `${on.slice(0, 3).join(sep)} ${t('px_more').replace('{n}', on.length - 3)}`;
   };
   const plotsText = () => (allPlots() ? t('pp_all_plots') : !plots.size ? t('px_no_plots') : blds.filter((b) => plots.has(b.id)).map((b) => nm(b)).join(state.lang === 'ar' ? '، ' : ', '));
-  const home = () => `${PERM_SECTIONS.map((s) => { const x = summary(s); return secRow(s.id, s.ico, pl(s.title), x || t('px_closed'), !!x, secEdited(s)); }).join('')}
-    ${secRow('plots', '📍', t('px_plots'), plotsText(), plots.size > 0, plotsEdited())}
-    <button type="button" class="btn sm px-reset" data-reset>↺ ${esc(t('perm_reset'))} (${esc(t(`role_${role}`))})</button>`;
-  const back = (title) => `<button type="button" class="px-back" data-back><span aria-hidden="true">${state.lang === 'ar' ? '→' : '←'}</span> ${esc(title)}</button>`;
-  const section = (s) => back(`${s.ico} ${pl(s.title)}`) + allSw(s.items.every(([k]) => vals[k])) + s.items.map(([k, title, desc]) => sw(k, vals[k], pl(title), pl(desc))).join('');
-  const plotsPage = () => `${back(`📍 ${t('px_plots')}`)}<p class="px-note">${esc(t('px_plots_help'))}</p>
+  const home = () => `${PERM_SECTIONS.map((s) => { const x = summary(s); return secRow(s.id, pl(s.title), x || t('px_closed'), !!x, secEdited(s)); }).join('')}
+    ${secRow('plots', t('px_plots'), plotsText(), plots.size > 0, plotsEdited())}
+    <button type="button" class="btn sm px-reset" data-reset>${esc(t('perm_reset'))} (${esc(t(`role_${role}`))})</button>`;
+  const back = (title) => `<button type="button" class="px-back" data-back><span aria-hidden="true">${ico('back')}</span> ${esc(title)}</button>`;
+  const section = (s) => back(pl(s.title)) + allSw(s.items.every(([k]) => vals[k])) + s.items.map(([k, title, desc]) => sw(k, vals[k], pl(title), pl(desc))).join('');
+  const plotsPage = () => `${back(t('px_plots'))}<p class="px-note">${esc(t('px_plots_help'))}</p>
     ${allSw(allPlots())}${blds.map((b) => sw(`b${b.id}`, plots.has(b.id), nm(b), b.code)).join('')}`;
   return openModal({
-    title: `🔐 ${t('permissions')} — ${u.full_name || showLogin(u.email)}`, submitLabel: t('save'),
+    title: `${t('permissions')}: ${u.full_name || showLogin(u.email)}`, submitLabel: t('save'),
     onDismiss: () => { if (cur) { goHome(); return false; } if (!isAdm && edited()) { toast(t('px_unsaved'), true); return false; } return true; },
     body: isAdm ? `<div class="notice">${esc(t('perm_admin_all'))}</div>` : '<div class="px"></div>',
     onOpen: (form) => {
@@ -7303,15 +7305,15 @@ async function permProposalsDialog() {
     return `<div class="pp-card ${changed ? 'changed' : ''}">
       <label class="pp-head">${changed ? `<input type="checkbox" name="pp_${u.id}" ${needPlots ? 'disabled' : byHand.has(u.id) ? '' : 'checked'}>` : ''}
         <span class="pp-name"><b>${esc(u.full_name || showLogin(u.email))}</b>
-          <small>${esc(changed && p.role !== u.role ? `${role} ← ${t(`role_${p.role}`)}` : role)}${u.active ? '' : ` · ${esc(t('pp_inactive'))}`}</small></span>
-        ${changed && byHand.has(u.id) ? `<span class="badge info">✋ ${esc(t('pp_by_hand'))}</span>` : ''}
+          <small>${esc(changed && p.role !== u.role ? `${role} ← ${t(`role_${p.role}`)}` : role)}${u.active ? '' : `${SEP()}${esc(t('pp_inactive'))}`}</small></span>
+        ${changed && byHand.has(u.id) ? `<span class="badge info">${esc(t('pp_by_hand'))}</span>` : ''}
         <span class="badge ${changed ? 'warn' : 'ok'}">${esc(t(changed ? 'pp_changes' : 'pp_same'))}</span></label>
-      ${changed ? `<div class="pp-diffs">${chips(stop, 'stop', 'pp_stop')}${chips(add, 'add', 'pp_add', own)}</div>${needPlots ? `<div class="pp-plots all">🏢 ${esc(t('pp_need_plots'))}</div>` : plotsChanged ? `<div class="pp-plots">🏢 <b>${esc(t('pp_plots'))}</b> ${esc(plotNames(plots))}</div>` : ''}${byHand.has(u.id) ? `<div class="hint" style="margin-top:8px">${esc(t('pp_by_hand_hint'))}</div>` : ''}${p.note ? `<div class="hint">${esc(p.note)}</div>` : ''}` : ''}
+      ${changed ? `<div class="pp-diffs">${chips(stop, 'stop', 'pp_stop')}${chips(add, 'add', 'pp_add', own)}</div>${needPlots ? `<div class="pp-plots all">${ico('plots')} ${esc(t('pp_need_plots'))}</div>` : plotsChanged ? `<div class="pp-plots">${ico('plots')} <b>${esc(t('pp_plots'))}</b> ${esc(plotNames(plots))}</div>` : ''}${byHand.has(u.id) ? `<div class="hint" style="margin-top:8px">${esc(t('pp_by_hand_hint'))}</div>` : ''}${p.note ? `<div class="hint">${esc(p.note)}</div>` : ''}` : ''}
       <details><summary>${esc(t(changed ? 'pp_all_after' : 'pp_all_now'))} (${next.size})</summary>
         ${next.size ? `<ul class="pp-all">${[...next].map((k) => `<li>${esc(permFullLabel(k, own))}</li>`).join('')}</ul>` : `<p class="muted">${esc(t('pp_none'))}</p>`}</details></div>`;
   };
   return openModal({
-    title: `✅ ${t('pp_title')}`, wide: true, submitLabel: t('pp_apply'),
+    title: t('pp_title'), wide: true, submitLabel: t('pp_apply'),
     body: `<div class="notice">${esc(t(some ? 'pp_help' : 'pp_empty'))}</div><div class="pp-list">${list.map(card).join('')}</div>`,
     onSubmit: ready ? async (form) => {
       const items = list.filter((r) => r.changed && !r.needPlots && form.elements[`pp_${r.u.id}`].checked)
@@ -7338,7 +7340,7 @@ async function domainsDialog() {
         list = await q(sb.from('allowed_domains').select('domain, created_at').order('domain'));
         $('#dom-list', form).innerHTML = list.length ? `<div class="table-wrap"><table><tbody>${list.map((d) => `<tr>
           <td dir="ltr">@${esc(d.domain)}</td><td>${esc(dt(d.created_at))}</td>
-          <td class="act"><button type="button" class="btn sm danger" data-dom="${esc(d.domain)}">✕ ${esc(t('delete'))}</button></td></tr>`).join('')}</tbody></table></div>`
+          <td class="act"><button type="button" class="btn sm danger" data-dom="${esc(d.domain)}">${esc(t('delete'))}</button></td></tr>`).join('')}</tbody></table></div>`
           : `<div class="empty">${esc(t('no_data'))}</div>`;
         $$('[data-dom]', form).forEach((b) => { b.onclick = async () => {
           if (list.length <= 1) { toast(t('domains_last'), true); return; }
@@ -7376,8 +7378,8 @@ async function pageUsers(el) {
   const onlineCount = (list) => list.filter((u) => u.active && (u.id === state.session.user.id || (u.last_seen_at && Date.now() - new Date(u.last_seen_at).getTime() < ONLINE_MS))).length;
   el.innerHTML = `
     <div class="page-head"><h1>${esc(t('users'))}</h1><span class="presence on big" id="online-count"><i></i>${esc(t('online_count'))}: ${onlineCount(rows)}</span>
-      ${state.profile.role === 'admin' ? `<button class="btn" id="domains">🌐 ${esc(t('allowed_domains'))}</button>
-        <button class="btn" id="perm-props">✅ ${esc(t('pp_title'))}</button>` : ''}</div>
+      ${state.profile.role === 'admin' ? `<button class="btn" id="domains">${esc(t('allowed_domains'))}</button>
+        <button class="btn" id="perm-props">${esc(t('pp_title'))}</button>` : ''}</div>
     <div class="card"><div class="table-wrap users-wrap"><table class="users-tbl users-main"><thead><tr>
       <th>${esc(t('presence'))}</th><th>${esc(t('full_name'))}</th><th>${esc(t('email'))}</th><th>${esc(t('grg_dir'))}</th><th>${esc(t('whatsapp'))}</th><th>${esc(t('role'))}</th><th>${esc(t('active'))}</th><th>${esc(t('permissions'))}</th><th>${esc(t('signature'))}</th><th>${esc(t('date'))}</th><th></th>
     </tr></thead><tbody>
@@ -7388,8 +7390,8 @@ async function pageUsers(el) {
         <td class="u-wa"><input name="whatsapp" type="tel" dir="ltr" placeholder="9xxxxxxx" value="${esc(u.whatsapp ?? '')}"></td>
         <td class="u-role"><select name="role">${ROLES.map((r) => `<option value="${r}" ${u.role === r ? 'selected' : ''}>${esc(t(`role_${r}`))}</option>`).join('')}</select></td>
         <td class="u-active"><input type="checkbox" name="active" ${u.active ? 'checked' : ''} style="width:auto"></td>
-        <td class="u-perms"><button type="button" class="btn sm" data-perms="${u.id}">🔐 ${esc(t('permissions'))}${Object.keys(u.perms || {}).length && u.role !== 'admin' ? ` <span class="badge info">${Object.keys(u.perms).length}</span>` : ''}${(u.building_ids || []).length && u.role !== 'admin' ? ` <span class="badge warn" title="${esc(t('perm_scope'))}">🏢 ${u.building_ids.length}</span>` : ''}</button></td>
-        <td><button type="button" class="sig-thumb" data-sig="${u.id}" title="${esc(t('e_signature'))}">${u.signature ? `<img src="${esc(u.signature)}" alt="">` : `<span>✍️ ${esc(t('add_signature'))}</span>`}</button></td>
+        <td class="u-perms"><button type="button" class="btn sm" data-perms="${u.id}">${esc(t('permissions'))}${Object.keys(u.perms || {}).length && u.role !== 'admin' ? ` <span class="badge info">${Object.keys(u.perms).length}</span>` : ''}${(u.building_ids || []).length && u.role !== 'admin' ? ` <span class="badge warn" title="${esc(t('perm_scope'))}">${ico('plots')} ${u.building_ids.length}</span>` : ''}</button></td>
+        <td><button type="button" class="sig-thumb" data-sig="${u.id}" title="${esc(t('e_signature'))}">${u.signature ? `<img src="${esc(u.signature)}" alt="">` : `<span>${ico('pen')} ${esc(t('add_signature'))}</span>`}</button></td>
         <td>${esc(dt(u.created_at))}</td>
         <td><button class="btn sm primary" data-save>${esc(t('save'))}</button></td></tr>`).join('')}
     </tbody></table></div></div>
@@ -7454,12 +7456,12 @@ function grgApprovalCell(e, approvals) {
   if (!mail) return `<span class="muted">${esc(t('grg_no_email'))}</span>`;
   const a = approvals.get(mail);
   if (a) {
-    return `<span class="badge ok" style="white-space:nowrap">✓ ${esc(grgIsNoPerms(a) ? t('grg_approved_none') : `${t('grg_approved')} · ${t(`role_${a.role}`)}`)}</span>
+    return `<span class="badge ok" style="white-space:nowrap">${esc(grgIsNoPerms(a) ? t('grg_approved_none') : `${t('grg_approved')}${SEP()}${t(`role_${a.role}`)}`)}</span>
       <small class="muted" style="display:block;margin-top:2px">${esc(t('grg_wait_signup'))}</small>
-      <div style="display:flex;gap:4px;margin-top:4px;flex-wrap:wrap"><button type="button" class="btn sm primary" data-grg-act="activate" data-email="${esc(mail)}">⚡ ${esc(t('grg_activate_now'))}</button><button type="button" class="btn sm" data-grg-act="edit" data-email="${esc(mail)}">🔐 ${esc(t('permissions'))}</button>
-      <button type="button" class="btn sm danger" data-grg-act="cancel" data-email="${esc(mail)}">✕ ${esc(t('grg_unapprove'))}</button></div>`;
+      <div style="display:flex;gap:4px;margin-top:4px;flex-wrap:wrap"><button type="button" class="btn sm primary" data-grg-act="activate" data-email="${esc(mail)}">${esc(t('grg_activate_now'))}</button><button type="button" class="btn sm" data-grg-act="edit" data-email="${esc(mail)}">${esc(t('permissions'))}</button>
+      <button type="button" class="btn sm danger" data-grg-act="cancel" data-email="${esc(mail)}">${esc(t('grg_unapprove'))}</button></div>`;
   }
-  return `<div style="display:flex;gap:4px;flex-wrap:wrap"><button type="button" class="btn sm primary" data-grg-act="perms" data-email="${esc(mail)}">✅ ${esc(t('grg_approve_perms'))}</button>
+  return `<div style="display:flex;gap:4px;flex-wrap:wrap"><button type="button" class="btn sm primary" data-grg-act="perms" data-email="${esc(mail)}">${esc(t('grg_approve_perms'))}</button>
     <button type="button" class="btn sm" data-grg-act="none" data-email="${esc(mail)}">${esc(t('grg_approve_none'))}</button></div>`;
 }
 async function grgApprovalAction(act, emp, current) {
@@ -7478,7 +7480,7 @@ async function grgApprovalAction(act, emp, current) {
   }
   // with permissions: pick the role, then fine-tune with the usual permissions dialog
   const role = await openModal({
-    title: `✅ ${t('grg_approve_perms')} — ${base.full_name || email}`,
+    title: `${t('grg_approve_perms')}: ${base.full_name || email}`,
     submitLabel: t('grg_next'),
     body: `<p class="hint">${esc(t('grg_approve_hint'))}</p>
       <label class="field"><span>${esc(t('role'))}</span><select name="role">${ROLES.map((r) => `<option value="${r}" ${(current?.role ?? 'requester') === r ? 'selected' : ''}>${esc(t(`role_${r}`))}</option>`).join('')}</select></label>`,
@@ -7518,7 +7520,7 @@ async function grgSyncUsers(el, rows, force = false) {
     const warn = u.grg_suspended ? `<span class="badge danger" style="white-space:nowrap;display:inline-block;margin-top:3px">${esc(t('grg_suspended'))}</span>`
       : (emp && emp.account_requested !== true ? `<span class="badge warn" style="white-space:nowrap;display:inline-block;margin-top:3px">${esc(t('grg_not_requested'))}</span>` : '');
     c.innerHTML = emp
-      ? `<span class="badge ok" style="white-space:nowrap" title="${esc([emp.job_title, emp.department, emp.company].filter(Boolean).join(' · '))}">✓ ${esc(t('grg_linked'))}</span>${warn}${[emp.job_title, emp.department, emp.company].filter(Boolean).map((v) => `<small style="display:block;margin-top:2px;font-size:11px">${esc(v)}</small>`).join('')}`
+      ? `<span class="badge ok" style="white-space:nowrap" title="${esc([emp.job_title, emp.department, emp.company].filter(Boolean).join(SEP()))}">${esc(t('grg_linked'))}</span>${warn}${[emp.job_title, emp.department, emp.company].filter(Boolean).map((v) => `<small style="display:block;margin-top:2px;font-size:11px">${esc(v)}</small>`).join('')}`
       : `<span class="muted">${esc(list.length ? t('grg_not_found') : '—')}</span>${warn}`;
   });
   // waiting for approval: only employees the GRG owner opened this system for (account_requested), with no account here
@@ -7593,9 +7595,9 @@ function auditDetails(r) {
   const two = r.action === 'update';
   const keys = two ? (r.changed ?? []) : Object.keys(r.new_data ?? r.old_data ?? {});
   return openModal({
-    title: `${t(`au_${r.action}`)} · ${auditTable(r.table_name)}${r.label ? ` · ${r.label}` : ''}`,
+    title: `${t(`au_${r.action}`)}${SEP()}${auditTable(r.table_name)}${r.label ? `${SEP()}${r.label}` : ''}`,
     wide: true,
-    body: `<p class="hint">${esc(r.user_name || t('au_system'))} · ${esc(dt(r.created_at, true))}</p>
+    body: `<p class="hint">${esc(r.user_name || t('au_system'))}${SEP()}${esc(dt(r.created_at, true))}</p>
       <div class="table-wrap"><table><thead><tr><th>${esc(t('au_field'))}</th>
         ${two ? `<th>${esc(t('au_before'))}</th><th>${esc(t('au_after'))}</th>` : `<th>${esc(t('au_value'))}</th>`}</tr></thead><tbody>
         ${keys.map((k) => `<tr><td>${esc(auditField(k))}</td>
@@ -7622,9 +7624,9 @@ async function pageAudit(el) {
           ${AUDIT_TABLES.map((k) => `<option value="${k}">${esc(auditTable(k))}</option>`).join('')}</select>
         <input type="date" id="f-from" title="${esc(t('date_from'))}"><input type="date" id="f-to" title="${esc(t('date_to'))}">
         <input type="search" id="f-q" placeholder="${esc(t('search'))}">
-        <button class="btn" id="csv">${'⤓ ' + esc(t('export_excel'))}</button>
-        <button class="btn sm danger" id="au-clear">🗑 ${esc(t('au_clear'))}</button>
-        <button class="btn sm danger" id="au-del-sel" disabled>🗑 ${esc(t('au_del_sel'))} (<span id="au-sel-n">0</span>)</button>
+        <button class="btn" id="csv">${ico('download')} ${esc(t('export_excel'))}</button>
+        <button class="btn sm danger" id="au-clear">${ico('trash')} ${esc(t('au_clear'))}</button>
+        <button class="btn sm danger" id="au-del-sel" disabled>${ico('trash')} ${esc(t('au_del_sel'))} (<span id="au-sel-n">0</span>)</button>
       </div>
       <div id="list"></div>
     </div>`;
@@ -7663,7 +7665,7 @@ async function pageAudit(el) {
         <td><strong>${esc(r.label ?? '')}</strong></td>
         <td><small class="muted">${esc((r.changed ?? []).map(auditField).join('، '))}</small></td>
         <td style="white-space:nowrap"><button class="btn sm" data-au="${r.id}">${esc(t('au_details'))}</button>
-          <button class="btn sm danger" data-au-del="${r.id}" title="${esc(t('delete'))}">🗑</button></td></tr>`).join('')}
+          <button class="btn sm danger" data-au-del="${r.id}" title="${esc(t('delete'))}">${ico('trash')}</button></td></tr>`).join('')}
       </tbody></table></div>${rows.length === 500 ? `<p class="hint">${esc(t('au_limit'))}</p>` : ''}` : `<div class="empty">${esc(t('no_data'))}</div>`;
     $$('[data-au-sel]', el).forEach((c) => { c.onchange = () => { if (c.checked) sel.add(c.dataset.auSel); else sel.delete(c.dataset.auSel); syncSel(); }; });
     const all = $('#au-all', el);
@@ -7757,12 +7759,12 @@ function signatureDialog(profile) {
   let drawn = false;
   let uploaded = null;
   return openModal({
-    title: `${t('e_signature')} — ${profile.full_name || profile.email}`,
+    title: `${t('e_signature')}: ${profile.full_name || profile.email}`,
     body: `
       ${profile.signature ? `<div class="sig-current"><small>${esc(t('current_signature'))}</small><img src="${esc(profile.signature)}" alt=""></div>` : ''}
       <div class="tabs" style="margin-bottom:12px">
-        <button type="button" class="active" data-mode="draw">✍️ ${esc(t('draw_signature'))}</button>
-        <button type="button" data-mode="upload">⤒ ${esc(t('upload_signature'))}</button>
+        <button type="button" class="active" data-mode="draw">${ico('pen')} ${esc(t('draw_signature'))}</button>
+        <button type="button" data-mode="upload">${ico('upload')} ${esc(t('upload_signature'))}</button>
       </div>
       <div data-pane="draw">
         <p class="hint" style="margin:0 0 8px">${esc(t('sig_hint_draw'))}</p>
@@ -7772,7 +7774,7 @@ function signatureDialog(profile) {
       <div data-pane="upload" hidden>
         <p class="hint" style="margin:0 0 8px">${esc(t('sig_hint_upload'))}</p>
         <label class="imp-drop"><input type="file" id="sig-file" accept="image/png,image/jpeg,image/webp">
-          <span class="imp-drop-ico">⤒</span><strong id="sig-file-name">${esc(t('choose_image'))}</strong></label>
+          <span class="imp-drop-ico">${ico('upload')}</span><strong id="sig-file-name">${esc(t('choose_image'))}</strong></label>
         <div class="sig-preview" id="sig-preview" hidden></div>
       </div>
       ${profile.signature ? `<label class="check" style="margin-top:12px"><input type="checkbox" id="sig-remove"> ${esc(t('remove_signature'))}</label>` : ''}`,
@@ -7838,7 +7840,7 @@ function signatureDialog(profile) {
 //  Notifications (الإشعارات): bell, live updates, device alerts
 // =====================================================================
 const notif = { list: [], unread: 0, channel: null, timer: null, open: false };
-const NOTIF_ICON = { pr_submitted: '📝', pr_priced: '⏳', pr_approved: '✅', pr_returned: '↩️', pr_rejected: '⛔', po_issued: '🧾', po_received: '📦', po_shortage: '⚠️', rfq_quote: '💰', low_stock: '⚠️', pr_remind: '⏰', budget_near: '💰', budget_over: '⚠️', budget_pr: '⚠️', invoice_due: '💳' };
+const NOTIF_ICON = { pr_approved: 'check', pr_returned: 'undo', pr_rejected: 'x', po_received: 'box', po_shortage: 'warn', rfq_quote: 'money', low_stock: 'warn', budget_near: 'warn', budget_over: 'warn', budget_pr: 'warn', invoice_due: 'money' };
 const nTitle = (n) => (state.lang === 'ar' ? n.title_ar : n.title_en || n.title_ar);
 function timeAgo(v) {
   const sec = Math.round((Date.now() - new Date(v).getTime()) / 1000);
@@ -7882,12 +7884,12 @@ function renderNotifPanel() {
   panel.innerHTML = `
     <div class="np-head"><strong>${esc(t('notifications'))}</strong>
       ${notif.unread ? `<button class="btn sm" id="np-all">${esc(t('mark_all_read'))}</button>` : ''}</div>
-    ${perm === 'default' ? `<button class="np-enable" id="np-enable">🔔 ${esc(t('enable_device_notif'))}<small>${esc(t('enable_device_notif_hint'))}</small></button>` : ''}
+    ${perm === 'default' ? `<button class="np-enable" id="np-enable">${esc(t('enable_device_notif'))}<small>${esc(t('enable_device_notif_hint'))}</small></button>` : ''}
     ${perm === 'denied' ? `<div class="np-denied">${esc(t('device_notif_denied'))}</div>` : ''}
     ${iosTab ? `<div class="np-denied">${esc(t('device_notif_ios'))}</div>` : ''}
     <div class="np-list">${notif.list.some(notifVisible) ? notif.list.filter(notifVisible).map((n) => `
       <a class="np-item ${n.read_at ? '' : 'unread'}" href="${esc(n.link || '#/dashboard')}" data-id="${n.id}">
-        <span class="np-ico">${NOTIF_ICON[n.kind] || '🔔'}</span>
+        <span class="np-ico">${ico(NOTIF_ICON[n.kind] || 'file')}</span>
         <span class="np-text"><strong>${esc(nTitle(n))}</strong>${n.body ? `<span>${esc(n.body)}</span>` : ''}<small>${esc(timeAgo(n.created_at))}</small></span>
       </a>`).join('') : `<div class="empty">${esc(t('no_notifications'))}</div>`}</div>`;
   $('#np-all', panel)?.addEventListener('click', async (e) => {
@@ -7991,7 +7993,7 @@ function onNewNotification(n) {
   rfqLive(n);
   tasksChanged();
   if (document.hidden) showDeviceNotification(n);
-  else toast(`${NOTIF_ICON[n.kind] || '🔔'} ${nTitle(n)}${n.body ? ` — ${n.body}` : ''}`);
+  else toast(`${nTitle(n)}${n.body ? `: ${n.body}` : ''}`);
 }
 
 function startNotifications() {

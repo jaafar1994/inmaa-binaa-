@@ -2,14 +2,15 @@
 // الرمز السري بعد # في الرابط فلا يصل إلى سجلات الخادم. كل المنع والتحقق في قاعدة البيانات (supabase/rfq_link.sql).
 import { SUPABASE_URL, SUPABASE_ANON_KEY, COMPANY_NAME, LOGO, CURRENCY } from './config.js';
 import { itemArt } from './rfq-art.js';
+import { ico } from './icons.js';
 
 const TXT = {
   ar: { hello: 'أهلاً، {s}', sub: 'طلب عرض سعر: اكتب سعر الوحدة لكل صنف', until: 'آخر موعد للرد: {d}', total: 'المجموع', days: 'التوصيل خلال', d1: 'يوم', d2: 'يومان', d3: '3 أيام', d7: 'أسبوع', other: 'عدد الأيام',
-    note: 'ملاحظة (اختياري)', send: 'أرسل السعر', sending: 'جارٍ الإرسال…', lock: '🔒 سعرك سري، لا يراه مورد آخر', done: 'وصل سعرك، شكراً لك', doneSub: 'يمكنك تعديله من الرابط نفسه قبل إغلاق الطلب', edit: 'تعديل السعر', lang: 'English',
+    note: 'ملاحظة (اختياري)', send: 'أرسل السعر', sending: 'جارٍ الإرسال…', lock: 'سعرك سري، لا يراه مورد آخر', done: 'وصل سعرك، شكراً لك', doneSub: 'يمكنك تعديله من الرابط نفسه قبل إغلاق الطلب', edit: 'تعديل السعر', lang: 'English',
     none: 'اكتب سعر صنف واحد على الأقل', bad: 'راجع السعر المكتوب في الخانة الحمراء', missing: 'أصناف بدون سعر: {n}. إذا كانت غير متوفرة عندك اضغط «أرسل السعر» مرة أخرى.',
     closed: 'انتهى هذا الطلب', closedSub: 'لم يعد يستقبل أسعاراً. شكراً لاهتمامك.', expired: 'انتهى موعد الرد', expiredSub: 'تواصل مع قسم المشتريات إذا أردت إرسال سعرك.', invalid: 'الرابط غير صحيح', invalidSub: 'افتح الرابط كما وصلك في الواتساب.', net: 'لم يصل السعر. تأكد من الإنترنت وحاول مرة أخرى.', retry: 'حاول مرة أخرى', offline: 'لا يوجد اتصال', offlineSub: 'تأكد من الإنترنت وحاول مرة أخرى.' },
   en: { hello: 'Hello, {s}', sub: 'Quotation request: type the unit price of each item', until: 'Reply by: {d}', total: 'Total', days: 'Delivery within', d1: '1 day', d2: '2 days', d3: '3 days', d7: '1 week', other: 'Days',
-    note: 'Note (optional)', send: 'Send prices', sending: 'Sending…', lock: '🔒 Your prices are private; no other supplier sees them', done: 'We received your prices, thank you', doneSub: 'You can change them from the same link until the request closes', edit: 'Change prices', lang: 'العربية',
+    note: 'Note (optional)', send: 'Send prices', sending: 'Sending…', lock: 'Your prices are private; no other supplier sees them', done: 'We received your prices, thank you', doneSub: 'You can change them from the same link until the request closes', edit: 'Change prices', lang: 'العربية',
     none: 'Type the price of at least one item', bad: 'Check the price in the red box', missing: 'Items with no price: {n}. If you do not have them, press “Send prices” again.',
     closed: 'This request has ended', closedSub: 'It no longer takes prices. Thank you for your interest.', expired: 'The reply date has passed', expiredSub: 'Contact the purchasing department if you want to send your prices.', invalid: 'The link is not correct', invalidSub: 'Open the link exactly as you received it.', net: 'Your prices were not sent. Check your connection and try again.', retry: 'Try again', offline: 'No connection', offlineSub: 'Check your connection and try again.' },
 };
@@ -45,7 +46,7 @@ function draw() {
   document.documentElement.lang = lang; document.documentElement.dir = lang === 'ar' ? 'rtl' : 'ltr';
   if (view === 'form') drawForm();
   else if (view === 'done') {
-    root.innerHTML = `${head(t('hello', { s: data.supplier }), [data.number])}<div class="q-body"><div class="q-done"><i>✓</i><h2>${esc(t('done'))}</h2><p>${esc(t('doneSub'))}</p><strong>${esc(money(form.total))}</strong></div>
+    root.innerHTML = `${head(t('hello', { s: data.supplier }), [data.number])}<div class="q-body"><div class="q-done"><i>${ico('check')}</i><h2>${esc(t('done'))}</h2><p>${esc(t('doneSub'))}</p><strong>${esc(money(form.total))}</strong></div>
       <button type="button" class="q-send alt" id="q-edit">${esc(t('edit'))}</button></div>`;
     root.querySelector('#q-edit').onclick = () => { view = 'form'; draw(); };
   } else {
