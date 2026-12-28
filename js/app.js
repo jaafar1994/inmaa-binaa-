@@ -159,7 +159,7 @@ function toast(msg, isError = false) {
 function errMsg(e) {
   const m = e?.message || String(e);
   for (const code of ['INSUFFICIENT_STOCK', 'NOT_ALLOWED', 'OVER_RECEIPT', 'SAME_WAREHOUSE', 'LAST_ADMIN', 'PERM_CHANGED', 'NEED_PLOTS',
-    'PR_NOT_APPROVED', 'INVALID_STATUS', 'PO_NOT_RECEIVABLE', 'NEED_SUPPLIER', 'NEED_PRICES', 'NEED_LINES', 'RFQ_EMPTY', 'RFQ_CLOSED', 'RFQ_LINK_EXPIRED', 'RFQ_CHANGED', 'RFQ_HAS_PR', 'NEED_COMMENT', 'NEED_CHEQUE', 'UNIT_MISMATCH', 'DIRECT_NEEDS_UNIT', 'PR_HAS_PO', 'LINE_RECEIVED', 'QTY_BELOW_RECEIVED', 'PO_RECEIVED_WH', 'OVER_RETURN', 'NO_LINES', 'INSUFFICIENT_BALANCE', 'BALANCE_NEED_PO', 'DISCOUNT_OVER_TOTAL', 'DISCOUNT_PAID_BALANCE', 'DISCOUNT_INVALID', 'AMOUNT_POSITIVE', 'PAID_AMOUNT_INVALID', 'MV_LINKED_RETURN', 'MV_BELOW_RETURNED', 'MV_NOT_FOUND', 'OLD_XLS', 'NOT_XLSX', 'NO_HEADER', 'EMAIL_DOMAIN_NOT_ALLOWED', 'REMIND_TOO_SOON', 'ARRIVED_LATE']) {
+    'PR_NOT_APPROVED', 'INVALID_STATUS', 'PO_NOT_RECEIVABLE', 'NEED_SUPPLIER', 'NEED_PRICES', 'NEED_LINES', 'RFQ_EMPTY', 'RFQ_CLOSED', 'RFQ_LINK_EXPIRED', 'RFQ_CHANGED', 'RFQ_HAS_PR', 'NEED_COMMENT', 'NEED_CHEQUE', 'UNIT_MISMATCH', 'DIRECT_NEEDS_UNIT', 'PR_HAS_PO', 'LINE_RECEIVED', 'QTY_BELOW_RECEIVED', 'PO_RECEIVED_WH', 'OVER_RETURN', 'NO_LINES', 'INSUFFICIENT_BALANCE', 'BALANCE_NEED_PO', 'DISCOUNT_OVER_TOTAL', 'DISCOUNT_PAID_BALANCE', 'DISCOUNT_INVALID', 'AMOUNT_POSITIVE', 'PAID_AMOUNT_INVALID', 'PAY_ONE_SUPPLIER', 'PAY_CHANGED', 'PAY_NONE', 'NEED_PAY_METHOD', 'MV_LINKED_RETURN', 'MV_BELOW_RETURNED', 'MV_NOT_FOUND', 'OLD_XLS', 'NOT_XLSX', 'NO_HEADER', 'EMAIL_DOMAIN_NOT_ALLOWED', 'REMIND_TOO_SOON', 'ARRIVED_LATE']) {
     if (m.includes(code)) return t(`err_${code}`);
   }
   const dupInv = m.match(/DUP_INVOICE:(\S*)/);
@@ -483,8 +483,128 @@ const paymentMeta = (rec) => `<div><small>${esc(t('payment'))}</small>
   ${rec.payment_method ? esc(t(`pm_${rec.payment_method}`)) : '—'}${rec.payment_method === 'cheque' && rec.cheque_no ? ` — ${esc(t('cheque_no'))}: <strong>${esc(rec.cheque_no)}</strong>` : ''}
   ${paidBadge(rec)}${rec.paid && rec.paid_at ? ` <small class="muted">${esc(dt(rec.paid_at))}</small>` : ''}
   ${rec.paid && rec.paid_amount != null ? `<br><small>${esc(t('paid_amount'))}: <strong style="display:inline">${esc(money(rec.paid_amount))}</strong></small>` : ''}${payLeft(rec)}
-  ${proofButtons(rec, { cls: 'no-print' })}</div>
+  ${proofButtons(rec, { cls: 'no-print' })}
+  ${rec.paid && rec.pay_mates?.length ? `<br><small class="no-print">${esc(t('bp_with'))}: ${rec.pay_mates.map((o) => `<a class="bp-mate" href="#/orders/${o.id}"><bdi>${esc(o.number)}</bdi></a>`).join(state.lang === 'ar' ? '، ' : ', ')}</small>` : ''}</div>
   ${rec.due_date ? `<div class="no-print"><small>${esc(t('due_date'))}</small>${esc(dt(rec.due_date))}${dueBadge(rec)}</div>` : ''}`;
+
+// ---- دفعة واحدة لعدة أوامر: one supplier, several unpaid orders, one method and one proof ----
+// Saved by public.pay_orders: all of them or none, each order with its own full due. Orders paid together share the same paid_at.
+async function unpaidOrders() {
+  const holders = await stepHolders();
+  // maintenance invoices are left to the employee who pays them, as in «المطلوب مني اليوم»
+  const payers = holders('mpay', 'view_orders');
+  const rows = (await qAll(() => sb.from('purchase_orders')
+    .select('id, number, supplier_id, status, order_date, created_at, received_at, request_type, invoice_no, discount, paid, paid_amount, payment_method, due_date, suppliers(name), warehouses(code,name_ar,name_en,kind), purchase_order_lines(quantity,unit_price), purchase_returns(discount, purchase_return_lines(quantity,unit_price))')
+    .eq('paid', false).not('status', 'in', '(draft,cancelled)').order('id')))
+    .filter((o) => canDoc(o.request_type, 'pay') && poBal(o) >= 0.0005);
+  const theirs = payers.length ? rows.filter((o) => isMaint(o.request_type)) : [];
+  // the nearest due date first, then the oldest
+  const mine = rows.filter((o) => !theirs.includes(o)).sort((a, b) => (a.due_date ?? '9999').localeCompare(b.due_date ?? '9999') || a.id - b.id);
+  return { rows: mine, left: theirs.length, payers };
+}
+// one upload; every order keeps its own copy in its own folder, so who may open it stays as it is for each order
+async function uploadProofFor(input, ids) {
+  const first = await uploadDocs(input, `proof/po/${ids[0]}`);
+  const out = first.map((f) => ({ order: ids[0], ...f }));
+  for (const id of ids.slice(1)) {
+    for (const [i, f] of first.entries()) {
+      const path = `proof/po/${id}/${f.path.split('/').pop()}`;
+      const store = sb.storage.from('invoices');
+      let { error } = await store.copy(f.path, path);
+      if (error) ({ error } = await store.upload(path, input.files[i], { contentType: input.files[i].type, upsert: false }));
+      if (error) throw error;
+      out.push({ order: id, path, name: f.name });
+    }
+  }
+  return out;
+}
+async function batchPayDialog() {
+  let { rows, left, payers } = await unpaidOrders();
+  const leftNote = () => (left ? `<p class="hint bp-left">${esc(srFill('bp_left', { n: countText('bp_orders', left), who: payers.join(t('tk_or')) }))}</p>` : '');
+  if (!rows.length) return openModal({ title: `💳 ${t('bp_title')}`, body: `<p>${esc(t('bp_none'))}</p>${leftNote()}` });
+  const bals = await supplierBalances();
+  const picked = new Set();
+  let sid = null;
+  const sumOf = (list) => list.reduce((s, o) => s + poBal(o), 0);
+  const ofSup = () => rows.filter((o) => o.supplier_id === sid);
+  const chosen = () => ofSup().filter((o) => picked.has(o.id));
+  const groups = () => [...rows.reduce((m, o) => m.set(o.supplier_id, [...(m.get(o.supplier_id) ?? []), o]), new Map())]
+    .map(([id, list]) => ({ id, name: list[0].suppliers?.name ?? '', n: list.length, sum: sumOf(list) })).sort((a, b) => b.n - a.n || b.sum - a.sum);
+  const supHtml = () => groups().map((g) => `<label class="bp-sup"><input type="radio" name="bp_sup" value="${g.id}" ${g.id === sid ? 'checked' : ''}>
+    <b>${esc(g.name)}</b><span>${esc(countText('bp_orders', g.n))}</span><strong>${esc(money(g.sum))}</strong></label>`).join('');
+  const orderHtml = (o) => `<label class="bp-order"><input type="checkbox" value="${o.id}" ${picked.has(o.id) ? 'checked' : ''}>
+    <span class="bp-main"><span class="bp-top"><b><bdi>${esc(o.number)}</bdi></b>${rtBadge(o.request_type)}${badge(o.status)}</span>
+      <small>${[o.warehouses ? esc(whLabel(o.warehouses)) : '', `${esc(t('order_date'))}: ${esc(dt(o.order_date))}`, o.invoice_no ? `${esc(t('invoice_no'))}: <bdi>${esc(o.invoice_no)}</bdi>` : '',
+    o.due_date ? `${esc(t('due_date'))}: ${esc(dt(o.due_date))}${dueBadge(o)}` : ''].filter(Boolean).join(' · ')}</small></span>
+    <strong>${esc(money(poBal(o)))}</strong></label>`;
+  return openModal({
+    title: `💳 ${t('bp_title')}`, wide: true, submitLabel: t('bp_save'),
+    body: `<section class="bp"><h3>${esc(t('supplier'))}</h3><div class="bp-sups" role="radiogroup" aria-label="${esc(t('supplier'))}"></div>${leftNote()}
+      <div data-bp-rest hidden>
+        <div class="bp-head"><h3>${esc(t('bp_orders_h'))}</h3><label class="bp-all"><input type="checkbox" data-bp-all> ${esc(t('bp_all'))}</label></div>
+        <div class="bp-orders"></div>
+        <h3>${esc(t('payment'))}</h3>
+        <div class="form-grid">
+          <label class="field req"><span>${esc(t('pay_method'))}</span><select name="payment_method"><option value="">—</option>
+            ${PAY_METHODS.filter((m) => m !== 'balance' || canBalance()).map((m) => `<option value="${m}">${esc(t(`pm_${m}`))}</option>`).join('')}</select>
+            <small class="muted" data-bp-bal></small></label>
+          <label class="field req" data-cheque hidden><span>${esc(t('cheque_no'))}</span><input name="cheque_no"></label>
+          <div class="field"><span>${esc(t('pay_proof'))}</span>${proofFieldHtml()}<small class="muted">${esc(t('bp_proof_hint'))}</small></div>
+        </div></div></section>`,
+    onOpen: (form) => {
+      const m = form.payment_method; const all = $('[data-bp-all]', form);
+      $('.modal-foot', form).insertAdjacentHTML('afterbegin', '<div class="bp-sum" aria-live="polite"></div>');
+      bindInvoiceFields(form);
+      const upd = () => {
+        const list = chosen(); const sum = sumOf(list); const bal = bals.get(sid) ?? 0;
+        all.checked = list.length > 0 && list.length === ofSup().length;
+        all.indeterminate = list.length > 0 && !all.checked;
+        $('.bp-sum', form).innerHTML = list.length ? `<span>${esc(countText('bp_orders', list.length))}</span><strong>${esc(money(sum))}</strong>` : `<span>${esc(t(sid ? 'bp_pick' : 'bp_pick_sup'))}</span>`;
+        $('button[type=submit]', form).disabled = !list.length;
+        $('[data-cheque]', form).hidden = m.value !== 'cheque';
+        const b = $('[data-bp-bal]', form);
+        b.textContent = bal > 0 || m.value === 'balance' ? `${t('sb_available')}: ${money(bal)}` : '';
+        b.classList.toggle('neg', m.value === 'balance' && bal + 1e-9 < sum);
+      };
+      form.bpDraw = () => {
+        if (!groups().some((g) => g.id === sid)) sid = groups().length === 1 ? groups()[0].id : null;
+        $('.bp-sups', form).innerHTML = supHtml();
+        $('[data-bp-rest]', form).hidden = !sid;
+        $('.bp-orders', form).innerHTML = ofSup().map(orderHtml).join('');
+        upd();
+      };
+      form.addEventListener('change', (e) => {
+        if (e.target.name === 'bp_sup') { sid = Number(e.target.value); picked.clear(); $('[data-bp-rest]', form).hidden = false; $('.bp-orders', form).innerHTML = ofSup().map(orderHtml).join(''); }
+        else if (e.target === all) { ofSup().forEach((o) => (all.checked ? picked.add(o.id) : picked.delete(o.id))); $$('.bp-order input', form).forEach((x) => { x.checked = all.checked; }); }
+        else if (e.target.closest('.bp-order')) { const id = Number(e.target.value); if (e.target.checked) picked.add(id); else picked.delete(id); }
+        upd();
+      });
+      form.bpDraw();
+    },
+    onSubmit: async (form) => {
+      const list = chosen(); const m = form.payment_method;
+      if (!list.length) { toast(t('err_PAY_NONE'), true); return false; }
+      if (!m.value) { toast(t('err_NEED_PAY_METHOD'), true); m.focus(); return false; }
+      if (!checkPayment(form)) return false;
+      if (m.value === 'balance' && (bals.get(sid) ?? 0) + 1e-9 < sumOf(list)) { toast(t('err_INSUFFICIENT_BALANCE'), true); m.focus(); return false; }
+      const ids = list.map((o) => o.id);
+      try {
+        const proofs = await uploadProofFor(form.proof_file, ids);
+        const total = await q(sb.rpc('pay_orders', { p_ids: ids, p_amounts: list.map(poBal), p_method: m.value, p_cheque: form.cheque_no.value.trim(), p_proofs: proofs }));
+        toast(srFill('bp_done', { n: countText('bp_orders', ids.length), a: money(total) }));
+        return true;
+      } catch (e) {
+        if (!String(e?.message).includes('PAY_CHANGED')) throw e;
+        // an order was paid or edited meanwhile: show the orders as they are now
+        ({ rows, left, payers } = await unpaidOrders());
+        picked.clear();
+        form.bpDraw();
+        toast(t('err_PAY_CHANGED'), true);
+        return false;
+      } finally { setTimeout(() => { if (form.isConnected) $('button[type=submit]', form).disabled = !chosen().length; }); }
+    },
+  });
+}
 
 // ---- WhatsApp (روابط wa.me): opens WhatsApp with a ready message ----
 const waNumber = (v) => {
@@ -3316,7 +3436,7 @@ async function pageMyTasks(el) {
       ${kinds.length > 1 ? `<div class="tk-tiles">${kinds.map((k) => `<button class="tk-tile tk-${k} ${state.taskKind === k ? 'on' : ''}" data-kind="${k}" aria-pressed="${state.taskKind === k}">
         ${taskIco(k)}<b>${num(tasks.filter((x) => x.kind === k).length, 0)}</b><span>${esc(t(`tk_${k}`))}</span></button>`).join('')}</div>` : ''}
       ${state.taskKind ? `<button class="btn sm tk-all" data-kind="">${esc(t('tk_show_all'))}</button>` : ''}
-      ${shown.map((k) => `<section class="tk-group tk-${k}"><h2>${esc(t(`tk_${k}_title`))}</h2>${tasks.filter((x) => x.kind === k).map(taskCard).join('')}</section>`).join('')}
+      ${shown.map((k) => `<section class="tk-group tk-${k}"><h2>${esc(t(`tk_${k}_title`))}</h2>${k === 'pay' && tasks.filter((x) => x.kind === k).length > 1 ? `<button class="btn sm bp-open" data-batch-pay>💳 ${esc(t('bp_btn'))}</button>` : ''}${tasks.filter((x) => x.kind === k).map(taskCard).join('')}</section>`).join('')}
       ${tasks.length ? '' : `<div class="card tk-empty"><span>✓</span><h2>${esc(t('tk_none'))}</h2><p>${esc(t('tk_none_sub'))}</p>
         ${shortcuts.length ? `<div class="btn-row">${shortcuts.map((k) => `<a class="btn" href="#/${k}">${esc(t(k))}</a>`).join('')}</div>` : ''}</div>`}
       ${later.length ? `<p class="tk-later">💳 ${esc(srFill('tk_later', { n: countText('tk_pays', later.length), d: dt(later[0].due) }))}</p>` : ''}
@@ -3325,6 +3445,7 @@ async function pageMyTasks(el) {
   draw();
   el.onclick = (e) => {
     if (state.page !== 'mytasks') return;
+    if (e.target.closest('[data-batch-pay]')) { batchPayDialog().then((ok) => ok && pageMyTasks(el)).catch((err) => toast(errMsg(err), true)); return; }
     const b = e.target.closest('[data-kind]');
     if (b) { state.taskKind = b.dataset.kind && b.dataset.kind !== state.taskKind ? b.dataset.kind : null; draw(); return; }
     const a = e.target.closest('[data-act-open]');
@@ -4965,6 +5086,7 @@ async function pageOrders(el, id) {
   el.innerHTML = `
     <div class="page-head"><h1>${esc(t('orders'))}</h1>
       <button class="btn" id="csv">${'⤓ ' + esc(t('export_excel'))}</button>
+      ${canPayAny() ? `<button class="btn" id="batch-pay">💳 ${esc(t('bp_btn'))}</button>` : ''}
       ${can('po') ? `<button class="btn primary" id="add">+ ${esc(t('new_order'))}</button>` : ''}</div>
     <div class="card">
       <div class="toolbar"><select id="f-st"><option value="">${esc(t('status'))}: ${esc(t('all'))}</option>
@@ -5008,6 +5130,9 @@ async function pageOrders(el, id) {
       r.payment_method ? t(`pm_${r.payment_method}`) : '', r.cheque_no ?? '', t(r.paid ? 'paid_yes' : 'paid_no'), r.due_date ? dt(r.due_date) : '']), t('orders'), {},
     list.length ? [[t('po_sum'), '', `${t('po_count')}: ${s.count}`, sumNote(s), '', '', s.total],
       [t('paid_yes'), '', '', '', '', '', s.paid], [t('paid_no'), '', '', '', '', '', s.unpaid]] : []); };
+  $('#batch-pay', el)?.addEventListener('click', async () => {
+    try { if (await batchPayDialog()) await pageOrders(el); } catch (e) { toast(errMsg(e), true); }
+  });
   $('#add', el)?.addEventListener('click', async () => {
     await refreshPriceStats();
     const newId = await orderForm();
@@ -5539,6 +5664,8 @@ async function pageOrderDetail(el, id) {
     .select('*, creator:profiles!purchase_returns_created_by_fkey(full_name), purchase_return_lines(*, items(sku,name_ar,name_en,unit))')
     .eq('order_id', po.id).order('created_at'));
   po.purchase_returns = returns;
+  // orders paid together in one payment have exactly the same payment time
+  if (po.paid && po.paid_at) po.pay_mates = await q(sb.from('purchase_orders').select('id, number').eq('supplier_id', po.supplier_id).eq('paid', true).eq('paid_at', po.paid_at).neq('id', po.id).order('id'));
   const returnedOf = (lineId) => returns.reduce((s2, r) => s2 + r.purchase_return_lines.filter((x) => x.po_line_id === lineId).reduce((s3, x) => s3 + Number(x.quantity), 0), 0);
   const canReturn = po.status !== 'cancelled' && can('po_return')
     && po.purchase_order_lines.some((l) => Number(l.received_qty) - returnedOf(l.id) > 0);
