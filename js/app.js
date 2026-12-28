@@ -4348,14 +4348,15 @@ async function pageRequests(el, id, kind = 'contracting') {
   let prQ = sb.from('purchase_requests').select(`${PR_SELECT}, purchase_request_lines(quantity,unit_price)`).order('created_at', { ascending: false });
   prQ = maint ? prQ.eq('request_type', 'maintenance') : prQ.or('request_type.is.null,request_type.neq.maintenance');
   const rfqQ = sb.from('rfqs').select('*, warehouses(code,name_ar,name_en,kind), creator:profiles!rfqs_created_by_fkey(full_name), rfq_lines(id), rfq_suppliers(id, sent_at, quoted_at)').order('created_at', { ascending: false });
-  const [rows, rfqs] = await Promise.all([
+  const [rows, rfqs, holders] = await Promise.all([
     maskP ? q(sb.rpc('maint_requests_masked')) : q(prQ),
     q(maint ? rfqQ.eq('request_type', 'maintenance') : rfqQ.or('request_type.is.null,request_type.neq.maintenance')),
+    stepHolders(),
   ]);
-  const inbox = myInbox(kind);
+  const inbox = ownInbox(kind, holders);   // what waits for someone else stays in the open tab, with its stage
   const only = prInboxOnly(kind); // page hidden for this account: show its approval inbox only
   const drafts = rows.filter((r) => r.status === 'draft');   // مسودات المستخدم (لا يرى غيره مسوداته)
-  let tab = only ? 'inbox' : state.reqTab === 'rfq' ? 'rfq' : inbox.length ? 'inbox' : 'open';
+  let tab = only ? 'inbox' : state.reqTab === 'rfq' ? 'rfq' : rows.some((r) => inbox.includes(r.status)) ? 'inbox' : 'open';
   state.reqTab = null;
   if (window.__rfqBack) { tab = 'rfq'; window.__rfqBack = 0; }
   el.innerHTML = `
