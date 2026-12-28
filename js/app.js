@@ -3131,7 +3131,7 @@ function importStock() {
 //  المطلوب مني اليوم: only what waits for this account, by its permissions and its plots
 //  (the database already limits the rows to the account's plots)
 // =====================================================================
-const TASK_KINDS = ['approve', 'price', 'final', 'send', 'receive', 'pay', 'rfq', 'draft'];
+const TASK_KINDS = ['approve', 'price', 'final', 'send', 'receive', 'pay', 'rfq', 'draft', 'watch'];
 const TASK_ICO = {
   approve: '<circle cx="12" cy="12" r="9"/><path d="m8 12.5 2.7 2.7L16 9.5"/>',
   price: '<path d="M20.6 13.4 13.4 20.6a2 2 0 0 1-2.8 0L3 13V3h10l7.6 7.6a2 2 0 0 1 0 2.8Z"/><circle cx="7.5" cy="7.5" r="1.3"/>',
@@ -3141,6 +3141,7 @@ const TASK_ICO = {
   pay: '<rect x="2.5" y="5" width="19" height="14" rx="2.5"/><path d="M2.5 10h19M6 15h4"/>',
   rfq: '<path d="M4 5h16v11H9l-5 4V5Z"/><path d="M8 9h8M8 12h5"/>',
   draft: '<path d="M4 20h4L19 9l-4-4L4 16v4Z"/><path d="m13 7 4 4"/>',
+  watch: '<path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Z"/><circle cx="12" cy="12" r="3"/>',
 };
 const taskIco = (k) => `<span class="tk-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${TASK_ICO[k]}</svg></span>`;
 const PR_KINDS = ['contracting', 'maintenance'];
@@ -3153,18 +3154,24 @@ const PAY_SOON_DAYS = 3;      // same as the payment reminder
 const TASK_LATE_DAYS = 3;     // a step waiting this long is marked
 const daysTo = (d) => Math.round((new Date(d) - new Date(today())) / 86400000);
 
-// The admin can do every step, so maintenance work that an employee already holds is left to that employee.
+// The admin can do every step, so a step that an employee already holds is not the admin's own:
+// maintenance work is left to that employee, and a contracting request is shown only to follow it, with the employee's name.
 // Only someone who covers every plot counts: what no one else can see must stay on the admin's page.
+const CONTR_STEP = { submitted: 'price', returned: 'price', priced: 'gm', gm_approved: 'finance', fin_approved: 'price_final' };
 const MAINT_STEP = { submitted: 'mprice', returned: 'mprice', priced: 'mprop', prop_approved: 'mgm', gm_approved: 'mfinance', fin_approved: 'mprice_final' };
-async function maintHeld() {
-  if (!isAdmin()) return () => false;
-  const staff = (await q(sb.from('profiles').select('role, perms, building_ids').eq('active', true).neq('role', 'admin'))).filter((u) => !u.building_ids?.length);
-  return (...keys) => staff.some((u) => keys.every((k) => perms.eff(u.role, u.perms, k)));
+async function stepHolders() {
+  if (!isAdmin()) return () => [];
+  const staff = (await q(sb.from('profiles').select('full_name, role, perms, building_ids').eq('active', true).neq('role', 'admin'))).filter((u) => !u.building_ids?.length);
+  return (...keys) => staff.filter((u) => keys.every((k) => perms.eff(u.role, u.perms, k))).map((u) => u.full_name);
 }
+
+// Statuses that wait for this account itself: the ones it can act on, without the steps another employee holds
+const ownInbox = (kind, holders) => myInbox(kind).filter((x) => !holders((kind === 'maintenance' ? MAINT_STEP : CONTR_STEP)[x]).length);
 
 async function loadTasks() {
   const uid = state.session.user.id;
-  const held = await maintHeld();
+  const holders = await stepHolders();
+  const held = (...keys) => holders(...keys).length > 0;
   const step = { submitted: 'price', returned: 'price', priced: 'approve', prop_approved: 'approve', gm_approved: 'approve', fin_approved: 'final' };
   const place = (r) => [r.warehouses ? whLabel(r.warehouses) : '', r.unit_id ? unitLabel(unitById(r.unit_id)) : ''].filter(Boolean).join(' · ');
   const inboxOf = (kind) => {
@@ -3195,7 +3202,9 @@ async function loadTasks() {
     const total = prTotal(r.purchase_request_lines);
     const need = r.needed_by ? daysTo(r.needed_by) : null;
     const waited = Math.floor((Date.now() - new Date(since)) / 86400000);
-    add(step[r.status], r, { href: prPath(r.request_type, r.id), act: 'panel', since, need: r.needed_by, needIn: need, who: r.requester?.full_name, supplier: r.suppliers?.name,
+    const others = isMaint(r.request_type) ? [] : holders(CONTR_STEP[r.status]);
+    const wait = others.length ? `${prStatusTxt(r.status, r.request_type)}: ${others.join(t('tk_or'))}` : '';
+    add(wait ? 'watch' : step[r.status], r, { href: prPath(r.request_type, r.id), act: wait ? '' : 'panel', wait, since, need: r.needed_by, needIn: need, who: r.requester?.full_name, supplier: r.suppliers?.name,
       amount: total ? total - Number(r.discount || 0) : null, lines: r.purchase_request_lines.length,
       note: r.status === 'returned' ? `${t('pst_returned')}${r.last_comment ? `: ${r.last_comment}` : ''}` : '',
       level: need != null && need < 0 ? 2 : (need === 0 || waited >= TASK_LATE_DAYS) ? 1 : 0 });
@@ -3237,7 +3246,7 @@ async function loadTasks() {
 
   tasks.sort((a, b) => b.level - a.level || new Date(a.since) - new Date(b.since));
   later = later.sort((a, b) => a.due.localeCompare(b.due));
-  showTaskCount(tasks.length);
+  showTaskCount(tasks.filter((x) => x.kind !== 'watch').length);
   return { tasks, later };
 }
 
@@ -3271,7 +3280,7 @@ const countText = (key, n) => { const [one, two, few, many] = t(key).split('|');
 function taskCard(x) {
   const when = x.kind === 'pay' && x.due ? { cls: x.dueIn <= 0 ? 'danger' : 'warn', txt: x.dueIn < 0 ? `${t('due_late')} · ${dt(x.due)}` : x.dueIn === 0 ? t('tk_due_today') : `${t('due_date')}: ${dt(x.due)}` }
     : x.need && x.needIn <= 0 ? { cls: 'danger', txt: x.needIn === 0 ? t('tk_need_today') : `${t('tk_need_late')} · ${dt(x.need)}` }
-      : { cls: x.level ? 'warn' : '', txt: `${t(x.kind === 'pay' ? 'tk_arrived' : x.kind === 'draft' ? 'tk_started' : ['receive', 'send', 'rfq'].includes(x.kind) ? 'tk_created' : 'tk_waiting')} ${timeAgo(x.since)}` };
+      : { cls: x.level ? 'warn' : '', txt: `${t(x.kind === 'pay' ? 'tk_arrived' : x.kind === 'draft' ? 'tk_started' : ['receive', 'send', 'rfq'].includes(x.kind) ? 'tk_created' : x.kind === 'watch' ? 'tk_there' : 'tk_waiting')} ${timeAgo(x.since)}` };
   const doc = ['send', 'receive', 'pay'].includes(x.kind) || x.direct ? 'po_doc' : x.kind === 'rfq' ? 'rfq_doc' : 'request_doc';
   const info = [x.supplier && ['supplier', x.supplier], x.who && ['requested_by', x.who], x.lines && ['lines', num(x.lines, 0)]].filter(Boolean);
   return `<a class="tk-card tk-${x.kind} lv-${x.level}" href="${esc(x.href)}" data-act-open="${esc(x.act ?? '')}">
@@ -3280,15 +3289,17 @@ function taskCard(x) {
       <div class="tk-title"><strong>${esc(t(doc))} <bdi>${esc(x.number)}</bdi></strong>${rtBadge(x.rt)}<span class="badge ${when.cls}">${esc(when.txt)}</span></div>
       ${x.place ? `<div class="tk-place">${esc(x.place)}</div>` : ''}
       <div class="tk-info">${info.map(([k, v]) => `<span>${esc(t(k))}: <b>${esc(v)}</b></span>`).join('')}</div>
+      ${x.wait ? `<div class="tk-note">${esc(x.wait)}</div>` : ''}
       ${x.note ? `<div class="tk-note">${esc(x.note)}</div>` : ''}
     </div>
     <div class="tk-end">${x.amount != null ? `<span class="tk-amount">${esc(money(x.amount))}</span>` : ''}
-      <span class="btn primary">${esc(t(x.kind === 'rfq' && x.ready ? 'tk_do_rfq_pick' : `tk_do_${x.kind}`))}</span></div></a>`;
+      <span class="btn ${x.kind === 'watch' ? '' : 'primary'}">${esc(t(x.kind === 'rfq' && x.ready ? 'tk_do_rfq_pick' : `tk_do_${x.kind}`))}</span></div></a>`;
 }
 
 async function pageMyTasks(el) {
   const { tasks, later } = await loadTasks();
   if (state.page !== 'mytasks') return;   // moved to another page meanwhile
+  const mine = tasks.filter((x) => x.kind !== 'watch').length;   // the followed requests wait for someone else
   const kinds = TASK_KINDS.filter((k) => tasks.some((x) => x.kind === k));
   if (!kinds.includes(state.taskKind)) state.taskKind = null;
   const shortcuts = ['requests', 'mrequests', 'orders', 'buildings'].filter(canView);
@@ -3298,8 +3309,8 @@ async function pageMyTasks(el) {
       <section class="tk-hero">
         <div><small>${esc(heroDay())}</small>
           <h1>${esc(greeting())}${state.lang === 'ar' ? '،' : ','} ${esc(state.profile.full_name || '')}</h1>
-          <p>${esc(tasks.length ? countText('tk_count', tasks.length) : t('tk_none'))}</p></div>
-        <div class="tk-total ${tasks.length ? '' : 'done'}" aria-hidden="true">${tasks.length ? num(tasks.length, 0) : '✓'}</div>
+          <p>${esc(mine ? countText('tk_count', mine) : t('tk_none'))}</p></div>
+        <div class="tk-total ${mine ? '' : 'done'}" aria-hidden="true">${mine ? num(mine, 0) : '✓'}</div>
         ${SADU}
       </section>
       ${kinds.length > 1 ? `<div class="tk-tiles">${kinds.map((k) => `<button class="tk-tile tk-${k} ${state.taskKind === k ? 'on' : ''}" data-kind="${k}" aria-pressed="${state.taskKind === k}">
@@ -3500,10 +3511,12 @@ async function pageDashboard(el) {
     q(sb.from('v_item_totals').select('*').eq('active', true)),
     q(sb.from('v_stock').select('warehouse_id, stock_value')),
     q(sb.from('purchase_orders').select('id', { count: 'exact', head: true }).in('status', ['draft', 'approved', 'sent', 'partially_received'])),
-    Promise.all([
-      myInbox().length ? q(sb.from('purchase_requests').select('id', { count: 'exact', head: true }).in('status', myInbox()).or('request_type.is.null,request_type.neq.maintenance')) : 0,
-      myInbox('maintenance').length ? q(sb.from('purchase_requests').select('id', { count: 'exact', head: true }).in('status', myInbox('maintenance')).eq('request_type', 'maintenance')) : 0,
-    ]),
+    stepHolders().then((holders) => Promise.all(PR_KINDS.map((kind) => {
+      const st = ownInbox(kind, holders);
+      if (!st.length) return 0;
+      const x = sb.from('purchase_requests').select('id', { count: 'exact', head: true }).in('status', st);
+      return q(kind === 'maintenance' ? x.eq('request_type', 'maintenance') : x.or('request_type.is.null,request_type.neq.maintenance'));
+    }))),
     q(sb.from('stock_movements').select('*, items(sku,name_ar,name_en,unit), warehouses(code,name_ar,name_en)').order('created_at', { ascending: false }).limit(8)),
     canView('orders') ? safe(q(sb.from('purchase_orders').select('supplier_id, warehouse_id, discount, purchase_order_lines(quantity,unit_price)').not('status', 'in', '(draft,cancelled)')), []) : Promise.resolve([]),
     canBalance() ? safe(supplierEntries(), []) : Promise.resolve([]),
