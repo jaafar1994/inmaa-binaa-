@@ -111,8 +111,17 @@ const perms = makePerms(permDefault);
 const can = (p) => {
   const pr = state.profile;
   if (!pr || !pr.active) return false;
-  return perms.eff(pr.role, pr.perms, p);
+  return perms.eff(pr.role, pr.perms, p) || !!depFor(pr.id, p);
 };
+// ---- نائب وقت الغياب (supabase/deputies.sql): rows from deputies_list(), effective only between their dates (Kuwait time).
+// A deputy gets the chosen approval steps only, and with a step the sight of its requests (same as public.deputy_for)
+const DEP_STEPS = { contracting: ['price', 'gm', 'finance', 'price_final'], maintenance: ['mprice', 'mprop', 'mgm', 'mfinance', 'mprice_final'] };
+const depNow = (d) => { const x = today(); return d.steps.length > 0 && d.from_date <= x && d.to_date >= x; };
+const depFor = (uid, k) => (state.deps ?? []).find((d) => d.deputy_id === uid && depNow(d)
+  && (d.steps.includes(k) || (k === 'see_all_pr' && d.steps.some((x) => DEP_STEPS.contracting.includes(x))) || (k === 'see_all_mpr' && d.steps.some((x) => DEP_STEPS.maintenance.includes(x)))));
+const depOf = (uid, k) => (state.deps ?? []).find((d) => d.principal_id === uid && depNow(d) && d.steps.includes(k));   // who stands in for this absent account
+const behalfText = (name) => `${t('dep_behalf')} ${name}`;
+async function loadDeps() { state.deps = await q(sb.rpc('deputies_list')); }
 // Approval inbox only: the "purchase requests" page is hidden for the account, but it holds an approval
 // step (finance / general manager / purchasing) → it still sees the requests waiting for its action.
 const prInboxOnly = (kind = 'contracting') => !can(kind === 'maintenance' ? 'view_mrequests' : 'view_requests') && myInbox(kind).length > 0;
@@ -128,7 +137,7 @@ const canT = (rt, k) => can(prKey(rt, k));
 const canDoc = (rt, k) => can(k) || canT(rt, k);
 const canMoveAny = () => ['move_in', 'move_out', 'move_transfer', 'move_adjust'].some((k) => can(k));
 // a viewer account the admin gave nothing extra
-const viewOnly = () => state.profile.role === 'viewer' && !Object.values(state.profile.perms || {}).includes(true);
+const viewOnly = () => state.profile.role === 'viewer' && !Object.values(state.profile.perms || {}).includes(true) && !(state.deps ?? []).some((d) => d.deputy_id === state.profile.id && depNow(d));
 // «السعر والمورد في طلبات الصيانة» مخفيان عن الحساب (same rule as public.mprice_hidden in the database)
 const mpriceHidden = () => !['view_mprices', 'mprice', 'mprop', 'mgm', 'mfinance', 'mprice_final', 'minvoice', 'mpay'].some((k) => can(k));
 const prPage = (rt) => (isMaint(rt) ? 'mrequests' : 'requests');
@@ -159,7 +168,7 @@ function toast(msg, isError = false) {
 function errMsg(e) {
   const m = e?.message || String(e);
   for (const code of ['INSUFFICIENT_STOCK', 'NOT_ALLOWED', 'OVER_RECEIPT', 'SAME_WAREHOUSE', 'LAST_ADMIN', 'PERM_CHANGED', 'NEED_PLOTS',
-    'PR_NOT_APPROVED', 'INVALID_STATUS', 'PO_NOT_RECEIVABLE', 'NEED_SUPPLIER', 'NEED_PRICES', 'NEED_LINES', 'RFQ_EMPTY', 'RFQ_CLOSED', 'RFQ_LINK_EXPIRED', 'RFQ_CHANGED', 'RFQ_HAS_PR', 'NEED_COMMENT', 'NEED_CHEQUE', 'UNIT_MISMATCH', 'DIRECT_NEEDS_UNIT', 'PR_HAS_PO', 'LINE_RECEIVED', 'QTY_BELOW_RECEIVED', 'PO_RECEIVED_WH', 'OVER_RETURN', 'NO_LINES', 'INSUFFICIENT_BALANCE', 'BALANCE_NEED_PO', 'DISCOUNT_OVER_TOTAL', 'DISCOUNT_PAID_BALANCE', 'DISCOUNT_INVALID', 'AMOUNT_POSITIVE', 'PAID_AMOUNT_INVALID', 'MV_LINKED_RETURN', 'MV_BELOW_RETURNED', 'MV_NOT_FOUND', 'OLD_XLS', 'NOT_XLSX', 'NO_HEADER', 'EMAIL_DOMAIN_NOT_ALLOWED', 'REMIND_TOO_SOON', 'ARRIVED_LATE']) {
+    'PR_NOT_APPROVED', 'INVALID_STATUS', 'PO_NOT_RECEIVABLE', 'NEED_SUPPLIER', 'NEED_PRICES', 'NEED_LINES', 'RFQ_EMPTY', 'RFQ_CLOSED', 'RFQ_LINK_EXPIRED', 'RFQ_CHANGED', 'RFQ_HAS_PR', 'NEED_COMMENT', 'NEED_CHEQUE', 'UNIT_MISMATCH', 'DIRECT_NEEDS_UNIT', 'PR_HAS_PO', 'LINE_RECEIVED', 'QTY_BELOW_RECEIVED', 'PO_RECEIVED_WH', 'OVER_RETURN', 'NO_LINES', 'INSUFFICIENT_BALANCE', 'BALANCE_NEED_PO', 'DISCOUNT_OVER_TOTAL', 'DISCOUNT_PAID_BALANCE', 'DISCOUNT_INVALID', 'AMOUNT_POSITIVE', 'PAID_AMOUNT_INVALID', 'MV_LINKED_RETURN', 'MV_BELOW_RETURNED', 'MV_NOT_FOUND', 'OLD_XLS', 'NOT_XLSX', 'NO_HEADER', 'EMAIL_DOMAIN_NOT_ALLOWED', 'REMIND_TOO_SOON', 'ARRIVED_LATE', 'DEPUTY_DATES', 'DEPUTY_SAME', 'DEPUTY_INACTIVE', 'DEPUTY_KEYS', 'DEPUTY_SCOPED', 'DEPUTY_OVERLAP', 'DEPUTY_AWAY', 'DEPUTY_BUSY', 'DEPUTY_CROSS']) {
     if (m.includes(code)) return t(`err_${code}`);
   }
   const dupInv = m.match(/DUP_INVOICE:(\S*)/);
@@ -1633,6 +1642,7 @@ async function onSession(session) {
   stopNotifications();
   state.session = session;
   state.profile = null;
+  state.deps = [];
   if (session) {
     try {
       const [me, sig] = await Promise.all([
@@ -1641,7 +1651,7 @@ async function onSession(session) {
       ]);
       if (!me) { render(); return; }   // the account isn't active yet: render() says so
       state.profile = { ...me, signature: sig?.signature ?? null };
-      await loadRefs();
+      await Promise.all([loadRefs(), loadDeps().catch(() => { state.deps = []; })]);
       startNotifications();
       startPresence();
       if (navigator.serviceWorker) navigator.serviceWorker.ready.then(() => syncPush());
@@ -3159,10 +3169,13 @@ const daysTo = (d) => Math.round((new Date(d) - new Date(today())) / 86400000);
 // Only someone who covers every plot counts: what no one else can see must stay on the admin's page.
 const CONTR_STEP = { submitted: 'price', returned: 'price', priced: 'gm', gm_approved: 'finance', fin_approved: 'price_final' };
 const MAINT_STEP = { submitted: 'mprice', returned: 'mprice', priced: 'mprop', prop_approved: 'mgm', gm_approved: 'mfinance', fin_approved: 'mprice_final' };
+// While someone is away their deputy holds the step instead, whoever the deputy is; the absent account only follows it.
 async function stepHolders() {
-  if (!isAdmin()) return () => [];
-  const staff = (await q(sb.from('profiles').select('full_name, role, perms, building_ids').eq('active', true).neq('role', 'admin'))).filter((u) => !u.building_ids?.length);
-  return (...keys) => staff.filter((u) => keys.every((k) => perms.eff(u.role, u.perms, k))).map((u) => u.full_name);
+  const me = state.profile.id;
+  if (!isAdmin()) return (k) => { const d = depOf(me, k); return d ? [d.deputy_name] : []; };
+  const staff = (await q(sb.from('profiles').select('id, full_name, role, perms, building_ids').eq('active', true).neq('role', 'admin'))).filter((u) => !u.building_ids?.length);
+  return (...keys) => (depFor(me, keys[0]) ? [] : staff.filter((u) => !depOf(u.id, keys[0]) && keys.every((k) => perms.eff(u.role, u.perms, k) || depFor(u.id, k)))
+    .map((u) => { const d = !perms.eff(u.role, u.perms, keys[0]) && depFor(u.id, keys[0]); return d ? `${u.full_name} (${behalfText(d.principal_name)})` : u.full_name; }));
 }
 
 // Statuses that wait for this account itself: the ones it can act on, without the steps another employee holds
@@ -3175,7 +3188,7 @@ async function loadTasks() {
   const step = { submitted: 'price', returned: 'price', priced: 'approve', prop_approved: 'approve', gm_approved: 'approve', fin_approved: 'final' };
   const place = (r) => [r.warehouses ? whLabel(r.warehouses) : '', r.unit_id ? unitLabel(unitById(r.unit_id)) : ''].filter(Boolean).join(' · ');
   const inboxOf = (kind) => {
-    const st = myInbox(kind).filter((x) => kind !== 'maintenance' || !held(MAINT_STEP[x]));
+    const st = myInbox(kind).filter((x) => kind !== 'maintenance' || !isAdmin() || !held(MAINT_STEP[x]));
     if (!st.length) return [];
     const x = sb.from('purchase_requests').select(`${PR_SELECT}, purchase_request_lines(quantity,unit_price), purchase_request_events(id,from_status,to_status,created_at)`).in('status', st);
     return q(kind === 'maintenance' ? x.eq('request_type', 'maintenance') : x.or('request_type.is.null,request_type.neq.maintenance'));
@@ -3202,9 +3215,11 @@ async function loadTasks() {
     const total = prTotal(r.purchase_request_lines);
     const need = r.needed_by ? daysTo(r.needed_by) : null;
     const waited = Math.floor((Date.now() - new Date(since)) / 86400000);
-    const others = isMaint(r.request_type) ? [] : holders(CONTR_STEP[r.status]);
+    const key = (isMaint(r.request_type) ? MAINT_STEP : CONTR_STEP)[r.status];
+    const others = isMaint(r.request_type) && isAdmin() ? [] : holders(key);
+    const stand = (isAdmin() || !perms.eff(state.profile.role, state.profile.perms, key)) && depFor(uid, key);
     const wait = others.length ? `${prStatusTxt(r.status, r.request_type)}: ${others.join(t('tk_or'))}` : '';
-    add(wait ? 'watch' : step[r.status], r, { href: prPath(r.request_type, r.id), act: wait ? '' : 'panel', wait, since, need: r.needed_by, needIn: need, who: r.requester?.full_name, supplier: r.suppliers?.name,
+    add(wait ? 'watch' : step[r.status], r, { href: prPath(r.request_type, r.id), act: wait ? '' : 'panel', wait, behalf: stand ? stand.principal_name : '', since, need: r.needed_by, needIn: need, who: r.requester?.full_name, supplier: r.suppliers?.name,
       amount: total ? total - Number(r.discount || 0) : null, lines: r.purchase_request_lines.length,
       note: r.status === 'returned' ? `${t('pst_returned')}${r.last_comment ? `: ${r.last_comment}` : ''}` : '',
       level: need != null && need < 0 ? 2 : (need === 0 || waited >= TASK_LATE_DAYS) ? 1 : 0 });
@@ -3286,7 +3301,7 @@ function taskCard(x) {
   return `<a class="tk-card tk-${x.kind} lv-${x.level}" href="${esc(x.href)}" data-act-open="${esc(x.act ?? '')}">
     ${taskIco(x.kind)}
     <div class="tk-main">
-      <div class="tk-title"><strong>${esc(t(doc))} <bdi>${esc(x.number)}</bdi></strong>${rtBadge(x.rt)}<span class="badge ${when.cls}">${esc(when.txt)}</span></div>
+      <div class="tk-title"><strong>${esc(t(doc))} <bdi>${esc(x.number)}</bdi></strong>${rtBadge(x.rt)}${x.behalf ? `<span class="badge dep">${esc(behalfText(x.behalf))}</span>` : ''}<span class="badge ${when.cls}">${esc(when.txt)}</span></div>
       ${x.place ? `<div class="tk-place">${esc(x.place)}</div>` : ''}
       <div class="tk-info">${info.map(([k, v]) => `<span>${esc(t(k))}: <b>${esc(v)}</b></span>`).join('')}</div>
       ${x.wait ? `<div class="tk-note">${esc(x.wait)}</div>` : ''}
@@ -3294,6 +3309,17 @@ function taskCard(x) {
     </div>
     <div class="tk-end">${x.amount != null ? `<span class="tk-amount">${esc(money(x.amount))}</span>` : ''}
       <span class="btn ${x.kind === 'watch' ? '' : 'primary'}">${esc(t(x.kind === 'rfq' && x.ready ? 'tk_do_rfq_pick' : `tk_do_${x.kind}`))}</span></div></a>`;
+}
+
+// "you stand in for …" / "… stands in for you", now or soon
+function depBanners() {
+  const me = state.session.user.id;
+  return (state.deps ?? []).filter((d) => d.steps.length && d.to_date >= today() && [d.deputy_id, d.principal_id].includes(me)).map((d) => {
+    const mine = d.deputy_id === me; const now = depNow(d);
+    return `<div class="dep-banner ${now ? '' : 'soon'}"><span class="dep-ico" aria-hidden="true">${DEP_ICO}</span><div>
+      <strong>${esc(srFill(mine ? (now ? 'dep_you_for' : 'dep_you_for_soon') : (now ? 'dep_for_you' : 'dep_for_you_soon'), { p: mine ? d.principal_name : d.deputy_name }))}</strong>
+      <small>${esc(depSpan(d))}</small><small>${esc(depStepsText(d.steps))}</small></div></div>`;
+  }).join('');
 }
 
 async function pageMyTasks(el) {
@@ -3313,6 +3339,7 @@ async function pageMyTasks(el) {
         <div class="tk-total ${mine ? '' : 'done'}" aria-hidden="true">${mine ? num(mine, 0) : '✓'}</div>
         ${SADU}
       </section>
+      ${depBanners()}
       ${kinds.length > 1 ? `<div class="tk-tiles">${kinds.map((k) => `<button class="tk-tile tk-${k} ${state.taskKind === k ? 'on' : ''}" data-kind="${k}" aria-pressed="${state.taskKind === k}">
         ${taskIco(k)}<b>${num(tasks.filter((x) => x.kind === k).length, 0)}</b><span>${esc(t(`tk_${k}`))}</span></button>`).join('')}</div>` : ''}
       ${state.taskKind ? `<button class="btn sm tk-all" data-kind="">${esc(t('tk_show_all'))}</button>` : ''}
@@ -4353,8 +4380,8 @@ async function pageRequests(el, id, kind = 'contracting') {
     q(maint ? rfqQ.eq('request_type', 'maintenance') : rfqQ.or('request_type.is.null,request_type.neq.maintenance')),
     stepHolders(),
   ]);
-  const inbox = ownInbox(kind, holders);   // what waits for someone else stays in the open tab, with its stage
   const only = prInboxOnly(kind); // page hidden for this account: show its approval inbox only
+  const inbox = only ? myInbox(kind) : ownInbox(kind, holders);   // what waits for someone else stays in the open tab, with its stage
   const drafts = rows.filter((r) => r.status === 'draft');   // مسودات المستخدم (لا يرى غيره مسوداته)
   let tab = only ? 'inbox' : state.reqTab === 'rfq' ? 'rfq' : rows.some((r) => inbox.includes(r.status)) ? 'inbox' : 'open';
   state.reqTab = null;
@@ -4686,7 +4713,7 @@ async function pageRequestDetail(el, id) {
 
     <div class="card card-pad" style="margin-top:16px"><h3>${esc(t('approvals'))}</h3>
       <ol class="timeline">${r.purchase_request_events.map((e) => `<li class="ev-${esc(e.action)}">
-        <div><strong>${esc(t(maint && e.action === 'price' ? 'ev_mprice' : `ev_${e.action}`))}</strong> — ${esc(e.profiles?.full_name ?? '')} <span class="muted">(${esc(t(`role_${e.profiles?.role ?? 'viewer'}`))})</span></div>
+        <div><strong>${esc(t(maint && e.action === 'price' ? 'ev_mprice' : `ev_${e.action}`))}</strong> — ${esc(e.profiles?.full_name ?? '')} <span class="muted">(${esc(t(`role_${e.profiles?.role ?? 'viewer'}`))})</span>${e.on_behalf_name ? ` <span class="badge dep">${esc(behalfText(e.on_behalf_name))}</span>` : ''}</div>
         <small>${esc(dt(e.created_at, true))}</small>${e.comment ? `<div class="ev-comment">${esc(e.comment)}</div>` : ''}</li>`).join('')}</ol>
       ${['draft', 'cancelled', 'rejected'].includes(s) ? '' : `<form class="delay-form no-print" id="delay-form">
         <label class="field"><span>${esc(t('delay_note'))}</span><input name="note" maxlength="500" placeholder="${esc(t('delay_note_ph'))}"></label>
@@ -4898,7 +4925,7 @@ const docSigs = async (kind, id) => new Map((await q(sb.rpc('doc_signatures', { 
 // Approval signatures block (printed on purchase orders created from a request)
 async function approvalSignatures(requestId) {
   const [ev, rq, sigOf] = await Promise.all([
-    q(sb.from('purchase_request_events').select('action, created_at, user_id, profiles(full_name)').eq('request_id', requestId).order('id')),
+    q(sb.from('purchase_request_events').select('action, created_at, user_id, on_behalf_name, profiles(full_name)').eq('request_id', requestId).order('id')),
     q(sb.from('purchase_requests').select('request_type').eq('id', requestId).maybeSingle()).catch(() => null),
     docSigs('pr', requestId),
   ]);
@@ -4909,13 +4936,13 @@ async function approvalSignatures(requestId) {
     ['sig_gm', last('gm_approve')], ['sig_finance', last('fin_approve')], ['sig_final', last('final_approve')]];
   const lbl = (k) => t(maint && ['sig_purchasing', 'sig_final'].includes(k) ? `m${k}` : k);
   // all shown on screen; printing (before or after receiving) shows every signature that was actually given
-  return sigGrid(boxes.map(([k, e]) => ({ label: lbl(k), name: e?.profiles?.full_name, sig: sigOf.get(e?.user_id), at: e?.created_at, noPrint: !e })), true);
+  return sigGrid(boxes.map(([k, e]) => ({ label: lbl(k), name: e?.profiles?.full_name, behalf: e?.on_behalf_name, sig: sigOf.get(e?.user_id), at: e?.created_at, noPrint: !e })), true);
 }
 // fitPrint: printed boxes share the full row (columns = boxes that are printed, not all boxes)
 function sigGrid(boxes, fitPrint = false) {
   const pcols = fitPrint ? `;--sig-pcols:${Math.max(1, boxes.filter((b) => !b.noPrint).length)}` : '';
   return `<div class="sig-grid" style="--sig-cols:${boxes.length}${pcols}">${boxes.map((b) => `<div class="sig${b.noPrint ? ' no-print' : ''}">
-    <small>${esc(b.label)}</small><strong>${esc(b.name ?? '—')}</strong>
+    <small>${esc(b.label)}</small><strong>${esc(b.name ?? '—')}</strong>${b.behalf ? `<em class="sig-behalf">${esc(behalfText(b.behalf))}</em>` : ''}
     <span>${esc(b.at ? dt(b.at, true) : '')}</span>
     <div class="sig-img">${b.sig ? `<img src="${esc(b.sig)}" alt="">` : ''}</div>
     <div class="sig-line">${esc(t('signature'))}</div></div>`).join('')}</div>`;
@@ -5323,9 +5350,10 @@ async function renderDocPdf(spec) {
       const sx = rtl ? PW - (bx + bw - 14) : bx + 14;      // reading-start x inside the box
       text(sg.label, sx, y + 30, { size: 16, color: MUTED, max: bw - 28 });
       text(sg.name ?? '—', sx, y + 60, { size: 20, weight: 700, max: bw - 28 });
-      if (sg.at) text(dt(sg.at, true), sx, y + 86, { size: 15, color: MUTED, max: bw - 28 });
+      if (sg.behalf) text(behalfText(sg.behalf), sx, y + 82, { size: 15, max: bw - 28 });
+      if (sg.at) text(dt(sg.at, true), sx, y + (sg.behalf ? 101 : 86), { size: 15, color: MUTED, max: bw - 28 });
       const img = sigImgs[n];
-      if (img) { const mh = 90; const mw = bw - 40; const r = Math.min(mw / img.width, mh / img.height); ctx.drawImage(img, bx + (bw - img.width * r) / 2, y + 100 + (mh - img.height * r) / 2, img.width * r, img.height * r); }
+      if (img) { const mh = sg.behalf ? 78 : 90; const mw = bw - 40; const r = Math.min(mw / img.width, mh / img.height); ctx.drawImage(img, bx + (bw - img.width * r) / 2, y + (sg.behalf ? 112 : 100) + (mh - img.height * r) / 2, img.width * r, img.height * r); }
       ctx.setLineDash([4, 4]); ctx.strokeStyle = '#b9a77f'; ctx.beginPath(); ctx.moveTo(bx + 14, y + SH - 30); ctx.lineTo(bx + bw - 14, y + SH - 30); ctx.stroke(); ctx.setLineDash([]);
       text(sg.foot ?? t('signature'), sx, y + SH - 10, { size: 14, color: MUTED });
     });
@@ -5355,14 +5383,14 @@ async function buildPoPdf(po) {
   const sigOf = await docSigs('po', po.id);
   const maint = isMaint(po.request_type);   // نفس توقيعات الشاشة: مسؤول قسم العقار ومسؤول مشتريات الصيانة
   if (po.request_id) {
-    const ev = await q(sb.from('purchase_request_events').select('action, created_at, user_id, profiles(full_name)').eq('request_id', po.request_id).order('id'));
+    const ev = await q(sb.from('purchase_request_events').select('action, created_at, user_id, on_behalf_name, profiles(full_name)').eq('request_id', po.request_id).order('id'));
     const last = (a) => [...ev].reverse().find((e) => e.action === a);
     // only the purchasing manager's signature (final approval; pricing step if there is none);
     // a fully received order carries every signature that was given
     sigs = (po.status === 'received'
       ? [['sig_requester', last('submit')], ['sig_purchasing', last('price')], ...(maint ? [['sig_prop', last('prop_approve')]] : []), ['sig_gm', last('gm_approve')], ['sig_finance', last('fin_approve')], ['sig_final', last('final_approve')]].filter(([, e]) => e)
       : [last('final_approve') ? ['sig_final', last('final_approve')] : ['sig_purchasing', last('price')]])
-      .map(([k, e]) => ({ label: t(maint && ['sig_purchasing', 'sig_final'].includes(k) ? `m${k}` : k), name: e?.profiles?.full_name, sig: sigOf.get(e?.user_id), at: e?.created_at }));
+      .map(([k, e]) => ({ label: t(maint && ['sig_purchasing', 'sig_final'].includes(k) ? `m${k}` : k), name: e?.profiles?.full_name, behalf: e?.on_behalf_name, sig: sigOf.get(e?.user_id), at: e?.created_at }));
   } else {
     sigs = [{ label: t('sig_created'), name: po.creator?.full_name, sig: sigOf.get(po.created_by), at: po.created_at }];
     if (po.status === 'received' && po.approver) sigs.push({ label: t('sig_gm'), name: po.approver.full_name, sig: sigOf.get(po.approved_by) });
@@ -7137,6 +7165,102 @@ function permissionsDialog(u, role, save = null) {
   });
 }
 
+// ---- نائب وقت الغياب: من ينوب عن صاحب مرحلة الموافقة، من تاريخ إلى تاريخ ----
+const DEP_ICO = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="3.2"/><path d="M2.5 19c.4-3.4 2.6-5.2 5.5-5.2 1.2 0 2.3.3 3.2.9"/><circle cx="17" cy="9.5" r="2.5"/><path d="M12.5 19.5H21M18.5 17l2.5 2.5-2.5 2.5"/></svg>';
+const depDay = (v, year = false) => new Date(v).toLocaleDateString(locale(), { weekday: 'long', day: 'numeric', month: 'long', ...(year ? { year: 'numeric' } : {}), timeZone: 'Asia/Kuwait' });
+const addDays = (v, n) => { const d = new Date(v); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
+const depSpan = (d) => srFill('dep_span', { a: depDay(d.from_date), b: depDay(d.to_date) });
+const sepAr = () => (state.lang === 'ar' ? '، ' : ', ');
+const depStepsText = (keys) => PR_KINDS.map((k) => [k, DEP_STEPS[k].filter((x) => keys.includes(x))]).filter(([, l]) => l.length)
+  .map(([k, l]) => `${t(`rt_${k}`)}: ${l.map((x) => pl(permItem(x).title)).join(sepAr())}`).join(' — ');
+function depCardHtml() {
+  const list = (state.deps ?? []);
+  if (!list.length) return '';
+  return `<div class="card card-pad dep-card"><h3>${esc(t('dep_title'))}</h3>${list.map((d) => `<div class="dep-row">
+    <span class="dep-ico" aria-hidden="true">${DEP_ICO}</span>
+    <div class="dep-main"><strong>${esc(d.deputy_name)} <span class="muted">${esc(behalfText(''))}</span> ${esc(d.principal_name)}</strong>
+      <span class="badge ${depNow(d) ? 'ok' : d.steps.length ? 'info' : 'warn'}">${esc(t(depNow(d) ? 'dep_on' : d.steps.length ? 'dep_soon' : 'dep_stopped'))}</span>
+      <small>${esc(depSpan(d))}</small><small>${esc(depStepsText(d.steps) || t('dep_stopped_hint'))}</small></div>
+    <button type="button" class="btn sm" data-dep-end="${d.id}">${esc(t(depNow(d) ? 'dep_end' : 'dep_cancel'))}</button></div>`).join('')}</div>`;
+}
+function deputyDialog(users) {
+  const act = users.filter((u) => u.active);
+  const own = (u, k) => perms.eff(u.role, u.perms, k);
+  const scoped = (u) => u.role !== 'admin' && (u.building_ids ?? []).length > 0;
+  const nameOf = (u) => u.full_name || showLogin(u.email);
+  const ALL = [...DEP_STEPS.contracting, ...DEP_STEPS.maintenance];
+  // the admin can do every step, but only those no employee holds stop when the admin is away
+  const held = (k) => act.some((u) => u.role !== 'admin' && own(u, k));
+  const stepsOf = (u) => ALL.filter((k) => own(u, k) && (u.role !== 'admin' || !held(k)));
+  const bosses = act.filter((u) => !scoped(u) && stepsOf(u).length);
+  const REL = { contracting: ['view_requests', 'see_all_pr', ...DEP_STEPS.contracting], maintenance: ['view_mrequests', 'see_all_mpr', ...DEP_STEPS.maintenance] };
+  const works = (u, kind) => REL[kind].some((k) => own(u, k));
+  let on = new Set();
+  const label = (u) => `${nameOf(u)} — ${t(`role_${u.role}`)}`;
+  const kindOf = (k) => (DEP_STEPS.contracting.includes(k) ? 'contracting' : 'maintenance');
+  const get = (form, n) => act.find((u) => u.id === form[n].value);
+  return openModal({
+    title: `🤝 ${t('dep_title')}`, submitLabel: t('dep_save'),
+    body: `<p class="hint" style="margin-top:0">${esc(t('dep_hint'))}</p>
+      <label class="field req"><span>${esc(t('dep_who'))}</span><select name="boss" required>${options(bosses, { label, empty: t('dep_pick') })}</select></label>
+      <label class="field req"><span>${esc(t('dep_by'))}</span><select name="dep" required></select></label>
+      <div class="form-grid"><label class="field req"><span>${esc(t('dep_from'))}</span><input type="date" name="from" required min="${today()}" value="${today()}"></label>
+        <label class="field req"><span>${esc(t('dep_to'))}</span><input type="date" name="to" required min="${today()}"></label></div>
+      <div class="dep-back" data-back-note hidden></div>
+      <div class="px dep-steps"></div>`,
+    onOpen: (form) => {
+      const fillDeps = () => {
+        const cur = form.dep.value;
+        form.dep.innerHTML = options(act.filter((u) => u.id !== form.boss.value && !scoped(u)), { label, empty: t('dep_pick'), selected: cur });
+      };
+      const span = () => {
+        const { from, to } = form; to.min = from.value > today() ? from.value : today();
+        const ok = from.value && to.value && to.value >= from.value;
+        const box = $('[data-back-note]', form); box.hidden = !ok;
+        if (ok) box.innerHTML = `<span aria-hidden="true">↩️</span> ${esc(srFill('dep_back', { n: countText('dep_days', Math.round((new Date(to.value) - new Date(from.value)) / 86400000) + 1), d: depDay(addDays(to.value, 1), true) }))}`;
+      };
+      const draw = () => {
+        const b = get(form, 'boss'); const d = get(form, 'dep');
+        $('.dep-steps', form).innerHTML = !b || !d ? '' : PR_KINDS.map((kind) => {
+          const list = stepsOf(b).filter((k) => kindOf(k) === kind);
+          if (!list.length) return '';
+          const picked = list.filter((k) => on.has(k));
+          const out = !works(d, kind);
+          const also = DEP_STEPS[kind].filter((k) => !list.includes(k) && own(d, k) && d.role !== 'admin');
+          const kt = t(`dep_k_${kind}`);
+          return `<h4>${esc(t(`rt_${kind}`))}</h4>${list.map((k) => `<button type="button" class="px-item ${on.has(k) ? 'on' : ''}" role="switch" aria-checked="${on.has(k)}" data-sw="${k}">
+            <span class="px-txt"><strong>${esc(pl(permItem(k).title))}</strong></span><span class="px-sw" aria-hidden="true"><i></i></span></button>`).join('')}
+            ${out ? `<div class="notice ${picked.length ? 'danger' : ''}">${esc(srFill(picked.length ? 'dep_cross_on' : 'dep_cross_off', { d: nameOf(d), k: kt }))}</div>`
+              : picked.length && also.length ? `<div class="notice">${esc(srFill('dep_two', { d: nameOf(d), s: also.map((k) => pl(permItem(k).title)).join(sepAr()) }))}</div>` : ''}
+            ${picked.length < list.length && !out ? `<p class="px-note">${esc(srFill('dep_rest', { p: nameOf(b) }))}</p>` : ''}`;
+        }).join('');
+      };
+      // every step moves to the deputy, except the side they do not work on: that one the admin turns on by hand
+      const pick = () => { const b = get(form, 'boss'); const d = get(form, 'dep'); on = new Set(b && d ? stepsOf(b).filter((k) => works(d, kindOf(k))) : []); draw(); };
+      form.boss.addEventListener('change', () => { fillDeps(); pick(); });
+      form.dep.addEventListener('change', pick);
+      form.from.addEventListener('change', span); form.to.addEventListener('change', span);
+      $('.dep-steps', form).addEventListener('click', (e) => {
+        const b = e.target.closest('[data-sw]'); if (!b) return;
+        const k = b.dataset.sw; if (!on.delete(k)) on.add(k);
+        draw(); $(`[data-sw="${k}"]`, form).focus({ preventScroll: true });
+      });
+      fillDeps();
+    },
+    onSubmit: async (form) => {
+      const b = get(form, 'boss'); const d = get(form, 'dep');
+      if (!on.size) { toast(t('err_DEPUTY_KEYS'), true); return false; }
+      if (form.to.value < form.from.value) { toast(t('err_DEPUTY_DATES'), true); return false; }
+      const cross = PR_KINDS.filter((kind) => !works(d, kind) && [...on].some((k) => kindOf(k) === kind));
+      if (cross.length && !await openModal({ stack: true, title: srFill('dep_cross_ask', { d: nameOf(d), k: cross.map((k) => t(`dep_k_${k}`)).join(t('tk_or')) }),
+        body: `<p>${esc(srFill('dep_cross_why', { d: nameOf(d) }))}</p>`, submitLabel: t('dep_cross_yes'), onSubmit: async () => true })) return false;
+      await q(sb.rpc('set_deputy', { p_principal: b.id, p_deputy: d.id, p_keys: [...on], p_from: form.from.value, p_to: form.to.value, p_cross: cross.length > 0 }));
+      toast(srFill('dep_done', { d: nameOf(d), p: nameOf(b) }));
+      return true;
+    },
+  });
+}
+
 // ---- الصلاحيات المقترحة (table perm_proposals, supabase/perm_proposals.sql) ----
 // A proposal changes nothing until the admin reviews it here and presses «تطبيق»
 // own: an account tied to plots — every one of these is limited to its plots by the database
@@ -7244,13 +7368,16 @@ function fitUsers(el) {
 }
 async function pageUsers(el) {
   if (!can('users')) { location.hash = '#/dashboard'; return; }
+  await loadDeps().catch(() => {});
   const [rows, sigRows] = await Promise.all([q(sb.from('profiles').select('*').order('created_at')), q(sb.from('profile_signatures').select('user_id, signature'))]);
   rows.forEach((u) => { u.signature = sigRows.find((x) => x.user_id === u.id)?.signature ?? null; });
   const onlineCount = (list) => list.filter((u) => u.active && (u.id === state.session.user.id || (u.last_seen_at && Date.now() - new Date(u.last_seen_at).getTime() < ONLINE_MS))).length;
   el.innerHTML = `
     <div class="page-head"><h1>${esc(t('users'))}</h1><span class="presence on big" id="online-count"><i></i>${esc(t('online_count'))}: ${onlineCount(rows)}</span>
       ${state.profile.role === 'admin' ? `<button class="btn" id="domains">🌐 ${esc(t('allowed_domains'))}</button>
-        <button class="btn" id="perm-props">✅ ${esc(t('pp_title'))}</button>` : ''}</div>
+        <button class="btn" id="perm-props">✅ ${esc(t('pp_title'))}</button>
+        <button class="btn primary" id="dep-add">🤝 ${esc(t('dep_title'))}</button>` : ''}</div>
+    ${state.profile.role === 'admin' ? depCardHtml() : ''}
     <div class="card"><div class="table-wrap users-wrap"><table class="users-tbl users-main"><thead><tr>
       <th>${esc(t('presence'))}</th><th>${esc(t('full_name'))}</th><th>${esc(t('email'))}</th><th>${esc(t('grg_dir'))}</th><th>${esc(t('whatsapp'))}</th><th>${esc(t('role'))}</th><th>${esc(t('active'))}</th><th>${esc(t('permissions'))}</th><th>${esc(t('signature'))}</th><th>${esc(t('date'))}</th><th></th>
     </tr></thead><tbody>
@@ -7294,6 +7421,12 @@ async function pageUsers(el) {
     grgSyncUsers(el, rows, true);
   }, GRG_REFRESH_MS);
   $('#domains', el)?.addEventListener('click', () => domainsDialog());
+  $('#dep-add', el)?.addEventListener('click', async () => { if (await deputyDialog(rows)) depsChanged(); });
+  $$('[data-dep-end]', el).forEach((b) => { b.onclick = async () => {
+    const d = state.deps.find((x) => String(x.id) === b.dataset.depEnd);
+    if (!d || !await confirmBox(srFill(depNow(d) ? 'dep_end_ask' : 'dep_cancel_ask', { d: d.deputy_name, p: d.principal_name }))) return;
+    try { await q(sb.rpc('end_deputy', { p_id: d.id })); toast(t('dep_ended')); await depsChanged(); } catch (e) { toast(errMsg(e), true); }
+  }; });
   $('#perm-props', el)?.addEventListener('click', async () => {
     try { if (await permProposalsDialog()) route(); } catch (e) { toast(errMsg(e), true); }
   });
@@ -7456,7 +7589,7 @@ async function grgSyncUsers(el, rows, force = false) {
 //  Rows are written by the database trigger public.audit_row() (supabase/audit_log.sql)
 // =====================================================================
 const AUDIT_TABLES = ['purchase_requests', 'purchase_request_lines', 'purchase_orders', 'purchase_order_lines', 'purchase_returns', 'purchase_return_lines', 'rfqs', 'rfq_lines', 'rfq_suppliers', 'rfq_quotes',
-  'stock_movements', 'items', 'item_cost_store', 'categories', 'warehouses', 'buildings', 'building_budgets', 'building_units', 'unit_warranties', 'unit_items', 'suppliers', 'supplier_items', 'supplier_ledger', 'profiles', 'allowed_domains'];
+  'stock_movements', 'items', 'item_cost_store', 'categories', 'warehouses', 'buildings', 'building_budgets', 'building_units', 'unit_warranties', 'unit_items', 'suppliers', 'supplier_items', 'supplier_ledger', 'profiles', 'deputies', 'allowed_domains'];
 const auditTable = (k) => t(`au_t_${k}`);
 const auditBadge = (a) => `<span class="badge ${{ insert: 'ok', update: 'info', delete: 'danger' }[a] ?? ''}">${esc(t(`au_${a}`))}</span>`;
 const auditField = (k) => (dict[state.lang][`au_f_${k}`] ? t(`au_f_${k}`) : t(k));
@@ -7711,7 +7844,7 @@ function signatureDialog(profile) {
 //  Notifications (الإشعارات): bell, live updates, device alerts
 // =====================================================================
 const notif = { list: [], unread: 0, channel: null, timer: null, open: false };
-const NOTIF_ICON = { pr_submitted: '📝', pr_priced: '⏳', pr_approved: '✅', pr_returned: '↩️', pr_rejected: '⛔', po_issued: '🧾', po_received: '📦', po_shortage: '⚠️', rfq_quote: '💰', low_stock: '⚠️', pr_remind: '⏰', budget_near: '💰', budget_over: '⚠️', budget_pr: '⚠️', invoice_due: '💳' };
+const NOTIF_ICON = { deputy: '🤝', pr_submitted: '📝', pr_priced: '⏳', pr_approved: '✅', pr_returned: '↩️', pr_rejected: '⛔', po_issued: '🧾', po_received: '📦', po_shortage: '⚠️', rfq_quote: '💰', low_stock: '⚠️', pr_remind: '⏰', budget_near: '💰', budget_over: '⚠️', budget_pr: '⚠️', invoice_due: '💳' };
 const nTitle = (n) => (state.lang === 'ar' ? n.title_ar : n.title_en || n.title_ar);
 function timeAgo(v) {
   const sec = Math.round((Date.now() - new Date(v).getTime()) / 1000);
@@ -7855,6 +7988,12 @@ async function showDeviceNotification(n) {
 
 // عرض سعر جديد وصفحة الطلب مفتوحة: تظهر الأسعار فوراً (إذا لم تكن نافذة مفتوحة فوقها)
 const rfqLive = (n) => { if (n.kind === 'rfq_quote' && location.hash === n.link && !$('.modal-back')) route(); };
+// a deputy was set or ended: the steps this account holds changed, so the menu and the open page are drawn again (unless a window is open)
+async function depsChanged() {
+  try { await loadDeps(); } catch { return; }
+  if ($('.modal-back')) return;
+  renderLayout(); route();
+}
 function onNewNotification(n) {
   if (notif.list.some((x) => x.id === n.id)) return;
   notif.list.unshift(n);
@@ -7862,7 +8001,7 @@ function onNewNotification(n) {
   if (!n.read_at) notif.unread += 1;
   updateBell();
   rfqLive(n);
-  tasksChanged();
+  if (n.kind === 'deputy') depsChanged(); else tasksChanged();
   if (document.hidden) showDeviceNotification(n);
   else toast(`${NOTIF_ICON[n.kind] || '🔔'} ${nTitle(n)}${n.body ? ` — ${n.body}` : ''}`);
 }
@@ -7885,6 +8024,7 @@ function startNotifications() {
       if ((unread || 0) !== notif.unread) {
         const before = new Set(notif.list.map((x) => x.id));
         await loadNotifications();
+        if (notif.list.some((x) => !before.has(x.id) && x.kind === 'deputy')) await depsChanged();
         notif.list.filter((x) => !before.has(x.id) && !x.read_at).slice(0, 3).reverse()
           .forEach((x) => { rfqLive(x); if (document.hidden) showDeviceNotification(x); });
         tasksChanged();
