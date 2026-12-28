@@ -1550,6 +1550,42 @@ html[data-theme="dark"] .tk-card { color: var(--text); }
   .tk-end .btn { flex: 1; }
 }
 
+/* دفعة واحدة لعدة أوامر */
+.bp h3 { margin: 0; font-size: calc(15px * var(--fs, 1)); }
+.bp, .bp > div:not([hidden]) { display: grid; gap: 12px; }
+.bp > div[hidden] { display: none; }
+.bp-sups { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 10px; max-height: 236px; overflow-y: auto; padding: 3px; }
+.bp-sup, .bp-order { position: relative; border: 1px solid var(--border); border-radius: 14px; background: var(--surface); cursor: pointer; }
+.bp-sup { display: grid; grid-template-columns: 1fr auto; align-items: end; gap: 6px 10px; padding: 12px 14px; }
+.bp-sup input { position: absolute; opacity: 0; pointer-events: none; }
+.bp-sup b { grid-column: 1 / -1; overflow-wrap: anywhere; }
+.bp-sup span { color: var(--muted); font-size: calc(13px * var(--fs, 1)); }
+.bp-sup strong, .bp-order > strong, .bp-sum strong { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.bp-sup:hover, .bp-order:hover { border-color: var(--primary); }
+.bp-sup:has(:checked), .bp-order:has(:checked) { border-color: var(--primary); box-shadow: 0 0 0 1px var(--primary); background: color-mix(in srgb, var(--primary) 8%, var(--surface)); }
+.bp-sup:has(:focus-visible), .bp-order:has(:focus-visible) { outline: 3px solid color-mix(in srgb, var(--primary) 45%, transparent); outline-offset: 1px; }
+.bp .bp-left { margin: 0; }
+.bp-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 4px; }
+.bp-all { display: inline-flex; align-items: center; gap: 8px; font-weight: 700; cursor: pointer; }
+.bp-orders { display: grid; gap: 8px; }
+.bp-order { display: flex; align-items: center; gap: 14px; padding: 11px 14px; }
+.bp-order input, .bp-all input { flex: none; width: 20px; height: 20px; margin: 0; accent-color: var(--primary); }
+.bp-main { flex: 1; min-width: 0; display: grid; gap: 4px; }
+.bp-top { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
+.bp-main small { color: var(--muted); overflow-wrap: anywhere; }
+.bp-order > strong { font-size: calc(15.5px * var(--fs, 1)); }
+.bp-sum { flex: 1; display: flex; align-items: baseline; gap: 10px; color: var(--muted); }
+.bp-sum strong { color: var(--text); font-size: calc(19px * var(--fs, 1)); }
+.bp-open { justify-self: start; }
+.bp-mate { white-space: nowrap; }
+@media (max-width: 760px) {
+  .bp-sups { grid-template-columns: 1fr; }
+  .bp-order { flex-wrap: wrap; gap: 8px 12px; }
+  .bp-order > strong { flex-basis: 100%; padding-inline-start: 32px; }
+  .modal-foot:has(.bp-sum) { flex-wrap: wrap; }
+  .bp-sum { flex-basis: 100%; justify-content: space-between; }
+}
+
 /* نائب وقت الغياب */
 .badge.dep { background: #ece6f7; color: #573b93; white-space: normal; }
 html[data-theme="dark"] .badge.dep { background: #322a4a; color: #c9b8f5; }
