@@ -1491,9 +1491,9 @@ html[data-theme="dark"] :is(.sr-opt, .sr-hint).our { color: #7fd4a1; } html[data
 .nav a[data-nav="mytasks"]:has(.nav-count:not([hidden]))::after { display: none; }   /* العدد مكان النقطة الخضراء */
 .tk { --k: var(--primary); display: grid; gap: 18px; max-width: 1180px; margin-inline: auto; }
 .tk-approve { --k: #1f7a4d; } .tk-price { --k: #a8701a; } .tk-final { --k: #0b3a75; } .tk-send { --k: #2b7f9a; }
-.tk-receive { --k: #a85a24; } .tk-pay { --k: #b3263a; } .tk-rfq { --k: #6d55a8; } .tk-draft { --k: #66738a; }
+.tk-receive { --k: #a85a24; } .tk-pay { --k: #b3263a; } .tk-rfq { --k: #6d55a8; } .tk-draft { --k: #66738a; } .tk-watch { --k: #4a6285; }
 html[data-theme="dark"] .tk-approve { --k: #5cc490; } html[data-theme="dark"] .tk-price { --k: #e0ab55; } html[data-theme="dark"] .tk-final { --k: #7fb0f0; } html[data-theme="dark"] .tk-send { --k: #6cc3dd; }
-html[data-theme="dark"] .tk-receive { --k: #e39a66; } html[data-theme="dark"] .tk-pay { --k: #f0808f; } html[data-theme="dark"] .tk-rfq { --k: #b3a0e8; } html[data-theme="dark"] .tk-draft { --k: #a9b5c8; }
+html[data-theme="dark"] .tk-receive { --k: #e39a66; } html[data-theme="dark"] .tk-pay { --k: #f0808f; } html[data-theme="dark"] .tk-rfq { --k: #b3a0e8; } html[data-theme="dark"] .tk-draft { --k: #a9b5c8; } html[data-theme="dark"] .tk-watch { --k: #9db6da; }
 
 .tk-hero { position: relative; overflow: hidden; display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 24px 28px 36px; border-radius: 18px; color: #fff;
   background: linear-gradient(120deg, var(--sidebar), var(--sidebar-2, var(--brand-navy))); box-shadow: 0 16px 26px -16px rgba(3, 35, 74, .7); }
