@@ -3165,6 +3165,9 @@ async function stepHolders() {
   return (...keys) => staff.filter((u) => keys.every((k) => perms.eff(u.role, u.perms, k))).map((u) => u.full_name);
 }
 
+// Statuses that wait for this account itself: the ones it can act on, without the steps another employee holds
+const ownInbox = (kind, holders) => myInbox(kind).filter((x) => !holders((kind === 'maintenance' ? MAINT_STEP : CONTR_STEP)[x]).length);
+
 async function loadTasks() {
   const uid = state.session.user.id;
   const holders = await stepHolders();
@@ -3508,10 +3511,12 @@ async function pageDashboard(el) {
     q(sb.from('v_item_totals').select('*').eq('active', true)),
     q(sb.from('v_stock').select('warehouse_id, stock_value')),
     q(sb.from('purchase_orders').select('id', { count: 'exact', head: true }).in('status', ['draft', 'approved', 'sent', 'partially_received'])),
-    Promise.all([
-      myInbox().length ? q(sb.from('purchase_requests').select('id', { count: 'exact', head: true }).in('status', myInbox()).or('request_type.is.null,request_type.neq.maintenance')) : 0,
-      myInbox('maintenance').length ? q(sb.from('purchase_requests').select('id', { count: 'exact', head: true }).in('status', myInbox('maintenance')).eq('request_type', 'maintenance')) : 0,
-    ]),
+    stepHolders().then((holders) => Promise.all(PR_KINDS.map((kind) => {
+      const st = ownInbox(kind, holders);
+      if (!st.length) return 0;
+      const x = sb.from('purchase_requests').select('id', { count: 'exact', head: true }).in('status', st);
+      return q(kind === 'maintenance' ? x.eq('request_type', 'maintenance') : x.or('request_type.is.null,request_type.neq.maintenance'));
+    }))),
     q(sb.from('stock_movements').select('*, items(sku,name_ar,name_en,unit), warehouses(code,name_ar,name_en)').order('created_at', { ascending: false }).limit(8)),
     canView('orders') ? safe(q(sb.from('purchase_orders').select('supplier_id, warehouse_id, discount, purchase_order_lines(quantity,unit_price)').not('status', 'in', '(draft,cancelled)')), []) : Promise.resolve([]),
     canBalance() ? safe(supplierEntries(), []) : Promise.resolve([]),
