@@ -215,8 +215,10 @@ const itemLabel = (i) => `${i.sku} — ${nm(i)}`;
 // ---- Request type (نوع الطلب): صيانة / مقاولات ----
 const REQ_TYPES = ['maintenance', 'contracting'];
 const rtBadge = (v) => (v ? `<span class="badge rt-${v}">${esc(t(`rt_${v}`))}</span>` : '');
+// accounts closed off from contracting requests work on maintenance orders only (same as public.contracting_ok in the database)
+const canContracting = () => ['view_requests', 'see_all_pr', 'price', 'gm', 'finance', 'price_final'].some((k) => can(k));
 const reqTypeField = (v, req = true) => `<label class="field ${req ? 'req' : ''}"><span>${esc(t('req_type'))}</span>
-  <select name="request_type" ${req ? 'required' : ''}><option value="">—</option>${REQ_TYPES.map((x) => `<option value="${x}" ${x === v ? 'selected' : ''}>${esc(t(`rt_${x}`))}</option>`).join('')}</select></label>`;
+  <select name="request_type" ${req ? 'required' : ''}><option value="">—</option>${REQ_TYPES.filter((x) => x === v || x === 'maintenance' || canContracting()).map((x) => `<option value="${x}" ${x === v ? 'selected' : ''}>${esc(t(`rt_${x}`))}</option>`).join('')}</select></label>`;
 
 // ---- Supplier invoice (فاتورة المورد): number + file in the private "invoices" bucket ----
 const INV_MAX = 10 * 1024 * 1024;
@@ -5009,7 +5011,7 @@ function orderForm(po = null, preset = {}) {
         <label class="field req"><span>${esc(t('supplier'))}</span><select name="supplier_id" required>${supOptions(activeS(), po?.supplier_id)}</select></label>
         <label class="field req"><span>${esc(t('warehouse'))}</span><select name="warehouse_id" required ${recvd ? 'disabled' : ''}>${whOptions({ selected: po?.warehouse_id ?? preset.warehouse_id, empty: '—' })}</select></label>
         ${unitFieldHtml()}
-        ${reqTypeField(po?.request_type ?? preset.request_type ?? '', !po?.request_id)}
+        ${reqTypeField(po?.request_type ?? preset.request_type ?? (canContracting() ? '' : 'maintenance'), !po?.request_id)}
         <label class="field req"><span>${esc(t('order_date'))}</span><input type="date" name="order_date" value="${esc(po?.order_date ?? today())}" required></label>
         <label class="field full"><span>${esc(t('notes'))}</span><input name="notes" value="${esc(po?.notes ?? '')}"></label></div>
       ${canDoc(po?.request_type, 'invoice') ? invoiceFieldsHtml(po ?? {}) : ''}
