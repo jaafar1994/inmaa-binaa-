@@ -110,6 +110,7 @@ export const SUPABASE_ANON_KEY = 'eyJhbGciOi...';
 ```
 index.html
 css/styles.css
+css/real.css      ← الشكل العام: الألوان المسطّحة والقائمة والأزرار (بعد styles.css)
 css/fit.css       ← المقاسات والمسافات: كل جدول يظهر كاملاً حسب عرض الشاشة (مع fitTables في app.js)
 js/config.js      ← إعدادات الاتصال واسم الشركة والشعار والعملة
 assets/           ← ملفات الشعار وأيقونات التطبيق

@@ -1374,7 +1374,7 @@ function toggleLang() {
 //  الإعدادات: الوضع، اللون، حجم الخط (تُحفظ على هذا الجهاز)
 // =====================================================================
 const THEMES = [
-  { k: 'default', sw: ['#04284f', '#f4eee2', '#0b3a75'] },
+  { k: 'default', sw: ['#04284f', '#e8e9e7', '#0b3a75'] },
   { k: 'light', sw: ['#04284f', '#f2f4f7', '#0b3a75'] },
   { k: 'dark', sw: ['#0b1320', '#0f1621', '#3b82d6'] },
 ];
@@ -1654,7 +1654,7 @@ async function route() {
   if (sc) sc.hidden = page === 'dashboard';
   const el = $('#content');
   if (!el) return;
-  el.innerHTML = `<div class="page-loader"><div class="logo-loader" role="status" aria-label="${esc(t('loading'))}"><span class="ll-ring"></span><span class="ll-glow"></span><img src="assets/logo-mark.svg" alt=""><span class="ll-shine"></span></div><span class="ll-bar"></span></div>`;
+  el.innerHTML = `<div class="page-loader"><div class="logo-loader" role="status" aria-label="${esc(t('loading'))}"><img src="assets/logo-mark.svg" alt=""></div><span class="ll-bar"></span></div>`;
   try {
     await ROUTES[page](el, id);
   } catch (e) {
@@ -3508,7 +3508,7 @@ function dashValDonut(rows0, n = 6) {
   const total = list.reduce((x, r) => x + r.v, 0);
   const R = 42, C = 2 * Math.PI * R, gap = list.length > 1 ? 2.2 : 0;
   let off = 0;
-  const parts = list.map((r, i) => ({ ...r, color: r.muted ? '#b5ab98' : COLORS[i % COLORS.length], pct: Math.round((r.v / total) * 100) }));
+  const parts = list.map((r, i) => ({ ...r, color: r.muted ? '#a3a9ad' : COLORS[i % COLORS.length], pct: Math.round((r.v / total) * 100) }));
   const tip = (p) => `${p.label}: ${money(p.v)}${SEP()}${num(p.n, 0)} ${t('dash_orders_n')} (${p.pct}%)`;
   const segs = parts.map((p) => {
     const len = (p.v / total) * C;
@@ -3528,10 +3528,9 @@ function dashValCols(rows0, n = 6) {
   const rows = rows0.filter((r) => r.v > 0).sort((a, b) => b.v - a.v);
   if (!rows.length) return `<div class="empty">${esc(t('no_data'))}</div>`;
   const list = rows.length <= n + 1 ? rows : [...rows.slice(0, n), { label: `${t('dash_others')} (${rows.length - n})`, v: rows.slice(n).reduce((x, r) => x + r.v, 0), n: rows.slice(n).reduce((x, r) => x + r.n, 0), muted: true }];
-  const COLORS = ['#0b3a75', '#1f6fbf', '#3f9be0', '#b8903f', '#007a3d', '#8a5cc2', '#ce1126'];
   const total = list.reduce((x, r) => x + r.v, 0);
   const max = Math.max(...list.map((r) => r.v));
-  const parts = list.map((r, i) => ({ ...r, color: r.muted ? '#b5ab98' : COLORS[i % COLORS.length], pct: Math.round((r.v / total) * 100) }));
+  const parts = list.map((r) => ({ ...r, color: r.muted ? '#a3a9ad' : 'var(--primary)', pct: Math.round((r.v / total) * 100) }));
   const tip = (p) => `${p.label}: ${money(p.v)}${SEP()}${num(p.n, 0)} ${t('dash_orders_n')} (${p.pct}%)`;
   return `<div class="val-cols">
     <div class="vc-plot">${parts.map((p) => `<div class="vc-col" ${p.href ? `onclick="location.hash='${esc(p.href)}'" style="cursor:pointer"` : ''} data-tip="${esc(tip(p))}">
@@ -3593,39 +3592,6 @@ function dashTips(el) {
   el.addEventListener('pointerdown', show);
   el.addEventListener('pointerleave', hide);
   window.addEventListener('hashchange', hide, { once: true });
-}
-
-// Light 3D touch: cards lean toward the mouse with a moving glare, and the hero's towers and logo shift
-// with depth. Mouse only (phones and tablets keep a press effect from CSS), and off when the device asks
-// for reduced motion. One animation frame per move, transforms only, so the page stays light.
-function dashTilt(el) {
-  if (!matchMedia('(hover: hover) and (pointer: fine)').matches || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-  let cur = null, ev = null, raf = 0;
-  const VARS = ['--rx', '--ry', '--gx', '--gy', '--px', '--py'];
-  const leave = (c) => { c.classList.remove('tilting'); VARS.forEach((v) => c.style.removeProperty(v)); };
-  const paint = () => {
-    raf = 0;
-    if (!cur || !ev) return;
-    const r = cur.getBoundingClientRect();
-    const x = Math.min(1, Math.max(0, (ev.clientX - r.left) / r.width)), y = Math.min(1, Math.max(0, (ev.clientY - r.top) / r.height));
-    // small cards lean more than wide chart cards, so the wide ones don't swing far at their edges
-    const max = cur.classList.contains('kpi') ? 8 : cur.classList.contains('hero') ? 1.6 : Math.max(1.2, Math.min(3.5, 1400 / r.width));
-    const s = cur.style;
-    s.setProperty('--rx', `${((0.5 - y) * max).toFixed(2)}deg`);
-    s.setProperty('--ry', `${((x - 0.5) * max).toFixed(2)}deg`);
-    s.setProperty('--gx', `${(x * 100).toFixed(1)}%`);
-    s.setProperty('--gy', `${(y * 100).toFixed(1)}%`);
-    s.setProperty('--px', (x - 0.5).toFixed(3));
-    s.setProperty('--py', (y - 0.5).toFixed(3));
-  };
-  el.addEventListener('pointermove', (e) => {
-    if (e.pointerType !== 'mouse') return;
-    const c = e.target.closest?.('.tilt, .hero-3d');
-    if (c !== cur) { if (cur) leave(cur); cur = c && el.contains(c) ? c : null; cur?.classList.add('tilting'); }
-    ev = e;
-    if (cur && !raf) raf = requestAnimationFrame(paint);
-  });
-  el.addEventListener('pointerleave', () => { if (cur) leave(cur); cur = null; });
 }
 
 async function pageDashboard(el) {
@@ -3705,13 +3671,13 @@ async function pageDashboard(el) {
   const bldCount = topCount(blds.filter((b) => b.warehouse_id).map((b) => ({ label: `${b.code} - ${nm(b)}`, v: prByWh.get(b.warehouse_id) || 0, href: canView('buildings') ? `#/buildings/${b.id}` : '' })), 'dash_requests_n');
   const bldStock = topN(blds.filter((b) => b.warehouse_id).map((b) => ({ label: `${b.code} - ${nm(b)}`, v: valOf([b.warehouse_id]), href: canView('buildings') ? `#/buildings/${b.id}` : '' })), 8);
 
-  const kpi = (k, label, value, href, extra = '') => `<${href ? `a href="${href}"` : 'div'} class="card kpi kpi-${k} tilt ${extra}">${dashIco(k)}
+  const kpi = (k, label, value, href, extra = '') => `<${href ? `a href="${href}"` : 'div'} class="card kpi kpi-${k} ${extra}">${dashIco(k)}
       <div class="kpi-body"><div class="label">${esc(label)}</div><div class="value">${value}</div></div></${href ? 'a' : 'div'}>`;
 
   el.innerHTML = `<div class="dash">
-    <section class="hero hero-3d">
+    <section class="hero">
       <div class="hero-text">
-        <div class="hero-date"><span id="hero-day">${esc(heroDay())}</span><span class="hero-sep">•</span><span class="hero-clock" id="hero-clock">${esc(heroTime())}</span></div>
+        <div class="hero-date"><span id="hero-day">${esc(heroDay())}</span> <span class="hero-clock" id="hero-clock">${esc(heroTime())}</span></div>
         <h1><span id="hero-greet">${esc(greeting())}</span>${state.lang === 'ar' ? '،' : ','} ${esc(state.profile.full_name || '')}</h1>
         <p>${esc(t('hero_sub'))}</p>
       </div>
@@ -3725,22 +3691,21 @@ async function pageDashboard(el) {
       ${kpi('pr', t('kpi_pending_pr'), num(pendingPR[0] + pendingPR[1], 0), !pendingPR[0] && pendingPR[1] ? '#/mrequests' : '#/requests')}
     </div>
     ${showBal ? `<div class="grid dash-row dash-row-a">
-      <div class="card card-pad dash-card tilt">
+      <div class="card card-pad dash-card">
         <div class="dash-head"><div><h3>${esc(t('dash_sup_title'))}</h3><small class="dash-sub">${esc(t('dash_sup_bal_sub')).replace(esc(t('ss_our_col')), `<em class="bal-w our">${esc(t('ss_our_col'))}</em>`).replace(esc(t('ss_due_col')), `<em class="bal-w due">${esc(t('ss_due_col'))}</em>`)}</small></div></div>
         <div id="sup-chart">${dashBalDonut(balRows, money)}</div>
       </div>
     </div>` : ''}
     ${showSpend || canView('requests') ? `<div class="grid dash-row dash-row-c">
-      ${showSpend ? `<div class="card card-pad dash-card tilt"><div class="dash-head"><div><h3>${esc(t('dash_top_sup'))}</h3><small class="dash-sub">${esc(t('dash_top_val_sub'))}</small></div></div>
+      ${showSpend ? `<div class="card card-pad dash-card"><div class="dash-head"><div><h3>${esc(t('dash_top_sup'))}</h3><small class="dash-sub">${esc(t('dash_top_val_sub'))}</small></div></div>
         ${dashValCols(supVal)}</div>` : ''}
-      ${showSpend ? `<div class="card card-pad dash-card tilt"><div class="dash-head"><div><h3>${esc(t('dash_top_bld'))}</h3><small class="dash-sub">${esc(t('dash_top_val_sub'))}</small></div></div>
-        ${dashValCols(bldVal)}</div>` : canView('requests') ? `<div class="card card-pad dash-card tilt"><div class="dash-head"><div><h3>${esc(t('dash_top_bld'))}</h3><small class="dash-sub">${esc(t('dash_top_bld_sub'))}</small></div></div>
+      ${showSpend ? `<div class="card card-pad dash-card"><div class="dash-head"><div><h3>${esc(t('dash_top_bld'))}</h3><small class="dash-sub">${esc(t('dash_top_val_sub'))}</small></div></div>
+        ${dashValCols(bldVal)}</div>` : canView('requests') ? `<div class="card card-pad dash-card"><div class="dash-head"><div><h3>${esc(t('dash_top_bld'))}</h3><small class="dash-sub">${esc(t('dash_top_bld_sub'))}</small></div></div>
         ${dashBars(bldCount, { fmt: (v) => num(v, 0) })}</div>` : ''}
     </div>` : ''}
   </div>`;
 
   dashTips(el);
-  dashTilt(el);
   startHeroClock();
 }
 
@@ -5293,9 +5258,9 @@ function startSideClock() {
 
 async function renderDocPdf(spec) {
   const rtl = state.lang === 'ar';
-  const F = rtl ? '"Tajawal", "Noto Kufi Arabic", "Segoe UI", Tahoma, sans-serif' : '"Tajawal", "Segoe UI", Arial, sans-serif';
-  const FB = rtl ? '"Noto Kufi Arabic", "Tajawal", "Segoe UI", Tahoma, sans-serif' : F;
-  try { await Promise.all(['500 20px "Tajawal"', '700 20px "Tajawal"', '700 20px "Noto Kufi Arabic"'].map((f) => document.fonts.load(f))); } catch { /* fonts optional */ }
+  const F = '"Almarai", "Segoe UI", Tahoma, Arial, sans-serif';
+  const FB = F;
+  try { await Promise.all(['400 20px "Almarai"', '700 20px "Almarai"', '800 20px "Almarai"'].map((f) => document.fonts.load(f))); } catch { /* fonts optional */ }
   const NAVY = '#0b3a75'; const INK = '#1d2433'; const MUTED = '#6b7280'; const LINE = '#d9cdb4'; const SAND = '#f4ede0';
   const [PW, PH] = spec.landscape ? [PDF_H, PDF_W] : [PDF_W, PDF_H];   // تقرير أعمدته كثيرة: صفحة بالعرض
   const M = 70; const CW = PW - M * 2;
@@ -6680,7 +6645,7 @@ async function pageReports(el, tab = 'valuation') {
     const card = (cls, title, center, segs, rule, facts) => {
       let at = 0;
       const arcs = segs.map(([k, v]) => { const x = v > 0 ? `<circle class="val ${k}" cx="60" cy="60" r="51" pathLength="100" stroke-dasharray="${Math.min(100, v)} 100" stroke-dashoffset="${-at}"/>` : ''; at += v || 0; return x; }).join('');
-      return `<section class="perf-card tilt ${cls}" data-perf="${cls}">
+      return `<section class="perf-card ${cls}" data-perf="${cls}">
         <div class="perf-ring" role="img" aria-label="${esc(`${title}: ${center.join(' ')}`)}">
           <svg viewBox="0 0 120 120" aria-hidden="true"><circle class="trk" cx="60" cy="60" r="51" pathLength="100"/>${arcs}</svg>
           <div><strong dir="ltr">${esc(center[0])}</strong>${center[1] ? `<small>${esc(center[1])}</small>` : ''}</div></div>
@@ -6755,7 +6720,6 @@ async function pageReports(el, tab = 'valuation') {
       });
     };
     $$('.perf-card', el).forEach((c) => { c.onclick = (e) => openPerf(c.dataset.perf, e.target.closest('[data-f]')?.dataset.f); });
-    if ($('.perf', el)) dashTilt($('.perf', el));
     // PDF: the reason goes under its request at full width, so it is never cut
     if (rows.length) {
       const pt = pdfTabs[0]; const drop = (x) => x.filter((_, i) => i !== 2);
