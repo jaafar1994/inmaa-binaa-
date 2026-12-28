@@ -73,7 +73,7 @@ const sortCode = (rows) => rows.sort((a, b) => String(a.code ?? '').localeCompar
 const xlDate = (v) => { if (!v) return ''; const d = new Date(v); const p = (n) => String(n).padStart(2, '0');
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`; };
 
-const ROLES = ['admin', 'general_manager', 'finance', 'purchasing', 'maint_purchasing', 'storekeeper', 'guard', 'property_manager', 'property_officer', 'requester', 'viewer'];
+const ROLES = ['admin', 'general_manager', 'finance_manager', 'finance', 'purchasing', 'maint_purchasing', 'storekeeper', 'guard', 'property_manager', 'property_officer', 'requester', 'viewer'];
 const PERMS = {
   warehouses: ['admin', 'storekeeper'],
   buildings: ['admin', 'storekeeper', 'purchasing'],
@@ -86,7 +86,7 @@ const PERMS = {
   rfq: ['admin', 'purchasing'],
   price: ['admin', 'purchasing'],
   gm: ['admin', 'general_manager'],
-  finance: ['admin', 'finance'],
+  finance: ['admin', 'finance_manager', 'finance'],
   po: ['admin', 'purchasing'],
   approve: ['admin', 'general_manager'],
   receive: ['admin', 'storekeeper'],
@@ -97,7 +97,7 @@ const PERMS = {
   mprice: ['admin', 'maint_purchasing'],
   mprop: ['admin', 'property_manager'],
   mgm: ['admin', 'general_manager'],
-  mfinance: ['admin', 'finance'],
+  mfinance: ['admin', 'finance_manager', 'finance'],
 };
 // Default permission of a role (same rules as public.role_perm_default in the database)
 function permDefault(role, key) {
@@ -4807,8 +4807,8 @@ async function pageRequestDetail(el, id) {
   $('[data-act=wa]', el)?.addEventListener('click', () => {
     // who acts next on this request
     const next = (maint
-      ? { submitted: ['maint_purchasing'], returned: ['maint_purchasing'], priced: ['property_manager'], prop_approved: ['general_manager'], gm_approved: ['finance'], fin_approved: ['maint_purchasing'], ordered: ['storekeeper'] }
-      : { submitted: ['purchasing'], returned: ['purchasing'], priced: ['general_manager'], gm_approved: ['finance'], fin_approved: ['purchasing'], ordered: ['storekeeper'] })[s] ?? [];
+      ? { submitted: ['maint_purchasing'], returned: ['maint_purchasing'], priced: ['property_manager'], prop_approved: ['general_manager'], gm_approved: ['finance_manager', 'finance'], fin_approved: ['maint_purchasing'], ordered: ['storekeeper'] }
+      : { submitted: ['purchasing'], returned: ['purchasing'], priced: ['general_manager'], gm_approved: ['finance_manager', 'finance'], fin_approved: ['purchasing'], ordered: ['storekeeper'] })[s] ?? [];
     const total = prTotal(lines);
     const msg = [t('wa_greeting'), `${t(`wa_pr_${s}`)}`, `${t(maint ? 'mrequest_doc' : 'request_doc')}: ${r.number}`,
       r.request_type ? `${t('req_type')}: ${t(`rt_${r.request_type}`)}` : '',
