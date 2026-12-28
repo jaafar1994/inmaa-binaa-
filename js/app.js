@@ -3151,12 +3151,22 @@ const PAY_SOON_DAYS = 3;      // same as the payment reminder
 const TASK_LATE_DAYS = 3;     // a step waiting this long is marked
 const daysTo = (d) => Math.round((new Date(d) - new Date(today())) / 86400000);
 
+// The admin can do every step, so maintenance work that an employee already holds is left to that employee.
+// Only someone who covers every plot counts: what no one else can see must stay on the admin's page.
+const MAINT_STEP = { submitted: 'mprice', returned: 'mprice', priced: 'mprop', prop_approved: 'mgm', gm_approved: 'mfinance', fin_approved: 'mprice_final' };
+async function maintHeld() {
+  if (!isAdmin()) return () => false;
+  const staff = (await q(sb.from('profiles').select('role, perms, building_ids').eq('active', true).neq('role', 'admin'))).filter((u) => !u.building_ids?.length);
+  return (...keys) => staff.some((u) => keys.every((k) => perms.eff(u.role, u.perms, k)));
+}
+
 async function loadTasks() {
   const uid = state.session.user.id;
+  const held = await maintHeld();
   const step = { submitted: 'price', returned: 'price', priced: 'approve', prop_approved: 'approve', gm_approved: 'approve', fin_approved: 'final' };
   const place = (r) => [r.warehouses ? whLabel(r.warehouses) : '', r.unit_id ? unitLabel(unitById(r.unit_id)) : ''].filter(Boolean).join(' · ');
   const inboxOf = (kind) => {
-    const st = myInbox(kind);
+    const st = myInbox(kind).filter((x) => kind !== 'maintenance' || !held(MAINT_STEP[x]));
     if (!st.length) return [];
     const x = sb.from('purchase_requests').select(`${PR_SELECT}, purchase_request_lines(quantity,unit_price), purchase_request_events(id,from_status,to_status,created_at)`).in('status', st);
     return q(kind === 'maintenance' ? x.eq('request_type', 'maintenance') : x.or('request_type.is.null,request_type.neq.maintenance'));
@@ -3166,7 +3176,7 @@ async function loadTasks() {
     const x = sb.from('purchase_orders').select('id, number, status, order_date, created_at, received_at, request_id, request_type, warehouse_id, unit_id, discount, paid, paid_amount, payment_method, due_date, suppliers(name), warehouses(code,name_ar,name_en,kind), purchase_order_lines(quantity,unit_price), purchase_returns(discount, purchase_return_lines(quantity,unit_price))').order('id');
     return poPay ? x.neq('status', 'cancelled') : x.in('status', ['draft', 'approved', 'sent', 'partially_received']);
   });
-  const rfqKinds = canView('rfq') ? PR_KINDS.filter((k) => canT(k, 'rfq')) : [];
+  const rfqKinds = canView('rfq') ? PR_KINDS.filter((k) => canT(k, 'rfq') && !(k === 'maintenance' && held('mrfq'))) : [];
   const [prsC, prsM, drafts, pos, rfqs] = await Promise.all([
     inboxOf('contracting'), inboxOf('maintenance'),
     q(sb.from('purchase_requests').select('id, number, status, created_at, needed_by, request_type, warehouse_id, unit_id, warehouses(code,name_ar,name_en,kind), purchase_request_lines(id)').eq('status', 'draft').eq('requested_by', uid)),
@@ -3192,10 +3202,12 @@ async function loadTasks() {
   let later = [];
   pos.forEach((o) => {
     const s = o.status; const base = { href: `#/orders/${o.id}`, supplier: o.suppliers?.name, since: o.created_at, lines: o.purchase_order_lines.length };
+    // an order made from a maintenance request goes with whoever gives its final approval (paying it stays here)
+    const theirs = (k) => o.request_id && isMaint(o.request_type) && held('mprice_final') && held(k, 'view_orders');
     if (poAct) {
       if (s === 'draft' && can('approve')) add('approve', o, { ...base, amount: poNet(o), direct: true });
-      else if (s === 'approved' && can('po')) add('send', o, base);
-      else if (['approved', 'sent', 'partially_received'].includes(s) && can('receive')) add('receive', o, { ...base, act: 'receive_all', note: s === 'partially_received' ? t('st_partially_received') : '' });
+      else if (s === 'approved' && can('po')) { if (!theirs('po')) add('send', o, base); }
+      else if (['approved', 'sent', 'partially_received'].includes(s) && can('receive') && !theirs('receive')) add('receive', o, { ...base, act: 'receive_all', note: s === 'partially_received' ? t('st_partially_received') : '' });
     }
     // paying: goods arrived, or the due date is near. A payment due later is only counted
     if (!poPay || !canDoc(o.request_type, 'pay') || s === 'draft') return;
