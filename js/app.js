@@ -3204,7 +3204,7 @@ async function loadTasks() {
   let later = [];
   pos.forEach((o) => {
     const s = o.status; const base = { href: `#/orders/${o.id}`, supplier: o.suppliers?.name, since: o.created_at, lines: o.purchase_order_lines.length };
-    // an order made from a maintenance request goes with whoever gives its final approval (paying it stays here)
+    // an order made from a maintenance request goes with whoever gives its final approval, and paying it with whoever records maintenance payments
     const theirs = (k) => o.request_id && isMaint(o.request_type) && held('mprice_final') && held(k, 'view_orders');
     if (poAct) {
       if (s === 'draft' && can('approve')) add('approve', o, { ...base, amount: poNet(o), direct: true });
@@ -3213,6 +3213,7 @@ async function loadTasks() {
     }
     // paying: goods arrived, or the due date is near. A payment due later is only counted
     if (!poPay || !canDoc(o.request_type, 'pay') || s === 'draft') return;
+    if (isMaint(o.request_type) && held('mpay', 'view_orders')) return;
     const left = poBal(o);
     if (left < 0.0005) return;
     const due = o.due_date ? daysTo(o.due_date) : null;
