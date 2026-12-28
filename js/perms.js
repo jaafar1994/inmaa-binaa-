@@ -111,7 +111,7 @@ export const PERM_SECTIONS = [
     ['view_rep_returns', ['تقرير المرتجعات', 'Returns report'], ['المواد التي رجعت إلى الموردين.', 'Materials sent back to suppliers.']],
     ['view_rep_suppliers', ['تقرير كشف حساب الموردين', 'Supplier statement report'], ['حساب كل مورد: لنا وعلينا. يحتاج «يرى حساب المورد».', 'Each supplier’s account. Needs “Sees the supplier account”.']],
     ['view_rep_transport', ['تقرير تكلفة النقل', 'Transport cost report'], ['ما دفعناه للنقل في كل قسيمة.', 'What we paid for transport per plot.']],
-    ['view_rep_speed', ['تقرير أداء المشتريات', 'Purchasing performance report'], ['سرعة الشراء وكم وفّرنا.', 'How fast we buy and what we saved.']],
+    ['view_rep_speed', ['تقرير تقييم الأداء', 'Performance evaluation report'], ['سرعة الشراء وكم وفّرنا، للمقاولات وللصيانة كل واحد وحده.', 'How fast we buy and what we saved, for contracting and maintenance separately.']],
   ] },
 ];
 const ITEMS = PERM_SECTIONS.flatMap((s) => s.items.map(([key, title, desc, page]) => ({ key, title, desc, sec: s, page: page ?? s.page })));

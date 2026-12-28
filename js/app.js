@@ -5939,7 +5939,7 @@ async function directDeliveries(from, to, whIds) {
   return out;
 }
 
-// أداء المشتريات: أقل مدة (بالدقائق) تُحسب في تقييم السرعة
+// تقييم الأداء: أقل مدة (بالدقائق) تُحسب في تقييم السرعة
 // Working time on Kuwait time (same settings as the approval reminders: hours, weekend days 1 = Monday … 7 = Sunday, holidays)
 const WORK_DEFAULT = { start: '08:00', end: '17:00', weekend: [5], holidays: [] };
 const hm = (v) => { const [h, m] = String(v).split(':').map(Number); return h * 60 + (m || 0); };
@@ -5973,6 +5973,7 @@ async function pageReports(el, tab = 'valuation') {
 
   let csv = { headers: [], rows: [] };
   let csvTitle = '';
+  let fileTag = '';   // added to the name of the Excel and PDF files
   // chosen period as text, e.g. "الربع الأول 2026 (01/01/2026 – 31/03/2026)"
   const periodText = () => {
     const per = $('#per', el)?.value; const from = $('#from', el)?.value; const to = $('#to', el)?.value;
@@ -5982,7 +5983,7 @@ async function pageReports(el, tab = 'valuation') {
   };
   $('#csv', el).onclick = () => {
     const p = periodText();
-    downloadExcel(`report_${tab}`, csv.headers, csv.rows, (csvTitle || t(labels[tab])) + (p ? ` — ${p}` : ''));
+    downloadExcel(`report_${tab}${fileTag}`, csv.headers, csv.rows, (csvTitle || t(labels[tab])) + (p ? ` — ${p}` : ''));
   };
   // PDF: the tables shown on screen, as displayed (same engine as the purchase order PDF)
   let pdfTabs = [];
@@ -5996,7 +5997,7 @@ async function pageReports(el, tab = 'valuation') {
       const maxCols = Math.max(...pdfTabs.map((x) => x.cols.length));
       const wide = maxCols > 6; const many = maxCols > 9 || tab === 'speed';
       const file = await renderDocPdf({
-        number: '', title: csvTitle || t(labels[tab]), fileName: `report_${tab}_${today()}.pdf`,
+        number: '', title: csvTitle || t(labels[tab]), fileName: `report_${tab}${fileTag}_${today()}.pdf`,
         subtitle: [per, sub || periodText()].filter(Boolean).join(' · '),
         meta: [[t('date'), dt(today())], ...pdfMeta],
         tables: pdfTabs, landscape: many, fontSize: wide ? 16 : 20,
@@ -6414,7 +6415,8 @@ async function pageReports(el, tab = 'valuation') {
         [t('total'), '', '', num(list.reduce((s2, a) => s2 + a.qty, 0), 3), num(list.reduce((s2, a) => s2 + a.pos.size, 0), 0), money(total)]);
     $$('#rep tbody tr', el).forEach((tr, i) => { if (!list[i]) return; tr.style.cursor = 'pointer'; tr.onclick = () => { $('#tbld', el).value = String(list[i].b.id); run(); }; });
   }
-  // ---- Purchasing performance (أداء المشتريات): the speed and the savings of the requests, each rated as a percentage ----
+  // ---- Performance evaluation (تقييم الأداء): the speed and the savings of the requests, each rated as a percentage ----
+  // Contracting and maintenance requests are never mixed: one type is shown at a time, with its own ratings, delays, table and files.
   // Speed: a timer that runs in working hours only, from the submission of the request (requested_at) to the full receipt:
   //   fast = within one working day, medium = within two, slow = more than two.
   //   Every received request is rated, however short its time. One received on its submission day without a recorded time is fast
@@ -6424,9 +6426,10 @@ async function pageReports(el, tab = 'valuation') {
   // it is stopped now and what was written on it (return comments and delay notes). Empty for requests the user cannot see.
   // Delays by party: each delayed request counted once, on the party that held it longest, plus the average time of every party.
   // Savings: the average supplier offer minus the chosen one + the supplier discount, out of the value before them.
-  async function runSpeed(from, to) {
+  // data: what was already fetched, so that switching the type is instant
+  async function runSpeed(from, to, data = null) {
     const PR_EV = 'id, number, status, request_type, purchase_request_events(id, action, to_status, comment, created_at, profiles(full_name))';
-    let qry = sb.from('purchase_orders').select(`id, number, status, requested_at, received_at, received_date, warehouse_id, unit_id, discount, rfq_saving, suppliers(name), warehouses(name_ar,name_en), purchase_requests!purchase_orders_request_id_fkey(${PR_EV}), purchase_order_lines(quantity,unit_price)`)
+    let qry = sb.from('purchase_orders').select(`id, number, status, request_type, requested_at, received_at, received_date, warehouse_id, unit_id, discount, rfq_saving, suppliers(name), warehouses(name_ar,name_en), purchase_requests!purchase_orders_request_id_fkey(${PR_EV}), purchase_order_lines(quantity,unit_price)`)
       .not('request_id', 'is', null).not('status', 'in', '(draft,cancelled)').order('requested_at');
     let pend = sb.from('purchase_requests').select(`${PR_EV}, created_at, warehouse_id, unit_id, suppliers(name), warehouses(name_ar,name_en)`).in('status', PR_OPEN);
     // the period is the submission day, on Kuwait time
@@ -6435,7 +6438,7 @@ async function pageReports(el, tab = 'valuation') {
     if ($('#wh', el).value) { qry = qry.eq('warehouse_id', $('#wh', el).value); pend = pend.eq('warehouse_id', $('#wh', el).value); }
     // min: working minutes on the timer, still running while not fully received. The first orders have a receiving date
     // without a time (approx): whole working days after the submission day
-    const [orders, waiting, conf] = await Promise.all([q(qry), q(pend), q(sb.from('app_settings').select('value').eq('key', 'approval_reminders').maybeSingle()).catch(() => null)]);
+    const [orders, waiting, conf] = data ?? await Promise.all([q(qry), q(pend), q(sb.from('app_settings').select('value').eq('key', 'approval_reminders').maybeSingle()).catch(() => null)]);
     const cfg = { ...WORK_DEFAULT, ...(conf?.value ?? {}) };
     const dayMin = hm(cfg.end) - hm(cfg.start);
     const hours = (m) => durText(m, false, Infinity);
@@ -6444,7 +6447,7 @@ async function pageReports(el, tab = 'valuation') {
     const speedOf = (d) => (d <= 1 ? 'fast' : d <= 2 ? 'mid' : 'slow');
     const pos = [...orders, ...waiting.map((p) => ({ ...p, pending: true, requested_at: p.created_at, purchase_requests: p }))]
       .sort((a, b) => new Date(a.requested_at) - new Date(b.requested_at));
-    const rows = pos.map((o) => {
+    const all = pos.map((o) => {
       const done = o.status === 'received' && (o.received_at || o.received_date);
       const approx = done && !o.received_at;
       let rate; let min;
@@ -6458,8 +6461,15 @@ async function pageReports(el, tab = 'valuation') {
         rate = !done ? (days > 2 ? 'slow' : 'open') : speedOf(days);
       }
       const saved = poSaved(o);
-      return { o, done, approx, min, rate, saved, before: poNet(o) + saved };
+      return { o, done, approx, min, rate, saved, before: poNet(o) + saved, kind: o.purchase_requests?.request_type ?? o.request_type ?? 'untyped' };
     });
+    const kindName = (k) => t(k === 'untyped' ? 'no_type' : `rs_k_${k}`);
+    const kinds = [...PR_KINDS, 'untyped'].map((k) => ({ k, list: all.filter((r) => r.kind === k) }))
+      .filter((x) => x.list.length || x.k === 'maintenance' || (x.k === 'contracting' && canContracting()));
+    // the chosen type is kept in the address: #/reports/speed/maintenance
+    const { k: kind, list: rows } = kinds.find((x) => x.k === location.hash.split('/')[3]) ?? kinds.find((x) => x.list.length) ?? kinds[0];
+    const kindTitle = kindName(kind);
+    csvTitle = `${t('rep_speed')} — ${kindTitle}`; fileTag = `_${kind}`; pdfTabs = [];
     const txt = (r) => (!r.done ? `${span(r.min)} ${t('rs_so_far')}` : r.approx ? (!r.min ? t('dur_same_day') : `${span(r.min)} ${t('rs_approx')}`) : span(r.min));
     const place = (o) => [nm(o.warehouses), o.unit_id && unitById(o.unit_id) ? `${t('bunit')} ${unitById(o.unit_id).unit_no}` : ''].filter(Boolean).join(' — ');
     const count = (k) => rows.filter((r) => r.rate === k).length;
@@ -6508,7 +6518,7 @@ async function pageReports(el, tab = 'valuation') {
       const list = late.filter((r) => (r.party ?? 'na') === k);
       const left = rows.filter((r) => r.at[k] != null && r.now !== k);
       return { k, name: t(`rs_st_${k}`), list, avg: left.length ? left.reduce((s2, r) => s2 + r.at[k], 0) / left.length : null };
-    }).filter((p) => p.k !== 'na' || p.list.length).sort((a, b) => b.list.length - a.list.length || (b.avg ?? 0) - (a.avg ?? 0));
+    }).filter((p) => p.list.length || (p.k !== 'na' && (p.k !== 'prop' || isMaint(kind)))).sort((a, b) => b.list.length - a.list.length || (b.avg ?? 0) - (a.avg ?? 0));
     const reqs = (n) => { const [none, one, two, few, many] = t('rs_reqs').split('|'); return n === 0 ? none : n === 1 ? one : n === 2 ? two : `${num(n, 0)} ${n % 100 >= 3 && n % 100 <= 10 ? few : many}`; };
     const numbers = (p) => p.list.map((r) => r.o.purchase_requests?.number ?? r.o.number).join('، ');
     const avgTxt = (p) => (p.avg == null ? '—' : span(p.avg));
@@ -6540,7 +6550,13 @@ async function pageReports(el, tab = 'valuation') {
         { v: xlDate(r.o.requested_at), d: dt(r.o.requested_at, true) }, !r.done ? '' : { v: r.o.received_at ? xlDate(r.o.received_at) : r.o.received_date, d: poRecvDt(r.o) },
         { v: Number(r.saved.toFixed(3)), d: r.saved > 0 ? `${num(r.saved)} (${pctTxt((r.saved / r.before) * 100, 1)})` : '0' }]), [8],
       [t('total'), '', sumsTxt, '', '', '', '', '', money(saved)]);
-    $('#rep', el).innerHTML = `<div class="rep-sub">${esc(from ? dt(from) : '…')} – ${esc(to ? dt(to) : '…')}</div>
+    const kindBtn = ({ k, list }) => {
+      const n = list.filter((r) => CATS.includes(r.rate)).length;
+      const fast = n ? `${pctTxt((list.filter((r) => r.rate === 'fast').length / n) * 100, 0)} ${t('rs_r_fast')}` : '';
+      return `<button type="button" class="rk ${k}${k === kind ? ' on' : ''}" data-kind="${k}" aria-pressed="${k === kind}"><strong>${esc(kindName(k))}</strong><span>${esc([reqs(list.length), fast].filter(Boolean).join(' · '))}</span></button>`;
+    };
+    $('#rep', el).innerHTML = `<div class="rk-tabs no-print" role="group" aria-label="${esc(t('req_type'))}">${kinds.map(kindBtn).join('')}</div>
+      <div class="rep-sub"><strong>${esc(kindTitle)}</strong> · ${esc(from ? dt(from) : '…')} – ${esc(to ? dt(to) : '…')}</div>
       ${rows.length ? `<div class="perf">
         ${card('speed', t('rs_speed'), [pctTxt(share('fast'), 0), t('rs_r_fast')], CATS.map((k) => [k, share(k)]), t('rs_speed_rule'), [...CATS.map((k) => [t(`rs_r_${k}`), `${num(count(k))} (${pctTxt(share(k), 0)})`, k]), [t('rs_avg'), avg]])}
         ${card('save', t('rs_save'), [pctTxt(save, 1)], [['', save]], saveRule, [[t('rs_saved_kpi'), money(saved)], [t('rs_saved_n'), `${num(ordered.filter((r) => r.saved > 0).length)} / ${num(ordered.length)}`]])}
@@ -6550,6 +6566,10 @@ async function pageReports(el, tab = 'valuation') {
           <strong>${esc(p.name)}</strong><span class="late-bar" aria-hidden="true"><i style="width:${((p.list.length / (late.length || 1)) * 100).toFixed(1)}%"></i></span><b>${esc(reqs(p.list.length))}</b>
           <div><span>${esc(t('rs_late_avg'))}: ${esc(avgTxt(p))}</span>${p.list.map((r) => { const pr = r.o.purchase_requests; return `<a href="${pr ? prPath(pr.request_type, pr.id) : `#/orders/${r.o.id}`}">${esc(pr?.number ?? r.o.number)}</a>`; }).join('')}</div></div>`).join('')}</section>` : ''}
       <div id="perf-rows">${tbl}</div>`;
+    $$('.rk', el).forEach((b) => { b.onclick = () => {
+      history.replaceState(null, '', `#/reports/speed/${b.dataset.kind}`);
+      runSpeed(from, to, [orders, waiting, conf]).then(() => $('.rk.on', el)?.focus({ preventScroll: true })).catch((e) => toast(errMsg(e), true));
+    }; });
     // a card opens the requests behind its number, like the dashboard cards; a rating on the speed card opens that rating only
     const linkOf = (r) => (r.o.pending ? prPath(r.o.request_type, r.o.id) : `#/orders/${r.o.id}`);
     const openPerf = (kind, first) => {
@@ -6575,7 +6595,7 @@ async function pageReports(el, tab = 'valuation') {
           ${speed ? speedRow(r) : saveRow(r)}</a>`;
       const head = speed ? [[t('rs_speed'), `${pctTxt(share('fast'), 0)} ${t('rs_r_fast')}`], [t('rs_avg'), avg]] : [[t('rs_save'), pctTxt(save, 1)], [t('rs_saved_kpi'), money(saved)], [t('rs_before'), money(before)]];
       openModal({
-        title: t(speed ? 'rs_speed' : 'rs_save'), wide: true,
+        title: `${t(speed ? 'rs_speed' : 'rs_save')} — ${kindTitle}`, wide: true,
         body: `<div class="pf-head">${head.map(([k, v]) => `<div><span>${esc(k)}</span><strong>${esc(v)}</strong></div>`).join('')}</div>
           <div class="seg pf-seg">${tabs.map((x) => `<button type="button" data-k="${x.k}">${esc(x.label)} <small>${num(x.list.length, 0)}</small></button>`).join('')}</div>
           ${speed ? `<p class="pf-key">${esc(t('rs_marks'))}</p>` : ''}<div class="pf-list"></div>`,

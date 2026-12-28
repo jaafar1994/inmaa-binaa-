@@ -1324,7 +1324,17 @@ html[data-theme="dark"] .dash .dv-ring::before { background: radial-gradient(cir
 table.rep-modern .rm-pill.mid { background: #fdf1d6; color: #7a5208; }
 html[data-theme="dark"] table.rep-modern .rm-pill.mid { background: #3d2f10; color: #f0c56a; }
 table.rep-modern .rm-pill.off { background: var(--sand-soft); color: var(--muted); }
-/* ---- أداء المشتريات: بطاقتا تقييم السرعة والتوفير ---- */
+/* ---- تقييم الأداء: اختيار النوع (مقاولات / صيانة)، ثم بطاقتا تقييم السرعة والتوفير ---- */
+.rk-tabs { display: flex; gap: 14px; padding: 16px 14px 4px; }
+.rk { --c: #0b3a75; flex: 1; min-width: 0; padding: 14px 18px; border: 2px solid var(--border); border-radius: 16px; background: var(--surface); color: var(--text); font: inherit; text-align: center; cursor: pointer; transition: border-color .2s, background .2s; }
+.rk.maintenance { --c: #b86a00; } .rk.untyped { --c: var(--muted); }
+html[data-theme="dark"] .rk { --c: #a9cbff; } html[data-theme="dark"] .rk.maintenance { --c: #f2c27a; }
+.rk strong { display: block; font-family: var(--head-font); font-size: calc(18px * var(--fs, 1)); font-weight: 800; }
+.rk span { display: block; margin-top: 4px; color: var(--muted); font-size: calc(13.5px * var(--fs, 1)); }
+.rk:hover { border-color: color-mix(in srgb, var(--c) 50%, var(--border)); }
+.rk.on { border-color: var(--c); background: color-mix(in srgb, var(--c) 12%, var(--surface)); }
+.rk.on strong { color: var(--c); }
+@media screen and (max-width: 560px) { .rk-tabs { gap: 8px; padding: 12px 8px 2px; } .rk { padding: 12px 8px; } .rk strong { font-size: calc(15.5px * var(--fs, 1)); } }
 .perf { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; padding: 18px 14px 14px; }
 .perf-card { --c: var(--primary); display: flex; align-items: center; gap: 18px; padding: 20px 18px; border: 1px solid var(--border); border-radius: 18px;
   background: linear-gradient(135deg, color-mix(in srgb, var(--c) 9%, transparent), transparent 62%); }
