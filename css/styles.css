@@ -492,7 +492,7 @@ tr.imp-skip td { color: var(--muted); }
 
 /* ---------- Notifications ---------- */
 .notif-wrap { position: relative; }
-.notif-btn { position: relative; padding: 6px 9px; color: var(--brand-navy); }
+.notif-btn { position: relative; padding: 6px 9px; color: inherit; }
 .notif-count { position: absolute; top: -6px; inset-inline-end: -6px; min-width: 19px; height: 19px; padding: 0 5px; border-radius: 99px; background: var(--kw-red); color: #fff; font-size: calc(11px * var(--fs, 1)); font-weight: 800; display: grid; place-items: center; border: 2px solid var(--surface); }
 .notif-panel { position: absolute; top: calc(100% + 8px); inset-inline-end: -60px; width: 380px; max-height: 70vh; display: flex; flex-direction: column; background: var(--surface); border: 1px solid var(--border); border-radius: var(--r); box-shadow: 0 18px 40px -12px rgba(3, 35, 74, .35); z-index: 30; overflow: hidden; border-top: 4px solid var(--primary); }
 .np-head { display: flex; align-items: center; justify-content: space-between; padding: 12px 14px; border-bottom: 1px solid var(--border); }
@@ -811,11 +811,11 @@ td.ln { text-align: center !important; font-weight: 700; color: var(--primary); 
   html[data-theme="dark"] .nav a.active, html[data-theme="dark"] .nav a:hover { color: #fff; }
   html[data-theme="dark"] .btn.primary, html[data-theme="dark"] a.btn.primary { color: #fff; }
   html[data-theme="dark"] .topbar { background: rgba(24, 33, 46, .94); }
-  html[data-theme="dark"] input, html[data-theme="dark"] select, html[data-theme="dark"] textarea,
-  html[data-theme="dark"] .ss-input, html[data-theme="dark"] .ss-list, html[data-theme="dark"] .msel-box, html[data-theme="dark"] .msel-panel,
   html[data-theme="dark"] .px-sec.on small { color: #4ade80; }
   html[data-theme="dark"] .px-sw { background: #4b5563; }
   html[data-theme="dark"] .px-item.on .px-sw { background: #16a34a; }
+  html[data-theme="dark"] input, html[data-theme="dark"] select, html[data-theme="dark"] textarea,
+  html[data-theme="dark"] .ss-input, html[data-theme="dark"] .ss-list, html[data-theme="dark"] .msel-box, html[data-theme="dark"] .msel-panel,
   html[data-theme="dark"] .sup-opt, html[data-theme="dark"] .lines-table tbody tr, html[data-theme="dark"] .imp-drop {
     background-color: #111a26; border-color: #34445a; color: var(--text);
   }
@@ -1479,3 +1479,26 @@ html[data-theme="dark"] .tk-card { color: var(--text); }
   .modal-foot:has(.bp-sum) { flex-wrap: wrap; }
   .bp-sum { flex-basis: 100%; justify-content: space-between; }
 }
+
+/* نائب وقت الغياب */
+.badge.dep { background: #ece6f7; color: #573b93; white-space: normal; }
+html[data-theme="dark"] .badge.dep { background: #322a4a; color: #c9b8f5; }
+.dep-ico { flex: none; display: grid; place-items: center; width: 46px; height: 46px; border-radius: 13px; color: #6d55a8; background: color-mix(in srgb, #6d55a8 14%, transparent); }
+.dep-ico svg { width: 26px; height: 26px; }
+html[data-theme="dark"] .dep-ico { color: #b3a0e8; }
+.dep-banner, .dep-row { display: flex; align-items: center; gap: 14px; }
+.dep-banner { padding: 14px 18px; border: 1px solid color-mix(in srgb, #6d55a8 40%, var(--border)); border-radius: var(--r); background: color-mix(in srgb, #6d55a8 7%, var(--surface)); }
+.dep-banner.soon { border-style: dashed; }
+.dep-banner strong { display: block; font-size: calc(16.5px * var(--fs, 1)); }
+.dep-banner small, .dep-main small { display: block; margin-top: 3px; color: var(--muted); font-size: calc(13.5px * var(--fs, 1)); line-height: 1.6; }
+.dep-card { margin-bottom: 16px; }
+.dep-card h3 { margin: 0 0 6px; }
+.dep-row { padding: 12px 0; border-top: 1px solid var(--border); }
+.dep-main { flex: 1; min-width: 0; }
+.dep-main strong { font-size: calc(16px * var(--fs, 1)); margin-inline-end: 8px; }
+.dep-back { margin: 0 0 14px; padding: 10px 14px; border-radius: var(--r); font-weight: 600; background: color-mix(in srgb, #1d9a57 12%, transparent); color: #14663a; }
+html[data-theme="dark"] .dep-back { color: #7fe0aa; }
+.dep-steps h4 { margin: 16px 0 2px; }
+.dep-steps .notice { margin: 10px 0 0; }
+.sig-behalf { display: block; font-style: normal; font-size: calc(12.5px * var(--fs, 1)); }
+@media (max-width: 640px) { .dep-row { flex-wrap: wrap; } .dep-row .btn { flex-basis: 100%; justify-content: center; } }

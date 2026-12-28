@@ -109,6 +109,11 @@
   .btn.rfq-win-btn { background: var(--kw-green); box-shadow: none; }
   .action-panel.gm, html[data-theme="dark"] .action-panel.gm { background: var(--surface); }
 
+  /* ---- نائب وقت الغياب ---- */
+  .dep-ico { display: none; }
+  .dep-banner { border-color: var(--border); border-radius: 0; background: var(--surface); }
+  .badge.dep, html[data-theme="dark"] .badge.dep { background: var(--sand-soft); color: var(--text); }
+
   /* ---- النوافذ والتنبيهات ---- */
   .modal-back { backdrop-filter: none; }
   .modal { border: 0; box-shadow: 0 0 0 1px rgba(0, 0, 0, .12), 0 12px 32px rgba(0, 0, 0, .28); }
