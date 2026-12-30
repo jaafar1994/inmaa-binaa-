@@ -79,7 +79,7 @@ export const dict = {
     kpi_pending_pr: 'طلبات بانتظار إجرائك', low_stock: 'أصناف تحتاج إعادة طلب', recent_movements: 'آخر الحركات',
     stock_by_wh: 'قيمة المخزون حسب المخزن',
     dash_sup_title: 'الموردون', dash_sup_spend: 'المشتريات', dash_sup_bal: 'الأرصدة', dash_sup_spend_sub: 'أعلى الموردين حسب قيمة أوامر الشراء',
-    dash_sup_bal_sub: 'رصيد كل مورد: لنا أو علينا', dash_bal_none_our: 'لا يوجد لنا رصيد عند أي مورد', dash_bal_none_due: 'لا يوجد علينا شيء لأي مورد', dash_bld_title: 'القسائم حسب الحالة', dash_bld_total: 'قسيمة',
+    dash_sup_bal_sub: 'رصيد كل مورد: لنا أو علينا', dash_bal_none_our: 'لا يوجد لنا رصيد عند أي مورد', dash_bal_none_due: 'لا يوجد علينا شيء لأي مورد', dash_bal_later: 'بانتظار تحديد المورد', dash_bal_later_sub: '{n}، لا يدخل في مجموع علينا حتى يُختار المورد', dash_top_later_sub: '{n}، لا يدخل في المجموع حتى يُختار المورد', dash_bld_title: 'القسائم حسب الحالة', dash_bld_total: 'قسيمة',
     dash_bld_stock: 'قيمة المخزون في القسائم', dash_others: 'أخرى', dash_orders_n: 'أوامر شراء', dash_view_all: 'عرض الكل',
     dash_top_sup: 'أكثر الموردين طلباً', dash_top_sup_sub: 'حسب عدد أوامر الشراء', dash_top_bld: 'أكثر القسائم طلباً', dash_top_bld_sub: 'حسب عدد طلبات الشراء', dash_top_val_sub: 'حسب قيمة أوامر الشراء', dash_requests_n: 'طلبات',
     // reports
@@ -426,7 +426,7 @@ export const dict = {
     kpi_pending_pr: 'Requests waiting for you', low_stock: 'Items to reorder', recent_movements: 'Recent movements',
     stock_by_wh: 'Stock value by warehouse',
     dash_sup_title: 'Suppliers', dash_sup_spend: 'Purchases', dash_sup_bal: 'Balances', dash_sup_spend_sub: 'Top suppliers by purchase order value',
-    dash_bal_none_our: 'No supplier holds a balance for us', dash_bal_none_due: 'We owe no supplier',
+    dash_bal_none_our: 'No supplier holds a balance for us', dash_bal_none_due: 'We owe no supplier', dash_bal_later: 'Awaiting supplier', dash_bal_later_sub: '{n}, not in the total we owe until the supplier is chosen', dash_top_later_sub: '{n}, not in the total until the supplier is chosen',
     dash_sup_bal_sub: 'Each supplier balance: in our favour or we owe', dash_bld_title: 'Plots by status', dash_bld_total: 'plots',
     dash_bld_stock: 'Stock value in plots', dash_others: 'Others', dash_orders_n: 'POs', dash_view_all: 'View all',
     dash_top_sup: 'Most ordered suppliers', dash_top_sup_sub: 'By number of purchase orders', dash_top_bld: 'Most requested plots', dash_top_bld_sub: 'By number of purchase requests', dash_top_val_sub: 'By purchase order value', dash_requests_n: 'requests',
