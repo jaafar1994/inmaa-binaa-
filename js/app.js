@@ -1184,7 +1184,7 @@ function readArrived(f) {
 }
 
 async function loadRefs() {
-  const [warehouses, categories, items, suppliers, buildings, priceStats, bunits, warranties, supplierItems, munits, unitItems, utypes, budgets] = await Promise.all([
+  const [warehouses, categories, items, suppliers, buildings, priceStats, bunits, warranties, supplierItems, munits, unitItems, utypes, budgets, supLater] = await Promise.all([
     q(sb.from('warehouses').select('*').order('code')),
     q(sb.from('categories').select('*').order('name_ar')),
     qAll(() => sb.from('items').select(ITEM_COLS).order('id')).then(withCosts).then(sortSku),
@@ -1198,9 +1198,11 @@ async function loadRefs() {
     qAll(() => sb.from('unit_items').select('*').order('id')).catch(() => []),
     q(sb.from('unit_types').select('id, name_ar').order('id')).catch(() => []),
     q(sb.from('building_budgets').select('building_id, amount')).catch(() => []),
+    // «يُحدد عند الشراء»: stands in for the supplier of a maintenance order until the real one is entered with the actual price
+    q(sb.from('app_settings').select('value').eq('key', 'supplier_later').maybeSingle()).then((x) => Number(x?.value?.id) || null).catch(() => null),
   ]);
   await loadSupRates();
-  Object.assign(state.refs, { warehouses, categories, items, suppliers, buildings, priceStats, bunits, warranties, supplierItems, munits, unitItems, utypes, budgets });
+  Object.assign(state.refs, { warehouses, categories, items, suppliers, buildings, priceStats, bunits, warranties, supplierItems, munits, unitItems, utypes, budgets, supLater });
 }
 // items a supplier is known to sell
 const supplierItemIds = (sid) => new Set(state.refs.supplierItems.filter((x) => x.supplier_id === Number(sid)).map((x) => x.item_id));
@@ -3704,7 +3706,14 @@ async function pageDashboard(el) {
   // علينا: the full statement (unpaid orders included) — the prepaid balance page has no orders, so it would look empty
   const dueHref = (id) => (id && canView('reports') && reportTabs().includes('suppliers') ? `#/reports/suppliers/${id}` : supHref(id));
   const balFmt = (v) => (Math.abs(v) < 0.0005 ? money(0) : `${money(Math.abs(v))} ${t(v > 0 ? 'ss_due' : 'ss_our')}`);
-  const balRows = [...netBy].filter(([, v]) => Math.abs(v) >= 0.0005).sort((a, b) => Math.abs(b[1]) - Math.abs(a[1]))
+  // orders whose supplier is not chosen yet: owed to nobody so far, so they stay out of both circles and get their own line
+  const later = state.refs.supLater;
+  const laterSum = later ? netBy.get(later) ?? 0 : 0;
+  const laterN = supEnts.filter((e) => e.sid === later && e.k === 0).length;
+  const laterLine = laterSum < 0.0005 ? '' : ((href) => `<${href ? `a href="${href}"` : 'div'} class="bal-later">
+      <span><strong>${esc(t('dash_bal_later'))}</strong><small>${esc(srFill('dash_bal_later_sub', { n: countText('bp_orders', laterN) }))}</small></span>
+      <b>${esc(money(laterSum))}</b></${href ? 'a' : 'div'}>`)(dueHref(later));
+  const balRows = [...netBy].filter(([id, v]) => Math.abs(v) >= 0.0005 && !(laterLine && id === later)).sort((a, b) => Math.abs(b[1]) - Math.abs(a[1]))
     .map(([id, v]) => ({ label: supName(id), v, cls: v > 0 ? 'due' : 'our', tip: `${supName(id)}: ${balFmt(v)}`, href: v > 0 ? dueHref(id) : supHref(id) }));
   const showSpend = canView('orders'), showBal = canBalance();
   // most ordered-from suppliers (by number of POs) & most requested plots (by number of PRs)
@@ -3755,7 +3764,7 @@ async function pageDashboard(el) {
     ${showBal ? `<div class="grid dash-row dash-row-a">
       <div class="card card-pad dash-card tilt">
         <div class="dash-head"><div><h3>${esc(t('dash_sup_title'))}</h3><small class="dash-sub">${esc(t('dash_sup_bal_sub')).replace(esc(t('ss_our_col')), `<em class="bal-w our">${esc(t('ss_our_col'))}</em>`).replace(esc(t('ss_due_col')), `<em class="bal-w due">${esc(t('ss_due_col'))}</em>`)}</small></div></div>
-        <div id="sup-chart">${dashBalDonut(balRows, money)}</div>
+        <div id="sup-chart">${dashBalDonut(balRows, money)}${laterLine}</div>
       </div>
     </div>` : ''}
     ${showSpend || canView('requests') ? `<div class="grid dash-row dash-row-c">
