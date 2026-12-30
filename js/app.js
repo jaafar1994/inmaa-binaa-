@@ -3567,36 +3567,39 @@ function dashValCols(rows0, n = 6) {
   </div>`;
 }
 
-// Supplier balances donut: one segment per supplier (green shades = لنا, red shades = علينا), totals underneath
+// Supplier balances: two donuts side by side, لنا (green) and علينا (red), one segment per supplier in each,
+// its total in the middle and its own suppliers underneath; the final balance closes the card
 function dashBalDonut(rows, fmtAbs) {
   if (!rows.length) return `<div class="empty">${esc(t('no_data'))}</div>`;
-  const GREENS = ['#007a3d', '#2e9d5f', '#5cb884', '#8fd1aa', '#bfe5cd'];
-  const REDS = ['#ce1126', '#e0475a', '#ec7a88', '#f5aab3', '#fbd3d8'];
-  let gi = 0, ri = 0;
-  const parts = rows.map((r) => ({ ...r, a: Math.abs(r.v), color: r.v < 0 ? GREENS[Math.min(gi++, 4)] : REDS[Math.min(ri++, 4)] }));
-  const total = parts.reduce((x, p) => x + p.a, 0);
-  const our = parts.filter((p) => p.v < 0).reduce((x, p) => x + p.a, 0);
-  const due = parts.filter((p) => p.v > 0).reduce((x, p) => x + p.a, 0);
-  const net = due - our;
-  const word = (v) => `<em class="bal-w ${v > 0 ? 'due' : 'our'}">${esc(t(v > 0 ? 'ss_due' : 'ss_our'))}</em>`;
-  const R = 42, C = 2 * Math.PI * R, gap = parts.length > 1 ? 2.2 : 0;
-  let off = 0;
-  const segs = parts.map((p) => {
-    const len = (p.a / total) * C;
-    const sg = `<circle r="${R}" cx="60" cy="60" fill="none" stroke="${p.color}" stroke-width="14" stroke-dasharray="${Math.max(0.01, len - gap)} ${C}" stroke-dashoffset="${-off}" ${p.href ? `class="dv-link" onclick="location.hash='${esc(p.href)}'"` : ''} data-tip="${esc(`${p.label}: ${fmtAbs(p.a)} ${t(p.v > 0 ? 'ss_due' : 'ss_our')}`)}"/>`;
-    off += len;
-    return sg;
-  }).join('');
-  return `<div class="dv-donut bal-donut">
-    <div class="dv-ring"><svg viewBox="0 0 120 120"><circle r="${R}" cx="60" cy="60" fill="none" class="dv-ring-bg" stroke-width="14"/><g transform="rotate(-90 60 60)">${segs}</g></svg>
-      <div class="dv-center"><b class="${Math.abs(net) < 0.0005 ? '' : net > 0 ? 'bal-due' : 'bal-our'}">${esc(num(Math.abs(net), 3))}</b><small>${Math.abs(net) < 0.0005 ? esc(t('ss_final')) : word(net)}</small></div></div>
-    <div class="bal-side">
-      <ul class="dv-legend">${parts.map((p) => `<li ${p.href ? `onclick="location.hash='${esc(p.href)}'" style="cursor:pointer"` : ''} data-tip="${esc(`${p.label}: ${fmtAbs(p.a)} ${t(p.v > 0 ? 'ss_due' : 'ss_our')}`)}"><i style="background:${p.color}"></i><span>${esc(p.label)}</span><b>${esc(fmtAbs(p.a))}</b><small>${word(p.v)}</small></li>`).join('')}</ul>
-      <div class="bal-tots">
-        <div class="bal-tot our"><small>${esc(t('ss_total_our'))}</small><b>${esc(fmtAbs(our))}</b></div>
-        <div class="bal-tot due"><small>${esc(t('ss_total_due'))}</small><b>${esc(fmtAbs(due))}</b></div>
-      </div>
-    </div>
+  const R = 42, C = 2 * Math.PI * R;
+  const SIDES = [
+    { k: 'our', word: t('ss_our'), title: t('ss_total_our'), none: t('dash_bal_none_our'), colors: ['#007a3d', '#2e9d5f', '#5cb884', '#8fd1aa', '#bfe5cd'], list: rows.filter((r) => r.v < 0) },
+    { k: 'due', word: t('ss_due'), title: t('ss_total_due'), none: t('dash_bal_none_due'), colors: ['#ce1126', '#e0475a', '#ec7a88', '#f5aab3', '#fbd3d8'], list: rows.filter((r) => r.v > 0) },
+  ].map((s) => ({ ...s, total: s.list.reduce((x, r) => x + Math.abs(r.v), 0) }));
+  const side = (s) => {
+    const parts = s.list.map((r, i) => {
+      const a = Math.abs(r.v), share = (a / s.total) * 100, pct = `${share < 1 ? Math.max(0.1, share).toFixed(1) : Math.round(share)}%`;
+      return { ...r, a, pct, color: s.colors[Math.min(i, 4)], tip: `${r.label}: ${fmtAbs(a)} ${s.word} (${pct})` };
+    });
+    const gap = parts.length > 1 ? 2.2 : 0;
+    let off = 0;
+    const segs = parts.map((p) => {
+      const len = (p.a / s.total) * C;
+      const sg = `<circle r="${R}" cx="60" cy="60" fill="none" stroke="${p.color}" stroke-width="14" stroke-dasharray="${Math.max(0.6, len - gap)} ${C}" stroke-dashoffset="${-off}" ${p.href ? `class="dv-link" onclick="location.hash='${esc(p.href)}'"` : ''} data-tip="${esc(p.tip)}"/>`;
+      off += len;
+      return sg;
+    }).join('');
+    return `<section class="bal-half ${s.k}">
+      <h4>${esc(s.title)}</h4>
+      <div class="dv-ring"><svg viewBox="0 0 120 120" aria-hidden="true"><circle r="${R}" cx="60" cy="60" fill="none" class="dv-ring-bg" stroke-width="14"/><g transform="rotate(-90 60 60)">${segs}</g></svg>
+        <div class="dv-center"><b class="bal-${s.k}">${esc(num(s.total, 3))}</b><small><em class="bal-w ${s.k}">${esc(s.word)}</em></small></div></div>
+      ${parts.length ? `<ul class="dv-legend">${parts.map((p) => `<li ${p.href ? `onclick="location.hash='${esc(p.href)}'" style="cursor:pointer"` : ''} data-tip="${esc(p.tip)}"><i style="background:${p.color}"></i><span>${esc(p.label)}</span><b>${esc(fmtAbs(p.a))}</b><small>${esc(p.pct)}</small></li>`).join('')}</ul>` : `<p class="bal-none">${esc(s.none)}</p>`}
+    </section>`;
+  };
+  const net = SIDES[1].total - SIDES[0].total, even = Math.abs(net) < 0.0005, nk = net > 0 ? 'due' : 'our';
+  return `<div class="bal-donut">
+    <div class="bal-halves">${SIDES.map(side).join('')}</div>
+    <div class="bal-net"><span>${esc(t('ss_final'))}</span><b class="${even ? '' : `bal-${nk}`}">${esc(fmtAbs(Math.abs(net)))}${even ? '' : ` <em class="bal-w ${nk}">${esc(t(`ss_${nk}`))}</em>`}</b></div>
   </div>`;
 }
 
