@@ -5110,11 +5110,17 @@ async function pageOrders(el, id) {
   const rows = await q(sb.from('purchase_orders')
     .select('*, suppliers(name), warehouses(code,name_ar,name_en), purchase_order_lines(quantity,unit_price), purchase_returns(discount, purchase_return_lines(quantity,unit_price))')
     .order('created_at', { ascending: false }));
+  // أوامر المقاولات وأوامر الصيانة كلٌّ في تبويبه (an order without a type counts as contracting, as in the requests pages)
+  const split = canContracting() || rows.some((r) => !isMaint(r.request_type));   // an account closed off from contracting has maintenance orders only
+  const ofKind = (k) => (k ? rows.filter((r) => prKind(r.request_type) === k) : rows);
+  let kind = split ? state.poKind ?? '' : '';   // stays chosen after opening an order and coming back
+  const title = () => t(kind ? `orders_${kind}` : 'orders');
   el.innerHTML = `
-    <div class="page-head"><h1>${esc(t('orders'))}</h1>
+    <div class="page-head"><h1 id="po-title">${esc(title())}</h1>
       <button class="btn" id="csv">${'⤓ ' + esc(t('export_excel'))}</button>
       ${canPayAny() ? `<button class="btn" id="batch-pay">💳 ${esc(t('bp_btn'))}</button>` : ''}
       ${can('po') ? `<button class="btn primary" id="add">+ ${esc(t('new_order'))}</button>` : ''}</div>
+    ${split ? `<div class="tabs po-kinds">${['', ...PR_KINDS].map((k) => `<button data-kind="${k}">${esc(t(k ? `orders_${k}` : 'orders_all'))} (${num(ofKind(k).length)})</button>`).join('')}</div>` : ''}
     <div class="card">
       <div class="toolbar"><select id="f-st"><option value="">${esc(t('status'))}: ${esc(t('all'))}</option>
         ${['draft', 'approved', 'sent', 'partially_received', 'received', 'cancelled'].map((s) => `<option value="${s}">${esc(t(`st_${s}`))}</option>`).join('')}
@@ -5138,7 +5144,9 @@ async function pageOrders(el, id) {
     const st = $('#f-st', el).value;
     const term = $('#search', el).value.trim().toLowerCase();
     const stOk = (r) => (!st || (st === 'paid:yes' ? !!r.paid : st === 'paid:no' ? !r.paid : r.status === st));
-    list = rows.filter((r) => stOk(r) && (!term || `${r.number} ${r.suppliers?.name}`.toLowerCase().includes(term)));
+    $$('[data-kind]', el).forEach((b) => b.classList.toggle('active', b.dataset.kind === kind));
+    $('#po-title', el).textContent = title();
+    list = ofKind(kind).filter((r) => stOk(r) && (!term || `${r.number} ${r.suppliers?.name}`.toLowerCase().includes(term)));
     $('#tbody', el).innerHTML = list.length ? list.map((r) => `<tr style="cursor:pointer" data-id="${r.id}">
       <td><strong>${esc(r.number)}</strong></td><td>${rtBadge(r.request_type) || '—'}</td><td><span class="rm-date">${esc(poOrderDt(r))}</span></td><td>${rmUser(r.suppliers?.name)}</td>
       <td>${r.warehouses ? `<span class="rm-place">${esc(nm(r.warehouses))}</span>` : ''}${r.unit_id ? `<br><small class="muted">${esc(t('bunit'))}: ${esc(unitLabel(unitById(r.unit_id)))}</small>` : ''}</td><td>${r.received_date ? `<span class="rm-date">${esc(poRecvDt(r))}</span>` : '—'}</td><td class="num"><span class="rm-num">${num(poNet(r))}</span></td>
@@ -5149,12 +5157,13 @@ async function pageOrders(el, id) {
       ${[true, false].map((paid) => `<td data-label=""><div class="po-split">${paidBadge({ paid })}<span class="rm-num">${esc(money(paid ? s.paid : s.unpaid))}</span></div></td>`).join('')}</tr>` : '';
   };
   draw();
+  $$('[data-kind]', el).forEach((b) => { b.onclick = () => { kind = b.dataset.kind; state.poKind = kind; draw(); }; });
   $('#f-st', el).onchange = draw; $('#search', el).oninput = draw;
   $('#tbody', el).onclick = (e) => { const tr = e.target.closest('tr[data-id]'); if (tr) location.hash = `#/orders/${tr.dataset.id}`; };
   $('#csv', el).onclick = () => { const s = listSum(); downloadExcel('purchase_orders',
     [t('number'), t('req_type'), t('order_date'), t('supplier'), t('warehouse'), t('received_date'), t('total'), t('status'), t('pay_method'), t('cheque_no'), t('pay_status'), t('due_date')],
     list.map((r) => [r.number, r.request_type ? t(`rt_${r.request_type}`) : '', poOrderDt(r), r.suppliers?.name, nm(r.warehouses), poRecvDt(r), poNet(r), t(`st_${r.status}`),
-      r.payment_method ? t(`pm_${r.payment_method}`) : '', r.cheque_no ?? '', t(r.paid ? 'paid_yes' : 'paid_no'), r.due_date ? dt(r.due_date) : '']), t('orders'), {},
+      r.payment_method ? t(`pm_${r.payment_method}`) : '', r.cheque_no ?? '', t(r.paid ? 'paid_yes' : 'paid_no'), r.due_date ? dt(r.due_date) : '']), title(), {},
     list.length ? [[t('po_sum'), '', `${t('po_count')}: ${s.count}`, sumNote(s), '', '', s.total],
       [t('paid_yes'), '', '', '', '', '', s.paid], [t('paid_no'), '', '', '', '', '', s.unpaid]] : []); };
   $('#batch-pay', el)?.addEventListener('click', async () => {
@@ -5162,7 +5171,7 @@ async function pageOrders(el, id) {
   });
   $('#add', el)?.addEventListener('click', async () => {
     await refreshPriceStats();
-    const newId = await orderForm();
+    const newId = await orderForm(null, kind ? { request_type: kind } : {});
     if (newId) { toast(t('saved')); await offerBalancePay(newId); location.hash = `#/orders/${newId}`; }
   });
 }
