@@ -168,7 +168,7 @@ function toast(msg, isError = false) {
 function errMsg(e) {
   const m = e?.message || String(e);
   for (const code of ['INSUFFICIENT_STOCK', 'NOT_ALLOWED', 'OVER_RECEIPT', 'SAME_WAREHOUSE', 'LAST_ADMIN', 'PERM_CHANGED', 'NEED_PLOTS',
-    'PR_NOT_APPROVED', 'INVALID_STATUS', 'PO_NOT_RECEIVABLE', 'NEED_SUPPLIER', 'NEED_PRICES', 'NEED_LINES', 'RFQ_EMPTY', 'RFQ_CLOSED', 'RFQ_LINK_EXPIRED', 'RFQ_CHANGED', 'RFQ_HAS_PR', 'NEED_COMMENT', 'NEED_CHEQUE', 'UNIT_MISMATCH', 'DIRECT_NEEDS_UNIT', 'PR_HAS_PO', 'LINE_RECEIVED', 'QTY_BELOW_RECEIVED', 'PO_RECEIVED_WH', 'OVER_RETURN', 'NO_LINES', 'INSUFFICIENT_BALANCE', 'BALANCE_NEED_PO', 'DISCOUNT_OVER_TOTAL', 'DISCOUNT_PAID_BALANCE', 'DISCOUNT_INVALID', 'AMOUNT_POSITIVE', 'PAID_AMOUNT_INVALID', 'PAY_ONE_SUPPLIER', 'PAY_CHANGED', 'PAY_NONE', 'NEED_PAY_METHOD', 'MV_LINKED_RETURN', 'MV_BELOW_RETURNED', 'MV_NOT_FOUND', 'OLD_XLS', 'NOT_XLSX', 'NO_HEADER', 'EMAIL_DOMAIN_NOT_ALLOWED', 'REMIND_TOO_SOON', 'ARRIVED_LATE', 'DEPUTY_DATES', 'DEPUTY_SAME', 'DEPUTY_INACTIVE', 'DEPUTY_KEYS', 'DEPUTY_SCOPED', 'DEPUTY_OVERLAP', 'DEPUTY_AWAY', 'DEPUTY_BUSY', 'DEPUTY_CROSS']) {
+    'PR_NOT_APPROVED', 'INVALID_STATUS', 'TYPE_LOCKED', 'PO_NOT_RECEIVABLE', 'NEED_SUPPLIER', 'NEED_PRICES', 'NEED_LINES', 'RFQ_EMPTY', 'RFQ_CLOSED', 'RFQ_LINK_EXPIRED', 'RFQ_CHANGED', 'RFQ_HAS_PR', 'NEED_COMMENT', 'NEED_CHEQUE', 'UNIT_MISMATCH', 'DIRECT_NEEDS_UNIT', 'PR_HAS_PO', 'LINE_RECEIVED', 'QTY_BELOW_RECEIVED', 'PO_RECEIVED_WH', 'OVER_RETURN', 'NO_LINES', 'INSUFFICIENT_BALANCE', 'BALANCE_NEED_PO', 'DISCOUNT_OVER_TOTAL', 'DISCOUNT_PAID_BALANCE', 'DISCOUNT_INVALID', 'AMOUNT_POSITIVE', 'PAID_AMOUNT_INVALID', 'PAY_ONE_SUPPLIER', 'PAY_CHANGED', 'PAY_NONE', 'NEED_PAY_METHOD', 'MV_LINKED_RETURN', 'MV_BELOW_RETURNED', 'MV_NOT_FOUND', 'OLD_XLS', 'NOT_XLSX', 'NO_HEADER', 'EMAIL_DOMAIN_NOT_ALLOWED', 'REMIND_TOO_SOON', 'ARRIVED_LATE', 'DEPUTY_DATES', 'DEPUTY_SAME', 'DEPUTY_INACTIVE', 'DEPUTY_KEYS', 'DEPUTY_SCOPED', 'DEPUTY_OVERLAP', 'DEPUTY_AWAY', 'DEPUTY_BUSY', 'DEPUTY_CROSS']) {
     if (m.includes(code)) return t(`err_${code}`);
   }
   const dupInv = m.match(/DUP_INVOICE:(\S*)/);
@@ -4991,10 +4991,19 @@ async function pageRequestDetail(el, id) {
   runTaskAct(el);
 }
 
+// The type of a request is locked while it is in approval (each type has its own steps): says who has it now and what to do.
+// Same rule as admin_set_request_type in the database.
+function typeLockMsg(r) {
+  const maint = r.request_type === 'maintenance';
+  if (r.status === 'fin_approved') return t('type_lock_final');
+  const who = { priced: maint ? 'role_property_manager' : 'role_general_manager', prop_approved: 'role_general_manager', gm_approved: 'type_lock_fin' }[r.status];
+  return who ? t('type_lock').replaceAll('{who}', t(who)) : '';
+}
 // Admin: correct a request at any stage
 const isAdmin = () => state.profile?.role === 'admin';
 function adminPrForm(r) {
   let getLines;
+  const typeChanged = (form) => (form.request_type.value || null) !== (r.request_type ?? null);
   return openModal({
     title: `${t('admin_edit')} — ${r.number}`, wide: true,
     body: `<div class="notice">${esc(t('admin_pr_hint'))}</div>
@@ -5005,6 +5014,7 @@ function adminPrForm(r) {
         <label class="field"><span>${esc(t('supplier'))}</span><select name="supplier_id">${supOptions(state.refs.suppliers, r.supplier_id)}</select></label>
         <label class="field"><span>${esc(t('needed_by'))}</span><input type="date" name="needed_by" value="${esc(r.needed_by ?? '')}"></label>
         <label class="field full"><span>${esc(t('notes'))}</span><input name="notes" value="${esc(r.notes ?? '')}"></label></div>
+      <div class="notice danger" id="type-lock" role="alert" hidden></div>
       ${invoiceFieldsHtml(r)}
       ${paymentFieldsHtml(r)}
       <h3>${esc(t('lines'))}</h3>${linesEditorHtml(true, { lineSup: true })}
@@ -5015,8 +5025,16 @@ function adminPrForm(r) {
       bindInvoiceFields(form);
       bindPaymentFields(form);
       bindWarrantyWarn(form, () => form.unit_id.value, () => getLines(), { pr: r.id });
+      form.request_type.addEventListener('change', () => {
+        const msg = typeChanged(form) ? typeLockMsg(r) : '';
+        const box = $('#type-lock', form);
+        box.textContent = msg; box.hidden = !msg;
+      });
     },
     onSubmit: async (form) => {
+      // before anything is written, so a refused type never leaves a half-saved edit
+      const lock = typeChanged(form) && typeLockMsg(r);
+      if (lock) { toast(lock, true); form.request_type.focus(); return false; }
       if (!linesComplete(form)) return false;
       const lines = getLines();
       if (!lines.length) { toast(t('err_NEED_LINES'), true); return false; }
@@ -5035,8 +5053,10 @@ function adminPrForm(r) {
       }
       await saveInvoiceFiles(form, 'pr', r.id);
       await savePayment(form, 'pr', r.id, r);
-      if ((form.request_type.value || null) !== (r.request_type ?? null)) {
-        await q(sb.rpc('admin_set_request_type', { p_kind: 'pr', p_id: r.id, p_type: form.request_type.value }));
+      if (typeChanged(form)) {
+        // the request may have moved to an approval step while this window was open
+        await q(sb.rpc('admin_set_request_type', { p_kind: 'pr', p_id: r.id, p_type: form.request_type.value }))
+          .catch((e) => { throw String(e?.message).includes('INVALID_STATUS') ? new Error('TYPE_LOCKED') : e; });
       }
       return true;
     },
