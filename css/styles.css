@@ -1155,6 +1155,7 @@ html[data-theme="dark"] .dv-row.due .dv-val { color: #f29aa4; }
   border: 1px dashed color-mix(in srgb, var(--gold) 70%, transparent); border-radius: 12px; background: color-mix(in srgb, var(--gold) 9%, transparent); color: inherit; text-decoration: none; }
 html[data-theme] a.bal-later, a.bal-later { color: var(--text); }
 a.bal-later:hover { background: color-mix(in srgb, var(--gold) 16%, transparent); }
+.rep-later { padding: 0 14px 14px; }
 .bal-later span { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .bal-later small { color: var(--muted); }
 .bal-later b { white-space: nowrap; font-variant-numeric: tabular-nums; }

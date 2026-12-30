@@ -3551,6 +3551,11 @@ function dashValDonut(rows0, n = 6) {
 }
 
 // Amounts column chart: [{ label, v (amount), n (orders), href }] — top 6 + others as vertical bars with amounts
+// Orders whose supplier is not chosen yet («يُحدد عند الشراء»): their own line, outside the suppliers' totals
+const laterSub = (n, key = 'dash_bal_later_sub') => srFill(key, { n: countText('bp_orders', n) });
+const laterLineHtml = (sum, n, href = '', key) => `<${href ? `a href="${href}"` : 'div'} class="bal-later">
+  <span><strong>${esc(t('dash_bal_later'))}</strong><small>${esc(laterSub(n, key))}</small></span>
+  <b>${esc(money(sum))}</b></${href ? 'a' : 'div'}>`;
 function dashValCols(rows0, n = 6) {
   const rows = rows0.filter((r) => r.v > 0).sort((a, b) => b.v - a.v);
   if (!rows.length) return `<div class="empty">${esc(t('no_data'))}</div>`;
@@ -3710,9 +3715,7 @@ async function pageDashboard(el) {
   const later = state.refs.supLater;
   const laterSum = later ? netBy.get(later) ?? 0 : 0;
   const laterN = supEnts.filter((e) => e.sid === later && e.k === 0).length;
-  const laterLine = laterSum < 0.0005 ? '' : ((href) => `<${href ? `a href="${href}"` : 'div'} class="bal-later">
-      <span><strong>${esc(t('dash_bal_later'))}</strong><small>${esc(srFill('dash_bal_later_sub', { n: countText('bp_orders', laterN) }))}</small></span>
-      <b>${esc(money(laterSum))}</b></${href ? 'a' : 'div'}>`)(dueHref(later));
+  const laterLine = laterSum < 0.0005 ? '' : laterLineHtml(laterSum, laterN, dueHref(later));
   const balRows = [...netBy].filter(([id, v]) => Math.abs(v) >= 0.0005 && !(laterLine && id === later)).sort((a, b) => Math.abs(b[1]) - Math.abs(a[1]))
     .map(([id, v]) => ({ label: supName(id), v, cls: v > 0 ? 'due' : 'our', tip: `${supName(id)}: ${balFmt(v)}`, href: v > 0 ? dueHref(id) : supHref(id) }));
   const showSpend = canView('orders'), showBal = canBalance();
@@ -3728,7 +3731,9 @@ async function pageDashboard(el) {
     a.v += poNet(o); a.n += 1;
     poByWh.set(o.warehouse_id, a);
   });
-  const supVal = [...spendAgg].map(([id, a]) => ({ label: supName(id), v: a.v, n: a.n, href: supHref(id) }));
+  const laterBuy = spendAgg.get(later);
+  const laterBuyLine = laterBuy?.v > 0 ? laterLineHtml(laterBuy.v, laterBuy.n, dueHref(later), 'dash_top_later_sub') : '';
+  const supVal = [...spendAgg].filter(([id]) => id !== later).map(([id, a]) => ({ label: supName(id), v: a.v, n: a.n, href: supHref(id) }));
   const bldVal = blds.filter((b) => b.warehouse_id && poByWh.has(b.warehouse_id)).map((b) => ({ label: `${b.code} — ${nm(b)}`, v: poByWh.get(b.warehouse_id).v, n: poByWh.get(b.warehouse_id).n, href: canView('buildings') ? `#/buildings/${b.id}` : '' }));
   const prByWh = new Map();
   prRows.forEach((r) => { if (r.warehouse_id) prByWh.set(r.warehouse_id, (prByWh.get(r.warehouse_id) || 0) + 1); });
@@ -3769,7 +3774,7 @@ async function pageDashboard(el) {
     </div>` : ''}
     ${showSpend || canView('requests') ? `<div class="grid dash-row dash-row-c">
       ${showSpend ? `<div class="card card-pad dash-card tilt"><div class="dash-head"><div><h3>${esc(t('dash_top_sup'))}</h3><small class="dash-sub">${esc(t('dash_top_val_sub'))}</small></div></div>
-        ${dashValCols(supVal)}</div>` : ''}
+        ${dashValCols(supVal)}${laterBuyLine}</div>` : ''}
       ${showSpend ? `<div class="card card-pad dash-card tilt"><div class="dash-head"><div><h3>${esc(t('dash_top_bld'))}</h3><small class="dash-sub">${esc(t('dash_top_val_sub'))}</small></div></div>
         ${dashValCols(bldVal)}</div>` : canView('requests') ? `<div class="card card-pad dash-card tilt"><div class="dash-head"><div><h3>${esc(t('dash_top_bld'))}</h3><small class="dash-sub">${esc(t('dash_top_bld_sub'))}</small></div></div>
         ${dashBars(bldCount, { fmt: (v) => num(v, 0) })}</div>` : ''}
@@ -6497,7 +6502,13 @@ async function pageReports(el, tab = 'valuation') {
       else if (e.k === 2) a.ret += e.our;
       else a.dep += e.our - e.due;
     });
-    const list = state.refs.suppliers.filter((x) => agg.has(x.id)).map((x) => {
+    // orders with no supplier chosen yet stay out of the list and the totals, on their own line (as on the dashboard)
+    const later = state.refs.supLater;
+    const la = later ? agg.get(later) : null;
+    const laterSum = la ? la.open + la.buy - la.ret - la.paid - la.dep : 0;
+    const laterN = ents.filter((e) => e.sid === later && e.k === 0 && inTo(e)).length;
+    const showLater = laterSum >= 0.0005;
+    const list = state.refs.suppliers.filter((x) => agg.has(x.id) && !(showLater && x.id === later)).map((x) => {
       const a = agg.get(x.id);
       return { s: x, ...a, net: a.open + a.buy - a.ret - a.paid - a.dep };
     }).filter((r) => r.open || r.buy || r.ret || r.paid || r.dep).sort((a, b) => b.net - a.net);
@@ -6510,11 +6521,17 @@ async function pageReports(el, tab = 'valuation') {
         <div class="card kpi"><div class="label">${esc(t('ss_sum_due'))}</div><div class="value">${esc(money(dueSum))}</div></div>
         <div class="card kpi"><div class="label">${esc(t('ss_sum_our'))}</div><div class="value pos">${esc(money(ourSum))}</div></div>
         <div class="card kpi"><div class="label">${esc(t('ss_final'))}</div><div class="value ${dueSum - ourSum < -0.0005 ? 'pos' : ''}">${esc(balTxt(dueSum - ourSum))}</div></div>
-      </div>`
+      </div>${showLater ? `<div class="rep-later">${laterLineHtml(laterSum, laterN, `#/reports/suppliers/${later}`)}</div>` : ''}`
       + table([t('supplier'), ...(from ? [t('ss_opening')] : []), t('ss_purchases'), t('ss_returns'), t('ss_paid'), t('ss_deposits'), t('ss_due_col'), t('ss_our_col')],
         list.map((r) => [r.s.name, ...(from ? [balCell(r.open)] : []), N(r.buy), N(r.ret), N(r.paid), N(r.dep), N(r.net > 0.0005 ? r.net : 0), N(r.net < -0.0005 ? -r.net : 0)]),
         from ? [1, 2, 3, 4, 5, 6, 7] : [1, 2, 3, 4, 5, 6],
         [t('total'), ...(from ? [balTxt(sum('open'))] : []), money(sum('buy')), money(sum('ret')), money(sum('paid')), money(sum('dep')), money(dueSum), money(ourSum)]);
+    if (showLater) {
+      const line = `${t('dash_bal_later')}: ${money(laterSum)}`;
+      pdfTabs[0].footSub = `${line} (${laterSub(laterN)})`;
+      csv.rows.push([line, ...csv.headers.slice(1).map(() => '')]);
+      $('.bal-later', el).onclick = (e) => { e.preventDefault(); $('#ssup', el).value = String(later); run(); };
+    }
     // each supplier opens its detailed statement
     $$('#rep tbody tr', el).forEach((tr, i) => {
       const r = list[i]; if (!r) return;
