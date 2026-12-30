@@ -142,7 +142,7 @@ const viewOnly = () => state.profile.role === 'viewer' && !Object.values(state.p
 const mpriceHidden = () => !['view_mprices', 'mprice', 'mprop', 'mgm', 'mfinance', 'mprice_final', 'minvoice', 'mpay'].some((k) => can(k));
 const prPage = (rt) => (isMaint(rt) ? 'mrequests' : 'requests');
 const prPath = (rt, id) => `#/${prPage(rt)}${id ? `/${id}` : ''}`;
-// مراحل الطلب: [العنوان، المسؤول] — المقاولات 5 مراحل، والصيانة 6 (مسؤول قسم العقار بعد التسعير)
+// مراحل الطلب: [العنوان، المسؤول] — المقاولات 5 مراحل، والصيانة 6 (مدير قسم العقار بعد التسعير)
 const prSteps = (rt) => (isMaint(rt) ? [1, 2, 3, 4, 5, 6].map((n) => [t(`mstep${n}`), t(`mstep${n}_who`)])
   : [1, 2, 3, 4, 5].map((n) => [t(`step${n}`), t(`step${n}_who`)]));
 // Each report tab has its own permission (view_rep_<tab>); the reports page shows only when one of them is allowed
@@ -5051,7 +5051,7 @@ async function approvalSignatures(requestId) {
     docSigs('pr', requestId),
   ]);
   const last = (a) => [...ev].reverse().find((e) => e.action === a);
-  // طلب الصيانة: توقيع مسؤول قسم العقار بعد التسعير، والمشتريات = مسؤول مشتريات الصيانة
+  // طلب الصيانة: توقيع مدير قسم العقار بعد التسعير، والمشتريات = مسؤول مشتريات الصيانة
   const maint = isMaint(rq?.request_type);
   const boxes = [['sig_requester', last('submit')], ['sig_purchasing', last('price')], ...(maint ? [['sig_prop', last('prop_approve')]] : []),
     ['sig_gm', last('gm_approve')], ['sig_finance', last('fin_approve')], ['sig_final', last('final_approve')]];
@@ -5506,7 +5506,7 @@ function deliveryMeta(rec) {
 async function buildPoPdf(po) {
   let sigs;
   const sigOf = await docSigs('po', po.id);
-  const maint = isMaint(po.request_type);   // نفس توقيعات الشاشة: مسؤول قسم العقار ومسؤول مشتريات الصيانة
+  const maint = isMaint(po.request_type);   // نفس توقيعات الشاشة: مدير قسم العقار ومسؤول مشتريات الصيانة
   if (po.request_id) {
     const ev = await q(sb.from('purchase_request_events').select('action, created_at, user_id, on_behalf_name, profiles(full_name)').eq('request_id', po.request_id).order('id'));
     const last = (a) => [...ev].reverse().find((e) => e.action === a);
