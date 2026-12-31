@@ -5,18 +5,11 @@
 //   - مدير النظام (جلسة مسجّلة): يرجع الدليل كامل (الموظفون الفعّالون).
 //   - غير المدير / صفحة التسجيل: لازم يرسل email، ويرجع الاسم فقط لهذا الإيميل.
 // =====================================================================
-import { createClient } from 'npm:@supabase/supabase-js@2';
+import { createClient } from 'npm:@supabase/supabase-js@2.121.0';
+import { reply, allow, clientIp } from '../_shared/http.ts';
 
 const GRG_URL = 'https://vmobwzfbjloznctecmbr.supabase.co/rest/v1/rpc/employee_directory';
 const GRG_ANON = 'sb_publishable_Z3_ZHM7ACPwkAno1rqyoXw_QW3ytC4m';
-
-const CORS = {
-  'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
-  'Access-Control-Allow-Methods': 'POST, OPTIONS',
-};
-const json = (body: unknown, status = 200) =>
-  new Response(JSON.stringify(body), { status, headers: { ...CORS, 'Content-Type': 'application/json' } });
 
 const admin = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!,
   { auth: { persistSession: false, autoRefreshToken: false } });
@@ -51,14 +44,16 @@ async function isAdmin(req: Request): Promise<boolean> {
 }
 
 Deno.serve(async (req) => {
+  const json = reply(req);
   if (req.method === 'OPTIONS') return json({ ok: true });
   if (req.method !== 'POST') return json({ error: 'METHOD' }, 405);
   let body: { email?: string } = {};
-  try { body = await req.json(); } catch { /* empty body */ }
+  try { body = (await req.json()) ?? {}; } catch { /* empty body */ }
   try {
     if (await isAdmin(req)) return json(await directory());
     const email = String(body.email ?? '').trim().toLowerCase();
-    if (!email.includes('@')) return json([]);
+    if (!email.includes('@') || email.length > 254) return json([]);
+    if (!(await allow(admin, `dir:${clientIp(req)}`, 20, 900))) return json([], 429);
     const emp = (await directory()).find((e) => String(e.email ?? '').trim().toLowerCase() === email);
     return json(emp ? [{ email: emp.email, name: emp.name }] : []);
   } catch {

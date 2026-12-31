@@ -122,6 +122,7 @@ export const dict = {
     po_count: 'عدد الأوامر', po_total: 'إجمالي القيمة', po_sum: 'المجموع', po_sum_skipped: '(غير محسوب: {n} ملغي)',
     // errors
     err_INSUFFICIENT_STOCK: 'الكمية المتاحة في المخزن غير كافية',
+    err_server: 'حدث خطأ غير متوقع. حاول مرة أخرى، وإذا تكرر فأخبر مدير النظام', err_field_limit: 'النص المكتوب طويل جداً أو الرقم غير صحيح', err_bad_login: 'البريد أو كلمة المرور غير صحيحة', err_user_exists: 'يوجد حساب بهذا البريد. ادخل به بدل إنشاء حساب', err_weak_password: 'كلمة المرور ضعيفة. اكتب 10 أحرف على الأقل، فيها أحرف وأرقام', err_signup_off: 'إنشاء الحسابات متوقف. اطلب حسابك من مدير النظام', err_TOO_MANY: 'محاولات كثيرة. انتظر ربع ساعة ثم حاول مرة أخرى',
     err_line_incomplete: 'البند {n}: اختر الصنف واكتب كميته، أو احذف السطر', err_not_found: 'غير موجود، أو ليست لديك صلاحية لرؤيته', err_network: 'تعذّر الاتصال. تأكد من الإنترنت ثم حاول مرة أخرى',
     // أسماء الحقول في سجل النشاط
     au_f_alert_level: 'مستوى التنبيه', au_f_amount: 'المبلغ', au_f_approved_by: 'اعتمده', au_f_building_id: 'القسيمة', au_f_building_ids: 'القسائم المسموحة', au_f_category_id: 'التصنيف',
@@ -471,6 +472,7 @@ export const dict = {
     per_g_quarter: 'Quarterly', per_g_half: 'Half-yearly', per_g_other: 'Nine months & annual',
     po_count: 'Orders', po_total: 'Total value', po_sum: 'Total', po_sum_skipped: '(not counted: {n} cancelled)',
     err_INSUFFICIENT_STOCK: 'Not enough stock available in this warehouse',
+    err_server: 'Something went wrong. Try again; if it keeps happening, tell the system admin', err_field_limit: 'The text is too long or the number is not valid', err_bad_login: 'Wrong e-mail or password', err_user_exists: 'This e-mail already has an account. Sign in instead', err_weak_password: 'Weak password. Use at least 10 characters with letters and digits', err_signup_off: 'Sign-up is closed. Ask the system admin for an account', err_TOO_MANY: 'Too many attempts. Wait 15 minutes and try again',
     err_line_incomplete: 'Line {n}: choose the item and type its quantity, or remove the line', err_not_found: 'Not found, or you do not have permission to see it', err_network: 'Could not connect. Check the internet and try again',
     // أسماء الحقول في سجل النشاط
     au_f_alert_level: 'Alert level', au_f_amount: 'Amount', au_f_approved_by: 'Approved by', au_f_building_id: 'Plot', au_f_building_ids: 'Allowed plots', au_f_category_id: 'Category',

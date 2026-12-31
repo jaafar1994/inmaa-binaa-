@@ -4,15 +4,8 @@
 //  يُنشئ حسابه في النظام لحظة الاعتماد، فيأخذ الدور والصلاحيات المعتمدة عبر handle_new_user.
 //  كلمة المرور عشوائية ولا يعرفها أحد؛ الموظف يدخل ببيانات GRG (دالة grg-login).
 // =====================================================================
-import { createClient } from 'npm:@supabase/supabase-js@2';
-
-const CORS = {
-  'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
-  'Access-Control-Allow-Methods': 'POST, OPTIONS',
-};
-const json = (body: unknown, status = 200) =>
-  new Response(JSON.stringify(body), { status, headers: { ...CORS, 'Content-Type': 'application/json' } });
+import { createClient } from 'npm:@supabase/supabase-js@2.121.0';
+import { reply, logged } from '../_shared/http.ts';
 
 const admin = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!,
   { auth: { persistSession: false, autoRefreshToken: false } });
@@ -27,11 +20,12 @@ async function isAdmin(req: Request): Promise<boolean> {
 }
 
 Deno.serve(async (req) => {
+  const json = reply(req);
   if (req.method === 'OPTIONS') return json({ ok: true });
   if (req.method !== 'POST') return json({ error: 'METHOD' }, 405);
   if (!(await isAdmin(req))) return json({ error: 'NOT_ADMIN' }, 403);
   let body: { email?: string } = {};
-  try { body = await req.json(); } catch { /* empty */ }
+  try { body = (await req.json()) ?? {}; } catch { /* empty */ }
   const email = String(body.email ?? '').trim().toLowerCase();
   if (!email.includes('@')) return json({ error: 'BAD_EMAIL' }, 400);
   const { data: appr } = await admin.from('grg_approvals').select('email, full_name, used_at').eq('email', email).maybeSingle();
@@ -40,8 +34,9 @@ Deno.serve(async (req) => {
   if (prof) return json({ ok: true, existed: true });
   const { error } = await admin.auth.admin.createUser({
     email, password: crypto.randomUUID() + crypto.randomUUID(), email_confirm: true,
+    app_metadata: { grg_verified: true },  // علامة الخادم: بها فقط يأخذ الحساب صلاحياته المعتمدة (security_audit_1.sql)
     user_metadata: { full_name: appr.full_name ?? '' },
   });
-  if (error && !/already/i.test(error.message)) return json({ error: error.message }, 400);
+  if (error && !/already/i.test(error.message)) return json(logged('createUser', error), 400);
   return json({ ok: true });
 });

@@ -6,18 +6,11 @@
 //  POST {}  (Authorization لمدير النظام، أو x-grg-sync بالسر المحفوظ في vault)
 //  → { ok, changed: [{ from, to }], access: { stopped, restored, mobiles } }
 // =====================================================================
-import { createClient } from 'npm:@supabase/supabase-js@2';
+import { createClient } from 'npm:@supabase/supabase-js@2.121.0';
+import { reply, logged } from '../_shared/http.ts';
 
 const GRG_URL = 'https://vmobwzfbjloznctecmbr.supabase.co/rest/v1/rpc/employee_directory';
 const GRG_ANON = 'sb_publishable_Z3_ZHM7ACPwkAno1rqyoXw_QW3ytC4m';
-
-const CORS = {
-  'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
-  'Access-Control-Allow-Methods': 'POST, OPTIONS',
-};
-const json = (body: unknown, status = 200) =>
-  new Response(JSON.stringify(body), { status, headers: { ...CORS, 'Content-Type': 'application/json' } });
 
 const admin = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!,
   { auth: { persistSession: false, autoRefreshToken: false } });
@@ -49,6 +42,7 @@ async function allowed(req: Request): Promise<boolean> {
 }
 
 Deno.serve(async (req) => {
+  const json = reply(req);
   if (req.method === 'OPTIONS') return json({ ok: true });
   if (req.method !== 'POST') return json({ error: 'METHOD' }, 405);
   if (!(await allowed(req))) return json({ error: 'NOT_ADMIN' }, 403);
@@ -84,5 +78,5 @@ Deno.serve(async (req) => {
 
   // 2) who may sign in: account_requested / terminated
   const { data: access, error: aErr } = await admin.rpc('grg_apply_access', { p_emps: all });
-  return json({ ok: true, changed, access: aErr ? { error: aErr.message } : access });
+  return json({ ok: true, changed, access: aErr ? logged('grg_apply_access', aErr) : access });
 });
