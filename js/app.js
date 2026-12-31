@@ -168,7 +168,7 @@ function toast(msg, isError = false) {
 function errMsg(e) {
   const m = e?.message || String(e);
   for (const code of ['INSUFFICIENT_STOCK', 'NOT_ALLOWED', 'OVER_RECEIPT', 'SAME_WAREHOUSE', 'LAST_ADMIN', 'PERM_CHANGED', 'NEED_PLOTS',
-    'PR_NOT_APPROVED', 'INVALID_STATUS', 'TYPE_LOCKED', 'PO_NOT_RECEIVABLE', 'NEED_SUPPLIER', 'NEED_PRICES', 'NEED_LINES', 'RFQ_EMPTY', 'RFQ_CLOSED', 'RFQ_LINK_EXPIRED', 'RFQ_CHANGED', 'RFQ_HAS_PR', 'NEED_COMMENT', 'NEED_CHEQUE', 'UNIT_MISMATCH', 'DIRECT_NEEDS_UNIT', 'PR_HAS_PO', 'LINE_RECEIVED', 'QTY_BELOW_RECEIVED', 'PO_RECEIVED_WH', 'OVER_RETURN', 'NO_LINES', 'INSUFFICIENT_BALANCE', 'BALANCE_NEED_PO', 'DISCOUNT_OVER_TOTAL', 'DISCOUNT_PAID_BALANCE', 'DISCOUNT_INVALID', 'AMOUNT_POSITIVE', 'PAID_AMOUNT_INVALID', 'PAY_ONE_SUPPLIER', 'PAY_CHANGED', 'PAY_NONE', 'NEED_PAY_METHOD', 'MV_LINKED_RETURN', 'MV_BELOW_RETURNED', 'MV_NOT_FOUND', 'OLD_XLS', 'NOT_XLSX', 'NO_HEADER', 'EMAIL_DOMAIN_NOT_ALLOWED', 'REMIND_TOO_SOON', 'ARRIVED_LATE', 'DEPUTY_DATES', 'DEPUTY_SAME', 'DEPUTY_INACTIVE', 'DEPUTY_KEYS', 'DEPUTY_SCOPED', 'DEPUTY_OVERLAP', 'DEPUTY_AWAY', 'DEPUTY_BUSY', 'DEPUTY_CROSS']) {
+    'PR_NOT_APPROVED', 'INVALID_STATUS', 'TYPE_LOCKED', 'PO_NOT_RECEIVABLE', 'NEED_SUPPLIER', 'NEED_PRICES', 'NEED_LINES', 'RFQ_EMPTY', 'RFQ_CLOSED', 'RFQ_LINK_EXPIRED', 'RFQ_CHANGED', 'RFQ_HAS_PR', 'NEED_COMMENT', 'NEED_CHEQUE', 'UNIT_MISMATCH', 'DIRECT_NEEDS_UNIT', 'PR_HAS_PO', 'LINE_HAS_RETURN', 'LINE_RECEIVED', 'QTY_BELOW_RECEIVED', 'PO_RECEIVED_WH', 'OVER_RETURN', 'NO_LINES', 'INSUFFICIENT_BALANCE', 'BALANCE_NEED_PO', 'DISCOUNT_OVER_TOTAL', 'DISCOUNT_PAID_BALANCE', 'DISCOUNT_INVALID', 'AMOUNT_POSITIVE', 'PAID_AMOUNT_INVALID', 'PAY_ONE_SUPPLIER', 'PAY_CHANGED', 'PAY_NONE', 'NEED_PAY_METHOD', 'MV_LINKED_RETURN', 'MV_BELOW_RETURNED', 'MV_NOT_FOUND', 'OLD_XLS', 'NOT_XLSX', 'NO_HEADER', 'EMAIL_DOMAIN_NOT_ALLOWED', 'REMIND_TOO_SOON', 'ARRIVED_LATE', 'DEPUTY_DATES', 'DEPUTY_SAME', 'DEPUTY_INACTIVE', 'DEPUTY_KEYS', 'DEPUTY_SCOPED', 'DEPUTY_OVERLAP', 'DEPUTY_AWAY', 'DEPUTY_BUSY', 'DEPUTY_CROSS']) {
     if (m.includes(code)) return t(`err_${code}`);
   }
   const dupInv = m.match(/DUP_INVOICE:(\S*)/);
@@ -4027,7 +4027,7 @@ function linesEditorHtml(withPrice, { lineSup = false } = {}) {
     <button type="button" class="btn sm" id="add-line" style="margin-top:8px">+ ${esc(t('add_line'))}</button>`;
 }
 
-function initLinesEditor(form, withPrice, initial = [], { keepIds = false, lineSup = false, skipPo = null, noRise = false } = {}) {
+function initLinesEditor(form, withPrice, initial = [], { keepIds = false, lineSup = false, skipPo = null, noRise = false, returnedOf = () => 0, onRecalc = () => {} } = {}) {
   const body = $('#lines', form);
   const recalc = () => {
     $$('tr', body).forEach((tr, i) => { $('.ln', tr).textContent = i + 1; });   // automatic line numbers
@@ -4049,6 +4049,7 @@ function initLinesEditor(form, withPrice, initial = [], { keepIds = false, lineS
     });
     $('#rise-box', form).innerHTML = riseNoticeHtml(priced, { skipPo });
     $('#grand', form).textContent = money(g);
+    onRecalc();
     if (lineSup) {   // مجموع كل مورد (كل مورد يصدر له أمر شراء منفصل)
       const head = form.elements.supplier_id?.value;
       const sums = new Map();
@@ -4075,10 +4076,13 @@ function initLinesEditor(form, withPrice, initial = [], { keepIds = false, lineS
     if (keepIds && l.id) tr.dataset.lid = l.id;
     if (lineSup && l.list_price != null) tr.dataset.list = l.list_price;   // no longer used; earlier entries are kept as they are
     const recv = Number(l.received_qty || 0);
-    if (keepIds && recv > 0) {   // received lines: item fixed, cannot be removed, qty not below received
-      $('[name=litem]', tr).disabled = true;
-      $('[data-rm]', tr).disabled = true;
-      $('[name=lqty]', tr).min = recv;
+    if (keepIds && recv > 0) {   // received lines: the admin may correct them (confirmed on save), unless goods were returned on the line
+      if (returnedOf(l.id) > 0) {
+        $('[name=litem]', tr).disabled = true;
+        $('[data-rm]', tr).disabled = true;
+        $('[data-rm]', tr).title = t('err_LINE_HAS_RETURN');
+        $('[name=lqty]', tr).min = returnedOf(l.id);
+      }
       $('[name=lqty]', tr).title = `${t('received')}: ${num(recv, 3)}`;
       $('[name=lqty]', tr).insertAdjacentHTML('afterend', `<small class="muted recv-note">${esc(t('received'))}: ${num(recv, 3)}</small>`);
     }
@@ -4117,6 +4121,34 @@ function initLinesEditor(form, withPrice, initial = [], { keepIds = false, lineS
     ...(withPrice ? { unit_price: Number($('[name=lprice]', tr).value || 0) } : {}),
     ...(lineSup ? { supplier_id: $('[name=lsup]', tr).value ? Number($('[name=lsup]', tr).value) : null, list_price: tr.dataset.list ? Number(tr.dataset.list) : null } : {}),
   })).filter((l) => l.item_id && l.quantity > 0);
+}
+
+// تصحيح البنود المستلمة في أمر الشراء (مدير النظام): ما الذي تغيّر بين البنود المحفوظة وما في النافذة
+function receivedFixes(po, lines) {
+  const item = (id) => state.refs.items.find((i) => i.id === Number(id));
+  return po.purchase_order_lines.filter((l) => Number(l.received_qty) > 0).flatMap((l) => {
+    const now = lines.find((x) => x.id === l.id);
+    const name = itemLabel(item(l.item_id) ?? l.items);
+    if (!now) return [t('fix_del').replace('{i}', () => name).replace('{q}', () => num(l.received_qty, 3))];
+    const out = [];
+    if (now.item_id !== l.item_id) out.push(t('fix_item').replace('{i}', () => name).replace('{n}', () => itemLabel(item(now.item_id))));
+    if (now.quantity < Number(l.received_qty)) out.push(t('fix_qty').replace('{i}', () => itemLabel(item(now.item_id))).replace('{a}', () => num(l.received_qty, 3)).replace('{b}', () => num(now.quantity, 3)));
+    return out;
+  });
+}
+// أثر التصحيح: الإجمالي والمدفوع والمخزن
+function receivedFixHtml(po, fixes, lines, disc) {
+  const ret = returnsValue(po.purchase_returns);
+  const was = poNet(po) - ret; const net = poTotal(lines) - disc - ret;
+  const left = net - poPaid(po);
+  const rows = [t('fix_total').replace('{a}', () => money(was)).replace('{b}', () => money(net))];
+  if (po.paid && po.payment_method === 'balance') rows.push(t('fix_pay_balance'));
+  else if (po.paid) {
+    rows.push(`${t('fix_paid').replace('{a}', () => money(poPaid(po)))}${Math.abs(left) < 0.0005 ? '' : ` ${t(left < 0 ? 'pay_over' : 'pay_left')}: ${money(Math.abs(left))}`}`);
+  }
+  rows.push(t(po.direct_unit ? 'fix_stock_none' : 'fix_stock'));
+  return `<ul class="fix-list">${fixes.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>
+    <div class="fix-effect">${rows.map((x) => `<div>${esc(x)}</div>`).join('')}</div>`;
 }
 
 // صنف بدون كمية (أو كمية بدون صنف): تنبيه بدل أن يُحذف السطر بصمت
@@ -5247,14 +5279,23 @@ function orderForm(po = null, preset = {}) {
       ${canDoc(po?.request_type, 'invoice') ? invoiceFieldsHtml(po ?? {}) : ''}
       ${canDoc(po?.request_type, 'pay') ? paymentFieldsHtml(po ?? {}) : ''}
       <h3>${esc(t('lines'))}</h3>${linesEditorHtml(true)}
+      ${recvd ? '<div id="fix-box" class="notice" hidden></div>' : ''}
       ${discountFieldHtml(po ?? {})}`,
     onOpen: (form) => {
       bindSupplierAdd(form.supplier_id);
-      getLines = initLinesEditor(form, true, po?.purchase_order_lines ?? [], { keepIds: admin, skipPo: po?.number ?? null }); bindUnitField(form, 'warehouse_id', po?.unit_id ?? preset.unit_id);
+      const showFix = () => {
+        if (!recvd || !getLines) return;
+        const lines = getLines(); const fixes = receivedFixes(po, lines); const box = $('#fix-box', form);
+        box.hidden = !fixes.length;
+        box.innerHTML = fixes.length ? `<strong>${esc(t('fix_title'))}</strong>${receivedFixHtml(po, fixes, lines, Number(form.discount?.value || 0))}` : '';
+      };
+      getLines = initLinesEditor(form, true, po?.purchase_order_lines ?? [], { keepIds: admin, skipPo: po?.number ?? null, onRecalc: showFix,
+        returnedOf: (id) => (po?.purchase_returns ?? []).reduce((s2, r) => s2 + r.purchase_return_lines.filter((x) => x.po_line_id === id).reduce((s3, x) => s3 + Number(x.quantity), 0), 0) }); bindUnitField(form, 'warehouse_id', po?.unit_id ?? preset.unit_id);
       wCheck = bindWarrantyWarn(form, () => form.unit_id.value, () => getLines(), { po: po?.id, pr: po?.request_id });
       bindInvoiceFields(form);
       bindPaymentFields(form);
       bindDiscountField(form, () => poTotal(getLines()));
+      form.discount?.addEventListener('input', showFix);
     },
     onSubmit: async (form) => {
       if (!linesComplete(form)) return false;
@@ -5265,6 +5306,9 @@ function orderForm(po = null, preset = {}) {
       if (!admin && !wCheck()) return false;
       if (!checkPayment(form)) return false;
       if (!(await checkInvoiceDup(form, form.supplier_id.value, 'po', po?.id, po?.request_id))) return false;
+      const fixes = recvd ? receivedFixes(po, lines) : [];
+      if (fixes.length && !(await openModal({ title: t('fix_ask'), stack: true, submitLabel: t('fix_yes'), onSubmit: async () => true,
+        body: receivedFixHtml(po, fixes, lines, disc) }))) return false;
       const saveInvoice = async (id) => {
         await saveDiscount(id, disc, po?.discount);
         await savePayment(form, 'po', id, po ?? {});
@@ -5284,7 +5328,7 @@ function orderForm(po = null, preset = {}) {
         order_date: form.order_date.value, expected_date: po?.expected_date ?? null, notes: form.notes.value.trim() || null,
       };
       if (admin) {
-        await q(sb.rpc('admin_update_po', { p_id: po.id, p_head: head, p_lines: lines }));
+        await q(sb.rpc('admin_update_po', { p_id: po.id, p_head: { ...head, fix_received: fixes.length > 0 }, p_lines: lines }));
         if (head.request_type !== (po.request_type ?? null)) await q(sb.rpc('admin_set_request_type', { p_kind: 'po', p_id: po.id, p_type: head.request_type ?? '' }));
         await saveInvoice(po.id);
         return po.id;

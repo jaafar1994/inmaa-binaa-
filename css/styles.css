@@ -1624,3 +1624,9 @@ html[data-theme="dark"] .dep-back { color: #7fe0aa; }
 /* الموقع لا يعمل داخل إطار في موقع آخر (js/boot.js) */
 html.framed body > * { display: none !important; }
 html.framed body::before { content: 'افتح الموقع في نافذة مستقلة'; display: block; padding: 48px 16px; text-align: center; font-size: 18px; }
+
+/* تصحيح البنود المستلمة في أمر الشراء: ما سيتغير وأثره */
+#fix-box { margin-top: 12px; }
+.fix-list { margin: 6px 0; padding-inline-start: 20px; }
+.fix-list li { font-weight: 700; margin-bottom: 4px; }
+.fix-effect { display: grid; gap: 4px; padding-top: 8px; border-top: 1px dashed currentColor; }
