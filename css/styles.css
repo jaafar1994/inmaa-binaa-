@@ -1635,3 +1635,32 @@ html.framed body::before { content: 'افتح الموقع في نافذة مس�
 .fix-list { margin: 6px 0; padding-inline-start: 20px; }
 .fix-list li { font-weight: 700; margin-bottom: 4px; }
 .fix-effect { display: grid; gap: 4px; padding-top: 8px; border-top: 1px dashed currentColor; }
+
+/* =====================================================================
+   بيانات الشركة في الطباعة: الترويسة، والملاحظة أسفل أمر الشراء، ومعاينتهما في الإعدادات
+   ===================================================================== */
+.co-id { display: flex; flex-direction: column; gap: 2px; min-width: 0; text-align: start; overflow-wrap: anywhere; }
+.co-id strong { font-family: var(--head-font); font-weight: 800; color: #0b3a75; line-height: 1.5; }
+.co-id small { color: #6b7280; }
+.po-note { white-space: pre-line; overflow-wrap: anywhere; color: #1d2433; background: #f4ede0; border-inline-start: 3px solid #0b3a75; border-radius: 4px; padding: 8px 12px; }
+#content > .po-note { display: none; }
+.co-panel { margin-top: 14px; }
+.co-fields { border: 0; margin: 0; min-width: 0; padding: 16px 20px 20px; }
+.co-prev > small { display: block; color: var(--muted); font-size: calc(12px * var(--fs, 1)); margin-bottom: 6px; }
+.co-paper { background: #fff; color: #1d2433; border: 1px solid #e2d8c3; border-radius: 6px; box-shadow: 0 6px 18px rgba(60, 40, 10, .12); padding: 18px; margin-bottom: 16px; font-size: calc(12px * var(--fs, 1)); }
+.co-head { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding-bottom: 10px; border-bottom: 2px solid #0b3a75; }
+.co-head img { height: 34px; flex: none; }
+.co-head span { font-family: var(--head-font); font-weight: 700; color: #0b3a75; }
+.co-head .co-id strong { font-size: calc(15px * var(--fs, 1)); }
+.co-body { padding: 12px 0; display: grid; gap: 8px; }
+.co-body b { color: #0b3a75; }
+.co-body i { display: block; height: 8px; border-radius: 4px; background: #efe9dc; }
+.co-body i:last-child { width: 60%; }
+@media screen and (max-width: 520px) { .co-paper { padding: 12px; } .co-head img { height: 24px; } .co-head .co-id strong { font-size: calc(13px * var(--fs, 1)); } }
+@media print {
+  .print-head { gap: 16px; }
+  .print-head img { flex: none; }
+  .print-head .co-id strong { font-size: calc(14px * var(--fs, 1)); }
+  .print-head .co-id small { font-size: calc(10.5px * var(--fs, 1)); }
+  #content > .po-note { display: block; margin-top: 8px; padding: 6px 10px; font-size: calc(10.5px * var(--fs, 1)); break-inside: avoid; }
+}

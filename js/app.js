@@ -121,6 +121,24 @@ const depFor = (uid, k) => (state.deps ?? []).find((d) => d.deputy_id === uid &&
   && (d.steps.includes(k) || (k === 'see_all_pr' && d.steps.some((x) => DEP_STEPS.contracting.includes(x))) || (k === 'see_all_mpr' && d.steps.some((x) => DEP_STEPS.maintenance.includes(x)))));
 const depOf = (uid, k) => (state.deps ?? []).find((d) => d.principal_id === uid && depNow(d) && d.steps.includes(k));   // who stands in for this absent account
 const behalfText = (name) => `${t('dep_behalf')} ${name}`;
+// بيانات الشركة في الطباعة و PDF (الإعدادات ← مدير النظام). الخانة الفارغة تبقى على الشكل الأصلي
+const CO_KEYS = ['name', 'phone', 'address', 'po_note'];
+async function loadCompany() {
+  const row = await q(sb.from('app_settings').select('value').eq('key', 'company_print').maybeSingle());
+  state.company = row?.value ?? {};
+  showPrintHead();
+}
+const ltrText = (s) => `\u2066${s}\u2069`;   // رقم الهاتف يبقى من اليسار لليمين داخل السطر العربي
+const coLines = (c) => [c.phone ? `${t('phone')}: ${ltrText(c.phone)}` : '', c.address ?? ''].filter(Boolean);
+function printHeadHtml(c = state.company ?? {}) {
+  const lines = coLines(c);
+  const logo = `<img src="${LOGO.dark}" alt="">`;
+  if (!c.name && !lines.length) return `${logo}<span>${esc(SYSTEM_NAME[state.lang])}</span>`;
+  return `<div class="co-id"><strong>${esc(c.name || COMPANY_NAME[state.lang])}</strong>${lines.map((x) => `<small>${esc(x)}</small>`).join('')}</div>${logo}`;
+}
+function showPrintHead() { const h = $('#print-head'); if (h) h.innerHTML = printHeadHtml(); }
+const poNoteHtml = (c = state.company ?? {}) => (c.po_note ? `<div class="po-note">${esc(c.po_note)}</div>` : '');
+
 async function loadDeps() { state.deps = await q(sb.rpc('deputies_list')); }
 // Approval inbox only: the "purchase requests" page is hidden for the account, but it holds an approval
 // step (finance / general manager / purchasing) → it still sees the requests waiting for its action.
@@ -1484,6 +1502,35 @@ async function costingLinkSettings(el) {
   load();
 }
 
+// بيانات الشركة في الطباعة: للمدير فقط، مع معاينة تتغير أثناء الكتابة
+async function companySettings(el) {
+  const form = $('#co-form', el), btn = $('#co-save', el);
+  const read = () => Object.fromEntries(CO_KEYS.map((k) => [k, form.elements[k].value.trim()]));
+  const show = () => {
+    const c = read();
+    $('#co-paper', el).innerHTML = `<div class="co-head">${printHeadHtml(c)}</div>
+      <div class="co-body" aria-hidden="true"><b>${esc(t('po_doc'))}</b><i></i><i></i><i></i></div>${poNoteHtml(c)}`;
+  };
+  form.oninput = show;
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    const value = read();
+    btn.disabled = true;
+    const { error } = await sb.from('app_settings').upsert({ key: 'company_print', value, updated_at: new Date().toISOString() });
+    btn.disabled = false;
+    if (error) { toast(errMsg(error), true); return; }
+    state.company = value;
+    showPrintHead();
+    toast(t('saved'));
+  };
+  show();
+  // لا حفظ قبل قراءة المحفوظ، حتى لا تُمسح البيانات بخانات فارغة
+  try { await loadCompany(); } catch (e) { toast(errMsg(e), true); return; }
+  CO_KEYS.forEach((k) => { form.elements[k].value = state.company[k] ?? ''; });
+  $('#co-fields', el).disabled = false;
+  show();
+}
+
 async function pageSettings(el) {
   const DOTS = { default: '#e9dcc0', light: '#ffffff', dark: '#0f1621' };
   el.innerHTML = `
@@ -1516,6 +1563,19 @@ async function pageSettings(el) {
       <div class="set-foot">${esc(t('set_hint'))}</div>
     </div>
     ${state.profile?.role === 'admin' ? `
+    <form class="set-panel co-panel" id="co-form">
+      <div class="set-row"><div class="set-label"><b>${esc(t('co_title'))}</b><small>${esc(t('co_hint'))}</small></div></div>
+      <fieldset class="co-fields" id="co-fields" disabled>
+        <div class="form-grid">
+          <label class="field"><span>${esc(t('co_name'))}</span><input name="name" maxlength="60" placeholder="${esc(COMPANY_NAME[state.lang])}"></label>
+          <label class="field"><span>${esc(t('phone'))}</span><input name="phone" dir="ltr" maxlength="50" inputmode="tel" placeholder="+965"></label>
+          <label class="field full"><span>${esc(t('address'))}</span><input name="address" maxlength="90"></label>
+          <label class="field full"><span>${esc(t('co_note'))}</span><textarea name="po_note" rows="3" maxlength="500" placeholder="${esc(t('co_note_ph'))}"></textarea></label>
+        </div>
+        <div class="co-prev"><small>${esc(t('co_preview'))}</small><div class="co-paper" id="co-paper"></div></div>
+        <button class="btn primary" type="submit" id="co-save">${esc(t('save'))}</button>
+      </fieldset>
+    </form>
     <div class="set-panel" style="margin-top:14px">
       <div class="set-row">
         <div class="set-label"><b>${esc(t('bk_title'))}</b><small>${esc(t('bk_hint'))}</small><small id="bk-last"></small></div>
@@ -1548,6 +1608,7 @@ async function pageSettings(el) {
     };
     showLast();
     costingLinkSettings(el);
+    companySettings(el);
     $('#bk-send', el).onclick = async (e) => {
       const b = e.currentTarget;
       b.disabled = true;
@@ -1613,7 +1674,7 @@ function renderLayout() {
       </aside>
       <div class="main">
         ${FLAG}
-        <div class="print-head"><img src="${LOGO.dark}" alt=""><span>${esc(SYSTEM_NAME[state.lang])}</span></div>
+        <div class="print-head" id="print-head">${printHeadHtml()}</div>
         <div class="bg-mark" aria-hidden="true"></div>
         <header class="topbar">
           <button class="btn menu-btn" id="menu-btn">☰</button>
@@ -1782,6 +1843,7 @@ async function onSession(session) {
   state.session = session;
   state.profile = null;
   state.deps = [];
+  state.company = {};
   if (session) {
     try {
       const [me, sig] = await Promise.all([
@@ -1790,7 +1852,7 @@ async function onSession(session) {
       ]);
       if (!me) { render(); return; }   // the account isn't active yet: render() says so
       state.profile = { ...me, signature: sig?.signature ?? null };
-      await Promise.all([loadRefs(), loadDeps().catch(() => { state.deps = []; })]);
+      await Promise.all([loadRefs(), loadDeps().catch(() => { state.deps = []; }), loadCompany().catch(() => {})]);
       startNotifications();
       startPresence();
       if (navigator.serviceWorker) navigator.serviceWorker.ready.then(() => syncPush());
@@ -5459,8 +5521,13 @@ async function renderDocPdf(spec) {
     ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, PW, PH);
     ['#007a3d', '#ffffff', '#ce1126', '#000000'].forEach((col, i) => { ctx.fillStyle = col; ctx.fillRect(0, i * 4, PW, 4); });   // Kuwait flag stripe
     if (logo) { const h = 70; const w = h * (logo.width / logo.height || 3.86); ctx.drawImage(logo, rtl ? M : PW - M - w, 40, w, h); }
-    text(COMPANY_NAME[state.lang], M, 80, { size: 30, weight: 800, color: NAVY, font: FB });
-    text(SYSTEM_NAME[state.lang], M, 112, { size: 19, color: MUTED });
+    const co = state.company ?? {}; const lines = coLines(co); const hw = CW - 320;   // عرض الترويسة بجانب الشعار
+    const name = co.name || COMPANY_NAME[state.lang];
+    ctx.font = `800 30px ${FB}`;
+    const ns = Math.max(18, Math.min(30, Math.floor((30 * hw) / ctx.measureText(name).width)));
+    text(name, M, lines.length > 1 ? 66 : 80, { size: ns, weight: 800, color: NAVY, font: FB, max: hw });
+    if (lines.length > 1) lines.forEach((x, i) => text(x, M, 95 + i * 26, { size: 18, color: MUTED, max: hw }));
+    else text(lines[0] ?? SYSTEM_NAME[state.lang], M, 112, { size: 19, color: MUTED, max: hw });
     hline(135, NAVY, 3);
     y = 135;
     pages.push(c);
@@ -5598,6 +5665,17 @@ async function renderDocPdf(spec) {
       ctx.setLineDash([4, 4]); ctx.strokeStyle = '#b9a77f'; ctx.beginPath(); ctx.moveTo(bx + 14, y + SH - 30); ctx.lineTo(bx + bw - 14, y + SH - 30); ctx.stroke(); ctx.setLineDash([]);
       text(sg.foot ?? t('signature'), sx, y + SH - 10, { size: 14, color: MUTED });
     });
+    y = top + rowsN * (SH + gap);
+  }
+  if (spec.footNote) {                                      // ملاحظة الشركة أسفل المستند
+    const ls = spec.footNote.split('\n').flatMap((x) => (x.trim() ? wrap(x.trim(), 19, CW - 44) : ['']));
+    const FH = ls.length * 30 + 28;
+    if (y + 10 + FH > LIMIT) { newPage(); y += 20; }
+    y += 10;
+    ctx.fillStyle = SAND; ctx.fillRect(M, y, CW, FH);
+    ctx.fillStyle = NAVY; ctx.fillRect(rtl ? PW - M - 5 : M, y, 5, FH);
+    ls.forEach((x, i) => text(x, M + 24, y + 36 + i * 30, { size: 19, max: CW - 44 }));
+    y += FH;
   }
   footer();
 
@@ -5655,7 +5733,7 @@ async function buildPoPdf(po) {
     subtotals: Number(po.discount) > 0 ? [{ label: t('total'), value: money(poTotal(ls)) }, { label: t('po_discount'), value: `- ${money(po.discount)}` }] : [],
     total: { label: Number(po.discount) > 0 ? t('po_net') : t('total'), value: money(poNet(po)) },
     notes: [po.notes ? `${t('notes')}: ${po.notes}` : ''],
-    sigs,
+    sigs, footNote: state.company?.po_note,
   });
 }
 
@@ -5799,6 +5877,7 @@ const sendPoToStorekeeper = (po) => whatsappDialog({
 });
 
 async function pageOrderDetail(el, id) {
+  const company = loadCompany().catch(() => {});   // آخر بيانات حفظها المدير، ولو كان الموقع مفتوحاً من قبل
   const po = await q(sb.from('purchase_orders')
     .select('*, suppliers(*), warehouses(code,name_ar,name_en,kind), purchase_requests(number), creator:profiles!purchase_orders_created_by_fkey(full_name), approver:profiles!purchase_orders_approved_by_fkey(full_name), purchase_order_lines(*, items(sku,name_ar,name_en,unit))')
     .eq('id', id).single());
@@ -5810,6 +5889,7 @@ async function pageOrderDetail(el, id) {
   po.purchase_returns = returns;
   // orders paid together in one payment have exactly the same payment time
   if (po.paid && po.paid_at) po.pay_mates = await q(sb.from('purchase_orders').select('id, number').eq('supplier_id', po.supplier_id).eq('paid', true).eq('paid_at', po.paid_at).neq('id', po.id).order('id'));
+  await company;
   const returnedOf = (lineId) => returns.reduce((s2, r) => s2 + r.purchase_return_lines.filter((x) => x.po_line_id === lineId).reduce((s3, x) => s3 + Number(x.quantity), 0), 0);
   const canReturn = po.status !== 'cancelled' && can('po_return')
     && po.purchase_order_lines.some((l) => Number(l.received_qty) - returnedOf(l.id) > 0);
@@ -5875,6 +5955,7 @@ async function pageOrderDetail(el, id) {
     <div style="margin-top:16px">${po.request_id ? await approvalSignatures(po.request_id)
       : sigGrid([{ label: t('sig_created'), name: po.creator?.full_name, sig: sigOf.get(po.created_by), at: po.created_at },
         { label: t('sig_gm'), name: po.approver?.full_name, sig: sigOf.get(po.approved_by), noPrint: !po.approver }])}</div>
+    ${poNoteHtml()}
     ${returns.length ? `<div class="card card-pad no-print" style="margin-top:16px"><h3>↩ ${esc(t('ret_docs'))}</h3>
       <div class="table-wrap"><table><thead><tr><th>${esc(t('ret_doc'))}</th><th>${esc(t('date'))}</th><th>${esc(t('invoice_no'))}</th>
         <th class="num">${esc(t('lines'))}</th><th class="num">${esc(t('total'))}</th><th></th></tr></thead><tbody>
