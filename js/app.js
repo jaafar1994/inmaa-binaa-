@@ -1654,6 +1654,7 @@ const ROUTES = {
 };
 
 async function route() {
+  if (!state.session && $('#auth-form')) return render();   // صفحة الدخول: #signup يفتح التسجيل، وحذفه يعيد الدخول
   if (!state.profile) return;
   document.body.classList.remove('nav-open');
   closeNotifPanel();
@@ -1686,7 +1687,8 @@ function render() {
     $('#app').innerHTML = `<div class="auth"><div class="card"><h2>⚙️</h2><p>${esc(t('err_config'))}</p></div></div>`;
     return;
   }
-  if (!state.session) return renderAuth();
+  // لا زر لإنشاء حساب: الموظف يُعتمد من دليل GRG. نموذج التسجيل يُفتح بالرابط #signup فقط (موظف برقم هاتف، والتسجيل مفتوح مؤقتاً)
+  if (!state.session) return renderAuth(location.hash === '#signup' ? 'signup' : 'login');
   if (!state.profile) {
     $('#app').innerHTML = `<div class="auth"><div class="card"><p>${esc(t('acc_inactive'))}</p>
       <button class="btn" id="logout-btn">${esc(t('logout'))}</button></div></div>`;
@@ -1727,12 +1729,10 @@ function renderAuth(mode = 'login') {
         <label class="field"><span>${esc(t('email_or_phone'))}</span><input name="email" type="text" dir="ltr" required autocomplete="username" placeholder="name@company.com / 9xxxxxxx"></label>
         <label class="field"><span>${esc(t('password'))}</span><input name="password" type="password" required ${isLogin ? '' : 'minlength="10"'} maxlength="72" autocomplete="${isLogin ? 'current-password' : 'new-password'}"></label>
         <button class="btn primary" style="width:100%;justify-content:center" type="submit">${esc(isLogin ? t('login') : t('signup'))}</button>
-        <div class="switch">${esc(isLogin ? t('no_account') : t('have_account'))}
-          <a href="#" id="switch-mode">${esc(isLogin ? t('signup') : t('login'))}</a></div>
+        ${isLogin ? '' : `<div class="switch">${esc(t('have_account'))} <a href="#">${esc(t('login'))}</a></div>`}
       </form>
     </div>`;
   $('#lang-btn').onclick = toggleLang;
-  $('#switch-mode').onclick = (e) => { e.preventDefault(); renderAuth(isLogin ? 'signup' : 'login'); };
   if (!isLogin) {
     // fill the name automatically from the GRG employee directory when the e-mail matches
     $('#auth-form [name=email]').addEventListener('change', async (e) => {
