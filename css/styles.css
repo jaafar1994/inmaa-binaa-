@@ -1129,6 +1129,11 @@ html[data-theme="dark"] table.rep-modern .rm-pill.our { background: #12321f; col
 html[data-theme="dark"] table.rep-modern .rm-pill.due { background: #3a1419; color: #f29aa4; }
 html[data-theme="dark"] table.rep-modern tfoot td { background: #1a2431; }
 /* Purchase orders totals line: paid / unpaid amounts */
+/* order value after a return: the value before it, and what was returned */
+.po-was { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 3px 7px; margin-top: 5px; font-size: calc(12px * var(--fs, 1)); font-weight: 500; font-variant-numeric: tabular-nums; }
+.po-was s { color: var(--muted); }
+.po-ret { padding: 1px 8px; border-radius: 999px; background: #fdf1dc; color: #8a5a00; white-space: nowrap; }
+html[data-theme="dark"] .po-ret { background: #3a2c10; color: #f0c674; }
 .po-split { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; white-space: nowrap; }
 @media screen and (max-width: 760px) { .po-split { flex: 1; flex-direction: row; justify-content: space-between; align-items: center; } }
 @media screen and (max-width: 760px) { .tabs.po-kinds button { flex: 1 1 0; padding: 10px 6px; white-space: normal; line-height: 1.5; } }   /* التبويبات الثلاثة ظاهرة كاملة على الجوال */
