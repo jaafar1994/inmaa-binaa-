@@ -3,7 +3,7 @@
 //  تستدعيها قاعدة البيانات فقط (x-push-secret بالسر المحفوظ في vault):
 //  POST { ids: [أرقام الإشعارات] }  أو  { test: رقم الجهاز }  أو  {} لتوليد المفاتيح أول مرة
 // =====================================================================
-import { createClient } from 'npm:@supabase/supabase-js@2';
+import { createClient } from 'npm:@supabase/supabase-js@2.121.0';
 import webpush from 'npm:web-push@3.6.7';
 
 const json = (body: unknown, status = 200) =>

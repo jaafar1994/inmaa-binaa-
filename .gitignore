@@ -1,0 +1,24 @@
+# أسرار وإعدادات محلية: لا تُرفع أبداً
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+
+# نسخ احتياطية وملفات قواعد بيانات
+*.bak
+*.backup
+*.dump
+*.sqlite
+*.db
+backup-*.xlsx
+invoices-*.zip
+
+# مخلفات الأدوات
+node_modules/
+supabase/.temp/
+supabase/.branches/
+*.map
+*.log
+.DS_Store

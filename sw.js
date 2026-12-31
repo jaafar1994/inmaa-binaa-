@@ -1,9 +1,9 @@
 // Service worker: makes the site installable and fast.
 // Site files: network first (always fresh when online), cache as offline fallback.
-// Libraries & fonts from CDNs: served from cache, refreshed in the background.
+// Fonts from the CDN: served from cache, refreshed in the background.
 // Supabase data requests are never cached.
-const CACHE = 'inv-v252';
-const SHELL = ['./', 'index.html', 'css/styles.css', 'css/real.css', 'css/fit.css', 'js/app.js', 'js/i18n.js', 'js/config.js', 'js/xlsx.js', 'js/import.js', 'js/rfq-art.js', 'js/perms.js',
+const CACHE = 'inv-v253';
+const SHELL = ['./', 'index.html', 'css/styles.css', 'css/real.css', 'css/fit.css', 'js/app.js', 'js/i18n.js', 'js/config.js', 'js/xlsx.js', 'js/import.js', 'js/rfq-art.js', 'js/perms.js', 'js/boot.js', 'js/vendor/supabase.js',
   'quote.html', 'css/quote.css', 'js/quote.js',
   'assets/logo.svg', 'assets/logo-light.svg', 'assets/logo-mark.svg', 'assets/icon-192.png', 'manifest.webmanifest'];
 
@@ -27,7 +27,7 @@ self.addEventListener('fetch', (e) => {
     }).catch(() => caches.match(req).then((r) => r || caches.match('index.html'))));
     return;
   }
-  if (/cdn\.jsdelivr\.net|fonts\.(googleapis|gstatic)\.com/.test(url.hostname)) {
+  if (/fonts\.(googleapis|gstatic)\.com/.test(url.hostname)) {
     e.respondWith(caches.match(req).then((cached) => {
       const net = fetch(req).then((res) => {
         if (res.ok || res.type === 'opaque') { const copy = res.clone(); caches.open(CACHE).then((c) => c.put(req, copy)); }

@@ -1620,3 +1620,7 @@ html[data-theme="dark"] .dep-back { color: #7fe0aa; }
 .dep-steps .notice { margin: 10px 0 0; }
 .sig-behalf { display: block; font-style: normal; font-size: calc(12.5px * var(--fs, 1)); }
 @media (max-width: 640px) { .dep-row { flex-wrap: wrap; } .dep-row .btn { flex-basis: 100%; justify-content: center; } }
+
+/* الموقع لا يعمل داخل إطار في موقع آخر (js/boot.js) */
+html.framed body > * { display: none !important; }
+html.framed body::before { content: 'افتح الموقع في نافذة مستقلة'; display: block; padding: 48px 16px; text-align: center; font-size: 18px; }

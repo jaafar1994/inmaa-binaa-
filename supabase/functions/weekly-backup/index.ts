@@ -10,16 +10,9 @@
 //  (سر الجدولة محفوظ في Vault ويُتحقق منه عبر backup_secret_ok)
 //  اختياري: BACKUP_FROM (مثال: "النظام <backup@grc2000.com>" بعد توثيق النطاق في Resend)
 // =====================================================================
-import { createClient } from 'npm:@supabase/supabase-js@2';
+import { createClient } from 'npm:@supabase/supabase-js@2.121.0';
+import { reply, allow } from '../_shared/http.ts';
 import { createHash } from 'node:crypto';
-
-const CORS = {
-  'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type, x-backup-secret',
-  'Access-Control-Allow-Methods': 'POST, OPTIONS',
-};
-const json = (body: unknown, status = 200) =>
-  new Response(JSON.stringify(body), { status, headers: { ...CORS, 'Content-Type': 'application/json' } });
 
 const MAX_CELL = 32000; // حد Excel للخلية 32767 حرفاً
 
@@ -172,7 +165,8 @@ function intact(bytes: Uint8Array, f: DocFile): boolean {
 }
 
 Deno.serve(async (req) => {
-  if (req.method === 'OPTIONS') return new Response('ok', { headers: CORS });
+  const json = reply(req);
+  if (req.method === 'OPTIONS') return json({ ok: true });
   const url = Deno.env.get('SUPABASE_URL')!;
   const serviceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
   const admin = createClient(url, serviceKey, { auth: { persistSession: false } });
@@ -187,6 +181,7 @@ Deno.serve(async (req) => {
     if (!u?.user) return json({ ok: false, error: 'UNAUTHORIZED' }, 401);
     const { data: isAdmin } = await admin.rpc('backup_is_admin', { p_uid: u.user.id });
     if (!isAdmin) return json({ ok: false, error: 'NOT_ALLOWED' }, 403);
+    if (!(await allow(admin, 'backup', 5, 3600))) return json({ ok: false, error: 'TOO_MANY' }, 429);
     trigger = 'manual';
   }
 
